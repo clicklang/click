@@ -668,6 +668,53 @@ impl Elaborator<'_> {
             SyntaxTerm::Index(base, _) => self
                 .contract_pointer_element_type(base, typing)?
                 .pointee_type(),
+            SyntaxTerm::MethodCall {
+                receiver,
+                method,
+                arguments,
+            } if method == "as_ptr" && arguments.is_empty() => {
+                if let Some(ClickType::Program(InterfaceType::Slice(element))) =
+                    self.contract_expression_click_type(receiver, typing)
+                    && let Some(pointee) = element.thin_pointer_type().pointee_type()
+                    && !matches!(pointee, ProgramType::Parameter(_))
+                {
+                    return Some(pointee);
+                }
+                let slice = contract_expression_as_program_expression(receiver)?;
+                match self.declarations.slice_expression_type(&slice, typing)? {
+                    ProgramType::SlicePointer(element) => element
+                        .thin_pointer_type()
+                        .pointee_type()
+                        .filter(|pointee| !matches!(pointee, ProgramType::Parameter(_))),
+                    _ => None,
+                }
+            }
+            SyntaxTerm::Call { name, arguments } => {
+                match (
+                    super::generic_instance_source_name(name),
+                    arguments.as_slice(),
+                ) {
+                    (crate::surface::RUST_STR_AS_PTR, [_]) => Some(ProgramType::UInt8),
+                    (crate::surface::RUST_SLICE_AS_PTR, [slice]) => {
+                        if let Some(ClickType::Program(InterfaceType::Slice(element))) =
+                            self.contract_expression_click_type(slice, typing)
+                            && let Some(pointee) = element.thin_pointer_type().pointee_type()
+                            && !matches!(pointee, ProgramType::Parameter(_))
+                        {
+                            return Some(pointee);
+                        }
+                        let slice = contract_expression_as_program_expression(slice)?;
+                        match self.declarations.slice_expression_type(&slice, typing)? {
+                            ProgramType::SlicePointer(element) => element
+                                .thin_pointer_type()
+                                .pointee_type()
+                                .filter(|pointee| !matches!(pointee, ProgramType::Parameter(_))),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -1396,12 +1443,51 @@ impl Elaborator<'_> {
             SyntaxTerm::IntegerLiteral(_) | SyntaxTerm::Negate(_) => {
                 Ok(generics::default_numeral_click_type(argument))
             }
-            SyntaxTerm::Old(inner)
-            | SyntaxTerm::Exact(inner)
-            | SyntaxTerm::At {
-                expression: inner, ..
-            } => self.infer_unconstrained_call_argument_type(inner, typing),
+            SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
+                self.infer_unconstrained_call_argument_type(inner, typing)
+            }
+            SyntaxTerm::At {
+                selector,
+                expression: inner,
+            } => {
+                if let Ok(Some(scope)) = typing.at_point(selector, &self.point_inputs())
+                    && let Some(found) =
+                        self.infer_unconstrained_call_argument_type(inner, &typing.over(&*scope))?
+                {
+                    return Ok(Some(found));
+                }
+                self.infer_unconstrained_call_argument_type(inner, typing)
+            }
             SyntaxTerm::ResourceField(access) => Ok(access.click_type.clone()),
+            SyntaxTerm::Field {
+                field_type: Some(field_type),
+                ..
+            } => Ok(Some(ClickType::Program(*field_type))),
+            SyntaxTerm::Field {
+                field_type: None,
+                lowered,
+                ..
+            } => {
+                if let ProgramExpression::TypedLoad { value_type, .. } = lowered {
+                    return Ok(Some(ClickType::Program(
+                        generics::interface_type_from_program_type(*value_type),
+                    )));
+                }
+                if let Some(slice) = self.declarations.slice_expression_type(lowered, typing) {
+                    return Ok(Some(ClickType::Program(
+                        generics::interface_type_from_program_type(slice),
+                    )));
+                }
+                if let Some((region, name, accesses)) = region_parameter_read(argument)
+                    && let Ok(ProgramExpression::TypedLoad { value_type, .. }) =
+                        resolve_region_parameter_read(self.retained_states, region, name, &accesses)
+                {
+                    return Ok(Some(ClickType::Program(
+                        generics::interface_type_from_program_type(value_type),
+                    )));
+                }
+                Ok(None)
+            }
             // A typed load, `load<int32>(p)`, has the type it states.
             SyntaxTerm::MemoryLoad { value_type, .. }
             | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. }) => {
@@ -1467,13 +1553,24 @@ impl Elaborator<'_> {
                 .or_else(|| typing.program_binding_click_type(name))
                 .or_else(|| self.contract_expression_click_type(argument, typing))
                 .or_else(|| {
-                    // A Rust slice parameter's type is its declared slice
-                    // type (`design/rust-slice-values.md`, step 3b).
-                    let slice @ ProgramType::SlicePointer(_) =
-                        self.declarations.c_variable_type(name.as_str())?
-                    else {
-                        return None;
-                    };
+                    // A Rust slice parameter or local's type is its declared
+                    // slice type (`design/rust-slice-values.md`, step 3b).
+                    let slice = self
+                        .declarations
+                        .slice_expression_type(
+                            &ProgramExpression::Variable(crate::kernel::BindingName::Named(
+                                name.clone(),
+                            )),
+                            typing,
+                        )
+                        .or_else(|| {
+                            let slice @ ProgramType::SlicePointer(_) =
+                                self.declarations.c_variable_type(name.as_str())?
+                            else {
+                                return None;
+                            };
+                            Some(slice)
+                        })?;
                     Some(ClickType::Program(
                         crate::surface::generics::interface_type_from_program_type(slice),
                     ))
@@ -1483,15 +1580,25 @@ impl Elaborator<'_> {
             // that spelling is unique it resolves back to this declaration.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Local(id),
-            )) => match id.source_spelling() {
-                Some(spelling) => self.infer_unconstrained_call_argument_type(
-                    &SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                        crate::kernel::BindingName::Named(spelling.into()),
-                    )),
+            )) => {
+                if let Some(slice) = self.declarations.slice_expression_type(
+                    &ProgramExpression::Variable(crate::kernel::BindingName::Local(id.clone())),
                     typing,
-                ),
-                None => Ok(None),
-            },
+                ) {
+                    return Ok(Some(ClickType::Program(
+                        crate::surface::generics::interface_type_from_program_type(slice),
+                    )));
+                }
+                match id.source_spelling() {
+                    Some(spelling) => self.infer_unconstrained_call_argument_type(
+                        &SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                            crate::kernel::BindingName::Named(spelling.into()),
+                        )),
+                        typing,
+                    ),
+                    None => Ok(None),
+                }
+            }
             SyntaxTerm::Call { name, arguments } => {
                 let definition = self
                     .definitions

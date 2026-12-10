@@ -50,10 +50,14 @@ pub(super) fn raise_slice(
             string,
         ));
     }
-    if let Some(parameter) = slice_parameter_with(slice, parameter_binding) {
+    if let Some((parameter, argument)) = slice_parameter_with(slice, parameter_binding) {
         let named_string = parameter.interface_type()
             == crate::languages::interface::InterfaceType::Slice(crate::kernel::SliceElement::Str);
-        return Some(retyped(parameter_slice(parameter), named_string, string));
+        return Some(retyped(
+            parameter_slice(parameter, argument, state),
+            named_string,
+            string,
+        ));
     }
     let count = slice.shared().element_count_operand()?;
     let thin = slice.as_ptr();
@@ -103,7 +107,10 @@ fn retyped(named: SyntaxTerm, named_string: bool, string: bool) -> SyntaxTerm {
 /// returns is named by [`call_result_slice`], which gives its element.
 fn slice_variable_is_string(variable: Variable, parameter_binding: ParameterBinding<'_>) -> bool {
     let element = folds::slice_binder_element(variable).or_else(|| {
-        match slice_parameter_of(variable, parameter_binding)?.interface_type() {
+        match slice_parameter_of(variable, parameter_binding)?
+            .0
+            .interface_type()
+        {
             crate::languages::interface::InterfaceType::Slice(element) => Some(element),
             _ => None,
         }
@@ -175,10 +182,8 @@ fn slice_variable(
             name.into(),
         )));
     }
-    if let Some(parameter) = slice_parameter_of(variable, parameter_binding) {
-        return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-            crate::surface::surface_parameter_binding(parameter.binding_name()),
-        )));
+    if let Some((parameter, argument)) = slice_parameter_of(variable, parameter_binding) {
+        return Some(parameter_slice(parameter, argument, state));
     }
     // A slice a Rust call returned is the call's result.
     if let Some((slice, _)) = call_result_slice(&Address::symbolic(variable), state) {
@@ -289,18 +294,31 @@ fn slice_local_holding(
         })
 }
 
-/// The slice parameter `parameter` as Surface: its name.
-fn parameter_slice(parameter: &crate::languages::interface::ImportedParameter) -> SyntaxTerm {
-    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-        crate::surface::surface_parameter_binding(parameter.binding_name()),
-    ))
+/// The slice parameter `parameter` as Surface: its bare name when it still
+/// denotes its entry argument, or `old(name)` once a local shadows or
+/// reassigns it.
+fn parameter_slice(
+    parameter: &crate::languages::interface::ImportedParameter,
+    argument: &ProgramExpression,
+    state: &ExecutionState,
+) -> SyntaxTerm {
+    let name = crate::surface::surface_parameter_binding(parameter.binding_name());
+    let bare = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone()));
+    if parameter_names_its_argument(&name, argument, state) {
+        bare
+    } else {
+        SyntaxTerm::Old(Box::new(bare))
+    }
 }
 
 /// The parameter with the slice's written data and count producers.
 fn slice_parameter_with<'a>(
     slice: &crate::kernel::Pointer,
     parameter_binding: ParameterBinding<'a>,
-) -> Option<&'a crate::languages::interface::ImportedParameter> {
+) -> Option<(
+    &'a crate::languages::interface::ImportedParameter,
+    &'a ProgramExpression,
+)> {
     parameter_binding
         .parameters
         .iter()
@@ -308,7 +326,8 @@ fn slice_parameter_with<'a>(
         .find_map(|(parameter, argument)| {
             crate::instrumentation::record_deterministic_work(1);
             let value = argument.pointer_literal()?;
-            (value.is_wide() && value.same_written_slice_components(slice)).then_some(parameter)
+            (value.is_wide() && value.same_written_slice_components(slice))
+                .then_some((parameter, argument))
         })
 }
 
@@ -316,7 +335,10 @@ fn slice_parameter_with<'a>(
 fn slice_parameter_counted<'a>(
     count: &OldMachineTerm,
     parameter_binding: ParameterBinding<'a>,
-) -> Option<&'a crate::languages::interface::ImportedParameter> {
+) -> Option<(
+    &'a crate::languages::interface::ImportedParameter,
+    &'a ProgramExpression,
+)> {
     parameter_binding
         .parameters
         .iter()
@@ -334,7 +356,7 @@ fn slice_parameter_counted<'a>(
                         .same_predicate_operand(MachineOperandView::Old(count))
                 }),
             };
-            same.then_some(parameter)
+            same.then_some((parameter, argument))
         })
 }
 
@@ -345,11 +367,12 @@ fn slice_parameter_data<'a>(
     parameter_binding: ParameterBinding<'a>,
 ) -> Option<(
     &'a crate::languages::interface::ImportedParameter,
+    &'a ProgramExpression,
     pointer_indices::SourceIndex,
 )> {
     let resolve = |(parameter, argument): (
         &'a crate::languages::interface::ImportedParameter,
-        &ProgramExpression,
+        &'a ProgramExpression,
     )| {
         crate::instrumentation::record_deterministic_work(1);
         let value = argument.pointer_literal()?;
@@ -362,6 +385,7 @@ fn slice_parameter_data<'a>(
         let width = element.thin_pointer_type().pointee_type()?.byte_width();
         Some((
             parameter,
+            argument,
             synthesis_element_index(address, value.address(), width)?,
         ))
     };
@@ -418,7 +442,10 @@ fn call_result_slice(
 fn slice_parameter_of<'a>(
     variable: Variable,
     parameter_binding: ParameterBinding<'a>,
-) -> Option<&'a crate::languages::interface::ImportedParameter> {
+) -> Option<(
+    &'a crate::languages::interface::ImportedParameter,
+    &'a ProgramExpression,
+)> {
     parameter_binding
         .parameters
         .iter()
@@ -429,7 +456,7 @@ fn slice_parameter_of<'a>(
             (value.is_wide()
                 && value.address().base == AddressBase::Symbolic(variable)
                 && matches!(value.address().offset.view(), OffsetView::Constant(0)))
-            .then_some(parameter)
+            .then_some((parameter, argument))
         })
 }
 
@@ -464,13 +491,25 @@ pub(super) fn raise_slice_count(
 ) -> Option<SyntaxTerm> {
     let (slice, string) = match count {
         // A Rust `fn`'s slice parameter's count.
-        _ if let Some(parameter) = slice_parameter_counted(count, parameter_binding) => (
-            parameter_slice(parameter),
-            parameter.interface_type()
+        _ if let Some((parameter, argument)) = slice_parameter_counted(count, parameter_binding) => {
+            let string = parameter.interface_type()
                 == crate::languages::interface::InterfaceType::Slice(
                     crate::kernel::SliceElement::Str,
-                ),
-        ),
+                );
+            let len = if string {
+                crate::surface::RUST_STR_LEN
+            } else {
+                crate::surface::RUST_SLICE_LEN
+            };
+            let name = crate::surface::surface_parameter_binding(parameter.binding_name());
+            let bare =
+                slice_call(len, vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone()))]);
+            return Some(if parameter_names_its_argument(&name, argument, state) {
+                bare
+            } else {
+                SyntaxTerm::Old(Box::new(bare))
+            });
+        }
         OldMachineTerm::RetainedVariable(counted)
             if let Some((slice, element)) =
                 call_result_slice(&Address::symbolic(counted.variable().counted_slice()?), state) =>
@@ -493,7 +532,7 @@ pub(super) fn raise_slice_count(
             return Some(local);
         }
         OldMachineTerm::RetainedVariable(counted) => {
-let counted = counted.variable();
+            let counted = counted.variable();
             let variable = counted.counted_slice()?;
             (
                 slice_variable(variable, parameter_binding, state, bound_variables)?,
@@ -579,16 +618,20 @@ pub(super) fn slice_data_pointer(
     // A Rust `fn`'s slice parameter's data pointer, displaced by `k`
     // elements: `bytes.as_ptr() + k`.
     if address.base == AddressBase::ExternalArgument
-        && let Some((parameter, index)) = slice_parameter_data(address, parameter_binding)
+        && let Some((parameter, argument, index)) = slice_parameter_data(address, parameter_binding)
     {
         // The program's own component read, `bytes.as_ptr()`, which lowers
         // to the data pointer of the parameter's value and is a C
         // expression a range or an index is written on.
-        let data = SyntaxTerm::ProgramExpression(ProgramExpression::SliceData(Box::new(
-            ProgramExpression::Variable(crate::surface::surface_parameter_binding(
-                parameter.binding_name(),
-            )),
+        let name = crate::surface::surface_parameter_binding(parameter.binding_name());
+        let bare = SyntaxTerm::ProgramExpression(ProgramExpression::SliceData(Box::new(
+            ProgramExpression::Variable(name.clone()),
         )));
+        let data = if parameter_names_its_argument(&name, argument, state) {
+            bare
+        } else {
+            SyntaxTerm::Old(Box::new(bare))
+        };
         if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
             return Some(data);
         }
@@ -679,18 +722,13 @@ pub(super) fn slice_data_pointer(
             )
         }
         AddressBase::Symbolic(variable) => {
-            let parameter = slice_parameter_of(*variable, parameter_binding)?;
+            let (parameter, argument) = slice_parameter_of(*variable, parameter_binding)?;
             let crate::languages::interface::InterfaceType::Slice(element) =
                 parameter.interface_type()
             else {
                 return None;
             };
-            (
-                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                    crate::surface::surface_parameter_binding(parameter.binding_name()),
-                )),
-                element,
-            )
+            (parameter_slice(parameter, argument, state), element)
         }
         _ => return None,
     };

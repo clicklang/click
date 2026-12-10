@@ -12,6 +12,13 @@ import click::integer;
 // The original scalar tail and final fields satisfy the common entry-input specification.
 
 theorem adler_uint64_self_subtract(n: uint64) { ensures to_integer(n - n) == to_integer(0u64) by close(); }
+theorem adler_equal_stored_words(left: uint32, right: uint32) {
+ requires left == right;
+ ensures to_integer(left) == to_integer(right) by {
+  rewrite(left, right);
+  close();
+ }
+}
 theorem adler_i32_below_mod(n: int32) { requires n <= 65520; ensures n < 65521 by deduce(n <= 65520); }
 theorem adler_bounded_pointer_association(base: const uint8*, index: int32) {
  requires 0 <= index;
@@ -47,6 +54,61 @@ theorem adler_small_length_cast(length: uint64) {
 }
 
 
+
+theorem adler_int32_multiple_of_4_step(prev: int32, current: int32) {
+ requires 4 <= prev;
+ requires prev <= 22208;
+ requires prev % 4 == 0;
+ requires to_integer(current) == to_integer(prev - 4);
+ ensures current % 4 == 0 by {
+  have defined(prev - 4) by deduce(4 <= prev, prev <= 22208);
+  apply(integer::int32_subtract_to_integer(prev, 4));
+  apply(integer::int32_remainder_to_integer(prev, 4));
+  apply(integer::int32_remainder_to_integer(current, 4));
+  apply(integer::truncation_identity(to_integer(prev), 4));
+  have to_integer(current) == (truncating_quotient(to_integer(prev), 4) - 1) * 4 + 0 by deduce(
+   to_integer(current) == to_integer(prev - 4),
+   to_integer(prev - 4) == to_integer(prev) - 4,
+   to_integer(prev) == truncating_quotient(to_integer(prev), 4) * 4 + truncating_remainder(to_integer(prev), 4),
+   to_integer(prev % 4) == truncating_remainder(to_integer(prev), 4),
+   prev % 4 == 0
+  );
+  have 0 <= to_integer(current) by deduce(
+   to_integer(current) == to_integer(prev - 4),
+   to_integer(prev - 4) == to_integer(prev) - 4,
+   4 <= prev
+  );
+  apply(integer::nonnegative_remainder_from_reconstruction(to_integer(current), 4, truncating_quotient(to_integer(prev), 4) - 1, 0));
+  have to_integer(current % 4) == 0 by {
+   rewrite(to_integer(current % 4), truncating_remainder(to_integer(current), 4));
+   close();
+  }
+  close();
+ }
+}
+
+theorem adler_exhausted_quotient_zero(len: uint64, chunk_size: uint64) {
+ requires 0u64 < chunk_size;
+ requires len < chunk_size;
+ ensures len / chunk_size == 0u64 by {
+  have 0 <= to_integer(len) by close();
+  have 0 * to_integer(chunk_size) <= to_integer(len) by deduce(0 <= to_integer(len));
+  have to_integer(len) < 1 * to_integer(chunk_size) by deduce(to_integer(len) < to_integer(chunk_size));
+  have 1 <= to_integer(chunk_size) by deduce(0 < to_integer(chunk_size));
+  apply(integer::positive_divisor_quotient_lower(to_integer(len), to_integer(chunk_size), 0));
+  apply(integer::positive_divisor_quotient_strict_upper(to_integer(len), to_integer(chunk_size), 1));
+  have truncating_quotient(to_integer(len), to_integer(chunk_size)) == 0 by deduce(
+   0 <= truncating_quotient(to_integer(len), to_integer(chunk_size)),
+   truncating_quotient(to_integer(len), to_integer(chunk_size)) < 1
+  );
+  apply(integer::uint64_divide_to_integer(len, chunk_size));
+  have to_integer(len / chunk_size) == 0 by {
+   rewrite(to_integer(len / chunk_size), truncating_quotient(to_integer(len), to_integer(chunk_size)));
+   close();
+  }
+  close();
+ }
+}
 
 theorem adler_tail_pointer_association(base: const uint8*, index: int32) {
  requires 0 <= index;
@@ -290,6 +352,72 @@ theorem adler_quotient_22208(n: uint64) {
   deduce(to_integer(n) == truncating_quotient(to_integer(n), 22208) * 22208 + truncating_remainder(to_integer(n), 22208));
  }
 }
+theorem adler_quotient_step(total: uint64, step: uint64) {
+ requires 0u64 < step;
+ requires step <= total;
+ ensures (total - step) / step == total / step - 1u64 by {
+  apply(integer::uint64_subtract_to_integer(total, step));
+  have to_integer(total) == to_integer(total - step) + to_integer(step) * 1 by deduce(
+   to_integer(total - step) == to_integer(total) - to_integer(step)
+  );
+  apply(integer::nonnegative_quotient_shift(to_integer(total - step), to_integer(step), 1));
+  apply(integer::uint64_divide_to_integer(total - step, step));
+  apply(integer::uint64_divide_to_integer(total, step));
+  have to_integer(total / step) == to_integer((total - step) / step) + 1 by {
+   rewrite(to_integer(total / step), truncating_quotient(to_integer(total), to_integer(step)));
+   rewrite(to_integer((total - step) / step), truncating_quotient(to_integer(total - step), to_integer(step)));
+   rewrite(to_integer(total), to_integer(total - step) + to_integer(step) * 1);
+   close();
+  }
+  have 1u64 <= total / step by deduce(
+   to_integer(total / step) == to_integer((total - step) / step) + 1,
+   0 <= to_integer((total - step) / step)
+  );
+  apply(integer::uint64_subtract_to_integer(total / step, 1u64));
+  deduce(
+   to_integer(total / step) == to_integer((total - step) / step) + 1,
+   to_integer(total / step - 1u64) == to_integer(total / step) - to_integer(1u64)
+  );
+ }
+}
+
+theorem adler_uint64_sub_add_cancel(total: uint64, rem: uint64, step: uint64) {
+ requires step <= rem;
+ requires rem <= total;
+ ensures to_integer(total - rem) + to_integer(step) <= 18446744073709551615 by {
+  apply(integer::uint64_subtract_to_integer(total, rem));
+  have to_integer(total) <= 18446744073709551615 by close();
+  deduce(
+   to_integer(total - rem) == to_integer(total) - to_integer(rem),
+   to_integer(step) <= to_integer(rem),
+   to_integer(total) <= 18446744073709551615
+  );
+ }
+ ensures (total - rem) + step == total - (rem - step) by {
+  apply(integer::uint64_subtract_to_integer(total, rem));
+  apply(integer::uint64_subtract_to_integer(rem, step));
+  have rem - step <= total by deduce(
+   to_integer(rem - step) == to_integer(rem) - to_integer(step),
+   to_integer(rem) <= to_integer(total),
+   0 <= to_integer(step)
+  );
+  apply(integer::uint64_subtract_to_integer(total, rem - step));
+  have to_integer(total) <= 18446744073709551615 by close();
+  have to_integer(total - rem) + to_integer(step) <= 18446744073709551615 by deduce(
+   to_integer(total - rem) == to_integer(total) - to_integer(rem),
+   to_integer(step) <= to_integer(rem),
+   to_integer(total) <= 18446744073709551615
+  );
+  apply(integer::uint64_add_to_integer(total - rem, step));
+  deduce(
+   to_integer((total - rem) + step) == to_integer(total - rem) + to_integer(step),
+   to_integer(total - rem) == to_integer(total) - to_integer(rem),
+   to_integer(rem - step) == to_integer(rem) - to_integer(step),
+   to_integer(total - (rem - step)) == to_integer(total) - to_integer(rem - step)
+  );
+ }
+}
+
 theorem adler_full_chunk_quotient(n: uint64) {
  ensures (n - n % 22208u64) / 22208u64 == n / 22208u64 by {
   apply(adler_quotient_22208(n));
@@ -476,6 +604,15 @@ theorem adler_uint64_pointer_association(base: const uint8*, p: uint64, q: uint6
   deduce(to_integer(p + q) == to_integer(p) + to_integer(q));
  }
 }
+theorem adler_uint64_pointer_add4(base: const uint8*, p: uint64) {
+ requires to_integer(p) + to_integer(4u64) <= 18446744073709551615;
+ ensures (base + p) + 4 == base + (p + 4u64) by {
+  apply(adler_uint64_pointer_association(base, p, 4u64));
+  have (base + p) + 4 == (base + p) + 4u64 by deduce();
+  rewrite((base + p) + 4, (base + p) + 4u64);
+  close();
+ }
+}
 theorem adler_tail_pointer_position(base: const uint8*, p: uint64, n: uint64, r: uint64) {
  requires to_integer(p) <= to_integer(n);
  requires to_integer(r) <= to_integer(n - p);
@@ -531,6 +668,10 @@ impl adler2::Adler32 {
      // The outer iterator starts at the prefix the split retained.
      have bytes.as_ptr() == old(bytes.as_ptr()) by close();
      have bytes.len() == old(bytes.len() - bytes.len() % 4u64) by close();
+     have bytes.len() <= old(bytes.len()) by deduce(
+      bytes.len() == old(bytes.len() - bytes.len() % 4u64),
+      old(bytes.len() % 4u64) <= old(bytes.len())
+     );
      have remainder.len() == old(bytes.len() % 4u64) by deduce(
       old(to_integer(bytes.len() - (bytes.len() - bytes.len() % 4u64))) == old(to_integer(bytes.len() % 4u64))
      );
@@ -618,6 +759,8 @@ impl adler2::Adler32 {
      have truncating_remainder(adler_lane_b(to_integer(b), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521) == adler_spec_b_u64(bytes.as_ptr(), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(a), old(to_integer((self.b as u32)))) by { rewrite(to_integer(((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)), to_integer(0u64)); rewrite(adler_lane_b(to_integer(b), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), adler_lane_b(to_integer(b), 0, 0, 0, 0, 0, 0, 0)); deduce(truncating_remainder(adler_lane_b(to_integer(b), 0, 0, 0, 0, 0, 0, 0), 65521) == to_integer(b), adler_spec_b_u64(bytes.as_ptr(), 0u64, to_integer(a), old(to_integer((self.b as u32)))) == old(to_integer((self.b as u32))), to_integer(b) == old(to_integer((self.b as u32)))); }
      have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) } by close();
      have loop(0).iter.len() <= (bytes.len()) / 22208u64;
+     have separate(memory((a_vec as (uint8 *))[0..16]), at(function.entry, memory(bytes[0u64..program::bytes.len()]))) by close();
+     have separate(memory((b_vec as (uint8 *))[0..16]), at(function.entry, memory(bytes[0u64..program::bytes.len()]))) by close();
      loop {
      decreases loop(0).iter.len();
      invariant loop(0).iter.chunk_size == 22208u64;
@@ -629,6 +772,7 @@ impl adler2::Adler32 {
      invariant bytes.as_ptr() == old(bytes.as_ptr());
      invariant forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) };
      invariant bytes.len() == old(bytes.len() - bytes.len() % 4u64);
+     invariant bytes.len() <= old(bytes.len());
      invariant a <= 65520u32;
      invariant b <= 65520u32;
      invariant adler_chunk_bytes(loop(0).iter.len(), 22208u64) % 22208u64 == 0u64;
@@ -650,16 +794,18 @@ impl adler2::Adler32 {
      invariant to_integer(loop(0).iter.len()) + iterations == to_integer((bytes.len()) / 22208u64);
 
      initialize by {
+      have loop(0).iter.chunk_size == 22208u64;
+      have loop(0).iter.v.len() == adler_chunk_bytes(loop(0).iter.len(), 22208u64);
       have to_integer(((bytes.len()) - (bytes.len()) % 22208u64)) <= to_integer(bytes.len());
       have to_integer(adler_chunk_bytes(loop(0).iter.len(), 22208u64)) <= to_integer(((bytes.len()) - (bytes.len()) % 22208u64));
       have bytes.as_ptr() == old(bytes.as_ptr());
       have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) };
       have bytes.len() == old(bytes.len() - bytes.len() % 4u64);
+      have bytes.len() <= old(bytes.len());
       have a <= 65520u32;
       have b <= 65520u32;
       have adler_chunk_bytes(loop(0).iter.len(), 22208u64) % 22208u64 == 0u64;
       have remainder_chunk.as_ptr() == bytes.as_ptr() + ((bytes.len()) - (bytes.len()) % 22208u64);
-      have loop(0).iter.chunk_size == 22208u64;
       have remainder_chunk.len() == (bytes.len()) % 22208u64;
       have remainder.len() == old(bytes.len() % 4u64);
       have to_integer(a_vec.0[0]) <= 65520;
@@ -679,6 +825,8 @@ impl adler2::Adler32 {
      maintain by {
       mark outer_pass;
       if loop(0).iter.chunk_size <= loop(0).iter.v.len() {
+       have bytes.len() % 4u64 <= bytes.len() by close();
+       have to_integer((bytes.len()) % 22208u64) <= to_integer((bytes.len())) by close();
        have loop(0).iter.chunk_size == 22208u64;
        have 22208u64 <= loop(0).iter.v.len();
        have to_integer(22208u64) <= to_integer(loop(0).iter.v.len());
@@ -724,8 +872,30 @@ impl adler2::Adler32 {
       have 22208u64 <= at(outer_head, loop(0).iter.v.len());
       apply(integer::uint64_subtract_to_integer(at(outer_head, loop(0).iter.v.len()), 22208u64));
       have loop(0).iter.v.len() == at(outer_head, loop(0).iter.v.len()) - 22208u64 by close();
-      have loop(0).iter.len() == at(outer_head, loop(0).iter.len()) - 1u64;
-      have loop(0).iter.v.as_ptr() == bytes.as_ptr() + ((bytes.len() - bytes.len() % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64));
+      have loop(0).iter.len() == at(outer_head, loop(0).iter.len()) - 1u64 by {
+       apply(adler_quotient_step(at(outer_head, loop(0).iter.v.len()), 22208u64));
+       rewrite(loop(0).iter.v.len(), at(outer_head, loop(0).iter.v.len()) - 22208u64);
+       rewrite(loop(0).iter.chunk_size, 22208u64);
+       close();
+      }
+      have to_integer(adler_chunk_bytes(loop(0).iter.len(), 22208u64)) == to_integer(at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - 22208u64) by { rewrite(loop(0).iter.len(), at(outer_head, loop(0).iter.len()) - 1u64); close(); }
+      apply(integer::uint64_subtract_to_integer(at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64)), 22208u64));
+      have adler_chunk_bytes(loop(0).iter.len(), 22208u64) == at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - 22208u64 by deduce(
+       to_integer(adler_chunk_bytes(loop(0).iter.len(), 22208u64)) == to_integer(at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - 22208u64),
+       to_integer(at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - 22208u64) == to_integer(at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64))) - to_integer(22208u64)
+      );
+      have at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64)) <= (bytes.len()) - (bytes.len()) % 22208u64 by close();
+      apply(adler_uint64_sub_add_cancel((bytes.len()) - (bytes.len()) % 22208u64, at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64)), 22208u64));
+      apply(adler_uint64_pointer_association(bytes.as_ptr(), ((bytes.len()) - (bytes.len()) % 22208u64) - at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64)), 22208u64));
+      have loop(0).iter.v.as_ptr() == bytes.as_ptr() + ((bytes.len() - bytes.len() % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) by {
+       rewrite(loop(0).iter.v.as_ptr(), at(outer_head, loop(0).iter.v.as_ptr()) + 22208u64);
+       rewrite(at(outer_head, loop(0).iter.v.as_ptr()), at(outer_head, (bytes.as_ptr() + (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)))));
+       rewrite(at(outer_head, (bytes.as_ptr() + (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)))), bytes.as_ptr() + (((bytes.len()) - (bytes.len()) % 22208u64) - at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64))));
+       rewrite((bytes.as_ptr() + (((bytes.len()) - (bytes.len()) % 22208u64) - at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64)))) + 22208u64, bytes.as_ptr() + ((((bytes.len()) - (bytes.len()) % 22208u64) - at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64))) + 22208u64));
+       rewrite((((bytes.len()) - (bytes.len()) % 22208u64) - at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64))) + 22208u64, ((bytes.len()) - (bytes.len()) % 22208u64) - (at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - 22208u64));
+       rewrite(adler_chunk_bytes(loop(0).iter.len(), 22208u64), at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - 22208u64);
+       close();
+      }
       have to_integer(loop(0).iter.len()) + (iterations + 1) == to_integer((bytes.len()) / 22208u64) by deduce(loop(0).iter.len() == at(outer_head, loop(0).iter.len()) - 1u64, 0u64 < at(outer_head, loop(0).iter.len()), to_integer(at(outer_head, loop(0).iter.len())) + iterations == to_integer((bytes.len()) / 22208u64));
       have loop(0).iter.len() <= (bytes.len()) / 22208u64;
       // Inside the inner loop `iterations` counts its passes, so the outer iterator's
@@ -834,7 +1004,11 @@ impl adler2::Adler32 {
      have 0 <= adler_lane_b(to_integer(b) + to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) * to_integer(a), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])) by { apply(adler_empty_full_batch_position(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))); rewrite(to_integer(22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), 0); have to_integer(b) + 0 * to_integer(a) == to_integer(b) by deduce(); rewrite(to_integer(b) + 0 * to_integer(a), to_integer(b)); close(); }
      apply(adler_empty_full_batch_position(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)));
      have truncating_remainder(adler_lane_b(to_integer(b) + to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) * to_integer(a), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521) == adler_spec_b_u64(bytes.as_ptr(), (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64), to_integer(a), old(to_integer((self.b as u32)))) by { rewrite(to_integer((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64)), to_integer((((bytes.len()) - (bytes.len()) % 22208u64) - at(outer_head, adler_chunk_bytes(loop(0).iter.len(), 22208u64))))); rewrite(to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))), 0); have to_integer(b) + 0 * to_integer(a) == to_integer(b) by deduce(); rewrite(to_integer(b) + 0 * to_integer(a), to_integer(b)); close(); }
+     have old(bytes.len() % 4u64) <= old(bytes.len()) by close();
+     have bytes.len() <= old(bytes.len()) by deduce(bytes.len() == old(bytes.len() - bytes.len() % 4u64), old(bytes.len() % 4u64) <= old(bytes.len()));
      have defined(22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32));
+     have separate(memory((a_vec as (uint8 *))[0..16]), at(function.entry, memory(bytes[0u64..program::bytes.len()]))) by close();
+     have separate(memory((b_vec as (uint8 *))[0..16]), at(function.entry, memory(bytes[0u64..program::bytes.len()]))) by close();
      loop {
       decreases loop(1).iter.len();
       invariant loop(1).iter.chunk_size == 4u64;
@@ -844,7 +1018,7 @@ impl adler2::Adler32 {
      invariant to_integer(((bytes.len()) - (bytes.len()) % 22208u64)) <= to_integer(bytes.len());
       owns a_vec.0[0..4];
       owns b_vec.0[0..4];
-      views bytes[0..(bytes.len())];
+      views *bytes;
       invariant (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == bytes.as_ptr() + ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64));
       invariant to_integer(adler_chunk_bytes(loop(1).iter.len(), 4u64)) <= to_integer((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)));
       invariant chunk.as_ptr() == bytes.as_ptr() + (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64) - 22208u64);
@@ -856,6 +1030,7 @@ impl adler2::Adler32 {
       invariant bytes.as_ptr() == old(bytes.as_ptr());
      invariant forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) };
       invariant bytes.len() == old(bytes.len() - bytes.len() % 4u64);
+      invariant bytes.len() <= old(bytes.len());
       invariant adler_chunk_bytes(loop(0).iter.len(), 22208u64) == at(loop(1).entry, adler_chunk_bytes(loop(0).iter.len(), 22208u64));
       invariant adler_chunk_bytes(loop(0).iter.len(), 22208u64) % 22208u64 == 0u64;
       invariant remainder_chunk.as_ptr() == bytes.as_ptr() + ((bytes.len()) - (bytes.len()) % 22208u64);
@@ -884,6 +1059,8 @@ impl adler2::Adler32 {
       invariant to_integer(loop(1).iter.len()) + iterations == to_integer(chunk.len() / 4u64);
 
       initialize by {
+       have loop(1).iter.chunk_size == 4u64;
+       have loop(1).iter.v.len() == adler_chunk_bytes(loop(1).iter.len(), 4u64);
        have adler_chunk_bytes(loop(1).iter.len(), 4u64) <= 22208u64;
        have to_integer(adler_chunk_bytes(loop(0).iter.len(), 22208u64)) <= to_integer(((bytes.len()) - (bytes.len()) % 22208u64));
        have to_integer(((bytes.len()) - (bytes.len()) % 22208u64)) <= to_integer(bytes.len());
@@ -898,6 +1075,7 @@ impl adler2::Adler32 {
        have bytes.as_ptr() == old(bytes.as_ptr());
        have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) };
        have bytes.len() == old(bytes.len() - bytes.len() % 4u64);
+       have bytes.len() <= old(bytes.len());
        have adler_chunk_bytes(loop(0).iter.len(), 22208u64) == at(loop(1).entry, adler_chunk_bytes(loop(0).iter.len(), 22208u64));
        have adler_chunk_bytes(loop(0).iter.len(), 22208u64) % 22208u64 == 0u64;
        have remainder_chunk.as_ptr() == bytes.as_ptr() + ((bytes.len()) - (bytes.len()) % 22208u64);
@@ -928,6 +1106,8 @@ impl adler2::Adler32 {
      maintain by {
        mark inner_pass;
        if loop(1).iter.chunk_size <= loop(1).iter.v.len() {
+        have bytes.len() % 4u64 <= bytes.len() by close();
+        have to_integer((bytes.len()) % 22208u64) <= to_integer((bytes.len())) by close();
         have loop(1).iter.chunk_size == 4u64;
         have 4u64 <= loop(1).iter.v.len();
         have to_integer(4u64) <= to_integer(loop(1).iter.v.len());
@@ -1005,7 +1185,7 @@ impl adler2::Adler32 {
          close();
         }
         have chunk.len() - adler_chunk_bytes(loop(1).iter.len(), 4u64) <= 22208u64 by deduce(adler_chunk_bytes(loop(1).iter.len(), 4u64) <= chunk.len(), chunk.len() == 22208u64);
-        apply(adler_count_byte_pointer(chunk, chunk.len() - adler_chunk_bytes(loop(1).iter.len(), 4u64)));
+        apply(adler_count_byte_pointer(chunk.as_ptr(), chunk.len() - adler_chunk_bytes(loop(1).iter.len(), 4u64)));
         have chunk.len() <= 22208u64 by deduce(chunk.len() == 22208u64);
         apply(adler_count_step(chunk.len(), adler_chunk_bytes(loop(1).iter.len(), 4u64)));
         have ((chunk.len() as u32) as i32) == 22208 by { rewrite(chunk.len(), 22208u64); close(); }
@@ -1033,25 +1213,46 @@ impl adler2::Adler32 {
         have 0 <= to_integer(22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) by deduce(0 <= 22208, 22208 <= 22208, 0 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208);
         have to_integer((22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) + 4) <= 22208 by deduce(0 <= 22208, 22208 <= 22208, 4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208);
         step_until(loop(1).statement(0).entry);
-        have byte_vec.as_ptr() == at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))));
-        have byte_vec.len() == 4u64;
+        have byte_vec.as_ptr() == at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) by close();
+        have byte_vec.len() == 4u64 by close();
         have loop(1).iter.v.as_ptr() == at(lane_head, loop(1).iter.v.as_ptr()) + 4u64 by close();
-        have 4u64 <= at(lane_head, loop(1).iter.v.len());
+        have 4u64 <= at(lane_head, loop(1).iter.v.len()) by close();
         apply(integer::uint64_subtract_to_integer(at(lane_head, loop(1).iter.v.len()), 4u64));
         have loop(1).iter.v.len() == at(lane_head, loop(1).iter.v.len()) - 4u64 by close();
-        have loop(1).iter.len() == at(lane_head, loop(1).iter.len()) - 1u64;
+        have loop(1).iter.len() == at(lane_head, loop(1).iter.len()) - 1u64 by {
+         apply(adler_quotient_step(at(lane_head, loop(1).iter.v.len()), 4u64));
+         rewrite(loop(1).iter.v.len(), at(lane_head, loop(1).iter.v.len()) - 4u64);
+         rewrite(loop(1).iter.chunk_size, 4u64);
+         close();
+        }
         have to_integer(adler_chunk_bytes(loop(1).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) - 4u64) by { rewrite(loop(1).iter.len(), at(lane_head, loop(1).iter.len()) - 1u64); close(); }
-        have 4u64 <= at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64));
-        have at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) <= 22208u64;
+        have 4u64 <= at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) by close();
+        have at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) <= 22208u64 by close();
         apply(integer::uint64_subtract_to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)), 4u64));
         have adler_chunk_bytes(loop(1).iter.len(), 4u64) == at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) - 4u64 by deduce(to_integer(adler_chunk_bytes(loop(1).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) - 4u64), to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) - 4u64) == to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) - to_integer(4u64));
         apply(adler_count_lane_step(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))));
         have byte_vec.as_ptr() == at(loop(1).entry, chunk.as_ptr()) + (22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) by { rewrite(byte_vec.as_ptr(), at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))))); close(); }
-        have byte_vec.as_ptr() == chunk.as_ptr() + (22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)));
-        have to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4);
+        have byte_vec.as_ptr() == chunk.as_ptr() + (22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) by {
+         rewrite(chunk.as_ptr(), at(loop(1).entry, chunk.as_ptr()));
+         close();
+        }
+        have to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4) by {
+         rewrite(adler_chunk_bytes(loop(1).iter.len(), 4u64), at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) - 4u64);
+         close();
+        }
         have 0 <= 22208 by close();
         have 22208 <= 22208 by close();
         have 22208 <= 22208 by deduce(22208 == 22208, 22208 <= 22208);
+        have 0 <= ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) by deduce(
+          to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4),
+          4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)),
+          at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208
+         );
+        have ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) <= 22204 by deduce(
+          to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4),
+          4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)),
+          at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208
+         );
         have to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4)) == to_integer(22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) by deduce(
           to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4),
           4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)),
@@ -1060,13 +1261,16 @@ impl adler2::Adler32 {
         have 0 <= to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4)) by { rewrite(to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4)), to_integer(22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))); close(); }
         have to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4) + 4) <= 22208 by deduce(22208 <= 22208, 0 <= 22208, 22208 <= 22208, to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4), 0 <= 22208, 22208 <= 22208, 4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208);
         have to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4)) <= to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4) + 4) by deduce(22208 == 22208, to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4), 0 <= 22208, 22208 <= 22208, 4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208, 0 <= to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4)), to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4) + 4) <= 22208, 0 <= 22208, 22208 <= 22208);
-        have byte_vec.as_ptr() == chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4);
+        have byte_vec.as_ptr() == chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4) by {
+         rewrite(to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4)), to_integer(22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))));
+         close();
+        }
         have to_integer((22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) <= 22204 by deduce(4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208);
         // The helper reads the chunk through the input's view: place its pointer in `bytes`.
-        have at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) == bytes.as_ptr() + ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)));
+        have at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) == bytes.as_ptr() + ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) by close();
         have byte_vec.as_ptr() == bytes.as_ptr() + ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) by deduce(byte_vec.as_ptr() == byte_vec.as_ptr(), byte_vec.as_ptr() == at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))), at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) == bytes.as_ptr() + ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))));
-        have to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) <= to_integer(bytes.len());
-        have to_integer(4u64) <= to_integer(bytes.len() - ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))));
+        have to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) <= to_integer(bytes.len()) by close();
+        have to_integer(4u64) <= to_integer(bytes.len() - ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) by close();
         apply(integer::uint64_subtract_to_integer(bytes.len(), ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))));
         have to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) + to_integer(4u64) <= 18446744073709551615 by deduce(to_integer(4u64) <= to_integer(bytes.len() - ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))), to_integer(bytes.len() - ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) == to_integer(bytes.len()) - to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))));
         apply(integer::uint64_add_to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))), 4u64));
@@ -1076,6 +1280,12 @@ impl adler2::Adler32 {
         have to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) + to_integer(3u64) <= 18446744073709551615 by deduce(to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) + to_integer(4u64) <= 18446744073709551615);
         apply(integer::uint64_add_to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))), 3u64));
         have to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 3u64) < to_integer(bytes.len()) by deduce(to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 3u64) == to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) + to_integer(3u64), to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64) == to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) + to_integer(4u64), to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64) <= to_integer(bytes.len()));
+        have 0 <= to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) by close();
+        have to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) + 4 <= to_integer(bytes.len()) by deduce(to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64) == to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) + to_integer(4u64), to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64) <= to_integer(bytes.len()));
+        apply(integer::uint64_to_integer_less_equal_implies_less_equal(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))), bytes.len()));
+        apply(integer::uint64_to_integer_less_equal_implies_less_equal(4u64, bytes.len() - ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))));
+        have old(bytes.len() % 4u64) <= old(bytes.len()) by close();
+        have bytes.len() <= old(bytes.len()) by deduce(bytes.len() == old(bytes.len() - bytes.len() % 4u64), old(bytes.len() % 4u64) <= old(bytes.len()));
         mark before_from;
         // The helper call is one simple step of its own.
         step_until(loop(1).statement(1).entry);
@@ -1175,7 +1385,31 @@ impl adler2::Adler32 {
         have to_integer(at(vector_a, val.0[3])) <= 255;
         apply(adler_lane_iterator_add_contracts(22208, at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(vector_a, a_vec.0[3]), at(vector_a, b_vec.0[3]), at(vector_a, val.0[3])));
         apply(adler_lane_iterator_native_preservation(22208, at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(vector_a, a_vec.0[3]), at(vector_a, b_vec.0[3]), at(vector_a, val.0[3])));
-        have truncating_remainder(adler_lane_a(to_integer(a), to_integer(at(vector_a, a_vec.0[0])), to_integer(at(vector_a, a_vec.0[1])), to_integer(at(vector_a, a_vec.0[2])), to_integer(at(vector_a, a_vec.0[3]))), 65521) == adler_spec_a_u64(at(vector_a, bytes.as_ptr()), ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))), to_integer(a)) by { close(); }
+        have at(vector_a, a_vec.0[0]) == at(lane_head, a_vec.0[0]) by close();
+        have at(vector_a, a_vec.0[1]) == at(lane_head, a_vec.0[1]) by close();
+        have at(vector_a, a_vec.0[2]) == at(lane_head, a_vec.0[2]) by close();
+        have at(vector_a, a_vec.0[3]) == at(lane_head, a_vec.0[3]) by close();
+        have at(vector_a, b_vec.0[0]) == at(lane_head, b_vec.0[0]) by close();
+        have at(vector_a, b_vec.0[1]) == at(lane_head, b_vec.0[1]) by close();
+        have at(vector_a, b_vec.0[2]) == at(lane_head, b_vec.0[2]) by close();
+        have at(vector_a, b_vec.0[3]) == at(lane_head, b_vec.0[3]) by close();
+        have at(vector_a, bytes.as_ptr()) == at(lane_head, bytes.as_ptr()) by close();
+        have forall (k: uint64) { k < ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) implies (at(vector_a, bytes.as_ptr()))[k] == (at(lane_head, bytes.as_ptr()))[k] } by {
+         intro() {
+          intro() {
+           have to_integer(k) < to_integer(bytes.len()) by deduce(
+            k < ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))),
+            to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) <= to_integer(bytes.len())
+           );
+           close();
+          }
+         }
+        }
+        apply(adler_spec_extensional_u64(at(vector_a, bytes.as_ptr()), at(lane_head, bytes.as_ptr()), ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))), to_integer(a), old(to_integer((self.b as u32)))));
+        have truncating_remainder(adler_lane_a(to_integer(a), to_integer(at(vector_a, a_vec.0[0])), to_integer(at(vector_a, a_vec.0[1])), to_integer(at(vector_a, a_vec.0[2])), to_integer(at(vector_a, a_vec.0[3]))), 65521) == adler_spec_a_u64(at(vector_a, bytes.as_ptr()), ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))), to_integer(a)) by {
+         rewrite(adler_spec_a_u64(at(vector_a, bytes.as_ptr()), ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))), to_integer(a)), adler_spec_a_u64(at(lane_head, bytes.as_ptr()), ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))), to_integer(a)));
+         close();
+        }
         have 0 <= adler_lane_b(to_integer(b) + to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4)) * to_integer(a), to_integer(at(vector_a, a_vec.0[1])), to_integer(at(vector_a, a_vec.0[2])), to_integer(at(vector_a, a_vec.0[3])), to_integer(at(vector_a, b_vec.0[0])), to_integer(at(vector_a, b_vec.0[1])), to_integer(at(vector_a, b_vec.0[2])), to_integer(at(vector_a, b_vec.0[3]))) by { have to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4)) == to_integer(22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) by deduce(to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4)) == to_integer(22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))); rewrite(to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4)), to_integer(22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))); close(); }
         apply(integer::uint32_add_to_integer(at(vector_a, a_vec.0[0]), at(vector_a, val.0[0])));
         have to_integer(at(vector_a, b_vec.0[0])) + (to_integer(at(vector_a, a_vec.0[0])) + to_integer(at(vector_a, val.0[0]))) <= 4294967295 by { rewrite(to_integer(at(vector_a, a_vec.0[0])) + to_integer(at(vector_a, val.0[0])), to_integer(at(vector_a, a_vec.0[0]) + at(vector_a, val.0[0]))); close(); }
@@ -1252,7 +1486,9 @@ impl adler2::Adler32 {
         have 0 <= ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) by deduce(to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)));
         have ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) <= 22208 by deduce(to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208, 22208 <= 22208);
         have 0 <= ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) and ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) <= 22208 by close();
-        have ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) % 4 == 0 by { rewrite(to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4)); deduce(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) % 4 == 0, 4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208, 22208 <= 22208); }
+        have ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) % 4 == 0 by {
+         apply(adler_int32_multiple_of_4_step(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)));
+        }
         have to_integer((22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) + 4) == to_integer(22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) by deduce(to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208, 22208 <= 22208);
         have 0 <= to_integer(22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) by deduce(4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208, 22208 <= 22208);
         have to_integer(22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) <= 22204 by deduce(4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208, 22208 <= 22208);
@@ -1261,7 +1497,13 @@ impl adler2::Adler32 {
         have (at(loop(1).entry, chunk.as_ptr()) + (22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) + 4 == at(loop(1).entry, chunk.as_ptr()) + ((22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) + 4) by apply(adler_bounded_pointer_association(at(loop(1).entry, chunk.as_ptr()), 22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))));
         have (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == at(loop(1).entry, chunk.as_ptr()) + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) by deduce(chunk.as_ptr() == at(loop(1).entry, chunk.as_ptr()));
         // The cursor term advanced by four bytes with the count.
-        have (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) + 4 by { rewrite((chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))), at(loop(1).entry, chunk.as_ptr()) + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))); rewrite(at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))), at(loop(1).entry, chunk.as_ptr()) + (22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))); rewrite((at(loop(1).entry, chunk.as_ptr()) + (22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) + 4, at(loop(1).entry, chunk.as_ptr()) + ((22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) + 4)); rewrite(to_integer((22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) + 4), to_integer(22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))); deduce(); }
+        have (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) + 4 by {
+         rewrite((chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))), at(loop(1).entry, chunk.as_ptr()) + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)));
+         rewrite(at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))), at(loop(1).entry, chunk.as_ptr()) + (22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))));
+         rewrite((at(loop(1).entry, chunk.as_ptr()) + (22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) + 4, at(loop(1).entry, chunk.as_ptr()) + ((22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) + 4));
+         rewrite(to_integer((22208 - at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) + 4), to_integer(22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)));
+         close();
+        }
         have ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) < at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) by deduce(to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208, 22208 <= 22208);
         have chunk.len() == 22208u64 by close();
         have chunk.as_ptr() == at(loop(1).entry, chunk.as_ptr()) by close();
@@ -1286,8 +1528,8 @@ impl adler2::Adler32 {
         have to_integer(a_vec.0[3]) <= adler_lane_a_ceiling(adler_lane_vectors_consumed(22208, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) by close();
         have to_integer(b_vec.0[3]) <= adler_lane_b_ceiling(adler_lane_vectors_consumed(22208, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) by close();
         have to_integer(adler_chunk_bytes(loop(1).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) - 4u64);
-        have 4u64 <= at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64));
-        have at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) <= 22208u64;
+        have 4u64 <= at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) by close();
+        have at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) <= 22208u64 by close();
         have adler_chunk_bytes(loop(1).iter.len(), 4u64) <= 22208u64 by deduce(
          to_integer(adler_chunk_bytes(loop(1).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) - 4u64),
          4u64 <= at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)),
@@ -1304,15 +1546,30 @@ impl adler2::Adler32 {
         have to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) <= to_integer(18446744073709551611u64) by deduce(bytes.len() % 4u64 <= bytes.len(), to_integer((bytes.len()) % 22208u64) <= to_integer(bytes.len()), to_integer(adler_chunk_bytes(loop(0).iter.len(), 22208u64)) <= to_integer(((bytes.len()) - (bytes.len()) % 22208u64)), to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) <= to_integer((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64))), 4u64 <= at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)));
         have to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) + to_integer(4u64) <= 18446744073709551615 by deduce(to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) <= to_integer(18446744073709551611u64));
         apply(integer::uint64_add_to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))), 4u64));
-        have byte_vec.as_ptr() + 4 == bytes.as_ptr() + (((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64) by { rewrite(byte_vec.as_ptr(), bytes.as_ptr() + ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))); deduce(to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) + to_integer(4u64) <= 18446744073709551615, to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64) == to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) + to_integer(4u64)); }
-        have (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == byte_vec.as_ptr() + 4 by { rewrite(byte_vec.as_ptr(), at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))))); close(); }
+        have at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) + 4 == bytes.as_ptr() + (((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64) by {
+         rewrite(at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))), bytes.as_ptr() + ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))));
+         apply(adler_uint64_pointer_add4(bytes.as_ptr(), ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))));
+        }
         have to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64))) == to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64) by deduce(to_integer(adler_chunk_bytes(loop(1).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) - 4u64), 4u64 <= at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)), to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) <= to_integer((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64))), bytes.len() % 4u64 <= bytes.len(), to_integer((bytes.len()) % 22208u64) <= to_integer(bytes.len()), to_integer(adler_chunk_bytes(loop(0).iter.len(), 22208u64)) <= to_integer(((bytes.len()) - (bytes.len()) % 22208u64)));
-        have (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == bytes.as_ptr() + ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64)) by { rewrite(to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64))), to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64)); deduce((chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == byte_vec.as_ptr() + 4, byte_vec.as_ptr() + 4 == bytes.as_ptr() + (((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64)); }
+        have (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == bytes.as_ptr() + ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64)) by { rewrite(to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64))), to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64)); deduce((chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) + 4, at(lane_head, (chunk.as_ptr() + (22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)))) + 4 == bytes.as_ptr() + (((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64)); }
         have defined(22208 - (((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) by deduce(0 <= ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32), ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) <= 22208);
         // Retain the exact A transition at the actual inner back edge.
         have ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) <= 22204 by deduce(to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 22208);
         apply(adler_full_batch_within_advance(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)));
+        have forall (k: uint64) { k < ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64)) implies (bytes.as_ptr())[k] == (at(vector_a, bytes.as_ptr()))[k] } by {
+         intro() {
+          intro() {
+           have to_integer(k) < to_integer(bytes.len()) by deduce(
+            k < ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64)),
+            to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64))) <= to_integer(bytes.len())
+           );
+           close();
+          }
+         }
+        }
+        apply(adler_spec_extensional_u64(bytes.as_ptr(), at(vector_a, bytes.as_ptr()), ((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64)), to_integer(a), old(to_integer((self.b as u32)))));
         have truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521) == adler_spec_a_u64(bytes.as_ptr(), (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64), to_integer(a)) by {
+         rewrite(adler_spec_a_u64(bytes.as_ptr(), (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64), to_integer(a)), adler_spec_a_u64(at(vector_a, bytes.as_ptr()), (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64), to_integer(a)));
          rewrite(to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64))), to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64));
          rewrite(to_integer(a_vec.0[0]), to_integer(at(vector_a, a_vec.0[0]) + at(vector_a, val.0[0])));
          rewrite(to_integer(a_vec.0[1]), to_integer(at(vector_a, a_vec.0[1]) + at(vector_a, val.0[1])));
@@ -1341,6 +1598,7 @@ impl adler2::Adler32 {
          close();
         }
         have truncating_remainder(adler_lane_b(to_integer(b) + to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) * to_integer(a), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521) == adler_spec_b_u64(bytes.as_ptr(), (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64), to_integer(a), old(to_integer((self.b as u32)))) by {
+         rewrite(adler_spec_b_u64(bytes.as_ptr(), (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64), to_integer(a), old(to_integer((self.b as u32)))), adler_spec_b_u64(at(vector_a, bytes.as_ptr()), (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64), to_integer(a), old(to_integer((self.b as u32)))));
          rewrite(to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64))), to_integer(((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64));
          have to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4) + 4) by deduce(to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))) == to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4) + 4));
          rewrite(to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32))), to_integer((22208 - ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) - 4) + 4));
@@ -1363,7 +1621,34 @@ impl adler2::Adler32 {
         // The invariants at the back edge, one pass further on.
         have loop(0).iter.len() == at(loop(1).entry, loop(0).iter.len());
         have loop(0).iter.v.as_ptr() == bytes.as_ptr() + ((bytes.len() - bytes.len() % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64));
-        have loop(1).iter.v.as_ptr() == chunk.as_ptr() + (chunk.len() - adler_chunk_bytes(loop(1).iter.len(), 4u64));
+        have at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) <= chunk.len() by {
+         rewrite(chunk.len(), 22208u64);
+         close();
+        }
+        apply(adler_uint64_sub_add_cancel(chunk.len(), at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)), 4u64));
+        apply(adler_uint64_pointer_association(chunk.as_ptr(), chunk.len() - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)), 4u64));
+        apply(integer::uint64_subtract_to_integer(chunk.len(), at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))));
+        apply(integer::uint64_add_to_integer(chunk.len() - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)), 4u64));
+        have adler_chunk_bytes(loop(1).iter.len(), 4u64) <= chunk.len() by {
+         rewrite(chunk.len(), 22208u64);
+         close();
+        }
+        apply(integer::uint64_subtract_to_integer(chunk.len(), adler_chunk_bytes(loop(1).iter.len(), 4u64)));
+        have (chunk.len() - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64 == chunk.len() - adler_chunk_bytes(loop(1).iter.len(), 4u64) by deduce(
+         to_integer((chunk.len() - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64) == to_integer(chunk.len() - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4,
+         to_integer(chunk.len() - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) == to_integer(chunk.len()) - to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))),
+         to_integer(chunk.len() - adler_chunk_bytes(loop(1).iter.len(), 4u64)) == to_integer(chunk.len()) - to_integer(adler_chunk_bytes(loop(1).iter.len(), 4u64)),
+         to_integer(adler_chunk_bytes(loop(1).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) - 4u64),
+         to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)) - 4u64) == to_integer(at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) - 4
+        );
+        have at(lane_head, loop(1).iter.v.as_ptr()) == chunk.as_ptr() + (chunk.len() - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) by close();
+        have loop(1).iter.v.as_ptr() == chunk.as_ptr() + (chunk.len() - adler_chunk_bytes(loop(1).iter.len(), 4u64)) by {
+         rewrite(loop(1).iter.v.as_ptr(), at(lane_head, loop(1).iter.v.as_ptr()) + 4u64);
+         rewrite(at(lane_head, loop(1).iter.v.as_ptr()), chunk.as_ptr() + (chunk.len() - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))));
+         rewrite((chunk.as_ptr() + (chunk.len() - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64)))) + 4u64, chunk.as_ptr() + ((chunk.len() - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64));
+         rewrite((chunk.len() - at(lane_head, adler_chunk_bytes(loop(1).iter.len(), 4u64))) + 4u64, chunk.len() - adler_chunk_bytes(loop(1).iter.len(), 4u64));
+         close();
+        }
         have to_integer(loop(1).iter.len()) + (iterations + 1) == to_integer(chunk.len() / 4u64) by deduce(loop(1).iter.len() == at(lane_head, loop(1).iter.len()) - 1u64, 0u64 < at(lane_head, loop(1).iter.len()), to_integer(at(lane_head, loop(1).iter.len())) + iterations == to_integer(chunk.len() / 4u64));
         have loop(1).iter.len() <= chunk.len() / 4u64;
         // Every invariant at the back edge.
@@ -1381,6 +1666,7 @@ impl adler2::Adler32 {
         have bytes.as_ptr() == old(bytes.as_ptr());
         have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) };
         have bytes.len() == old(bytes.len() - bytes.len() % 4u64);
+        have bytes.len() <= old(bytes.len());
         have adler_chunk_bytes(loop(0).iter.len(), 22208u64) == at(loop(1).entry, adler_chunk_bytes(loop(0).iter.len(), 22208u64));
         have adler_chunk_bytes(loop(0).iter.len(), 22208u64) % 22208u64 == 0u64;
         have remainder_chunk.as_ptr() == bytes.as_ptr() + ((bytes.len()) - (bytes.len()) % 22208u64);
@@ -1428,6 +1714,7 @@ impl adler2::Adler32 {
         have bytes.as_ptr() == old(bytes.as_ptr());
         have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) };
         have bytes.len() == old(bytes.len() - bytes.len() % 4u64);
+        have bytes.len() <= old(bytes.len());
         have adler_chunk_bytes(loop(0).iter.len(), 22208u64) == at(loop(1).entry, adler_chunk_bytes(loop(0).iter.len(), 22208u64));
         have adler_chunk_bytes(loop(0).iter.len(), 22208u64) % 22208u64 == 0u64;
         have remainder_chunk.as_ptr() == bytes.as_ptr() + ((bytes.len()) - (bytes.len()) % 22208u64);
@@ -1458,7 +1745,11 @@ impl adler2::Adler32 {
        }
       }
      }
-      have loop(1).iter.len() == 0u64;
+      have loop(1).iter.v.len() < loop(1).iter.chunk_size by deduce(not (loop(1).iter.chunk_size <= loop(1).iter.v.len()));
+      have 0u64 < loop(1).iter.chunk_size by { rewrite(loop(1).iter.chunk_size, 4u64); close(); }
+      have loop(1).iter.len() == 0u64 by {
+       apply(adler_exhausted_quotient_zero(loop(1).iter.v.len(), loop(1).iter.chunk_size));
+      }
       apply(adler_chunk_bytes_none(4u64));
       have adler_chunk_bytes(loop(1).iter.len(), 4u64) == 0u64 by { rewrite(loop(1).iter.len(), 0u64); close(); }
       have adler_chunk_bytes(loop(1).iter.len(), 4u64) < 4u64 by deduce(adler_chunk_bytes(loop(1).iter.len(), 4u64) == 0u64);
@@ -1471,8 +1762,8 @@ impl adler2::Adler32 {
       have to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= to_integer(3) by deduce(to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) < to_integer(4));
       have (((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) <= 3;
       have ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) < 4 by deduce(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) <= 3);
-      have ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) % 4 == ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) by deduce(0 <= ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32), ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) < 4);
-      have ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) == 0 by deduce(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) % 4 == 0, ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) % 4 == ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32));
+      have ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) % 4 == ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) by { rewrite(adler_chunk_bytes(loop(1).iter.len(), 4u64), 0u64); close(); }
+      have ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) == 0 by { rewrite(adler_chunk_bytes(loop(1).iter.len(), 4u64), 0u64); close(); }
       have to_integer(adler_chunk_bytes(loop(1).iter.len(), 4u64)) == 0 by deduce(to_integer(((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32)) == to_integer(adler_chunk_bytes(loop(1).iter.len(), 4u64)), ((adler_chunk_bytes(loop(1).iter.len(), 4u64) as uint32) as int32) == 0);
       have adler_chunk_bytes(loop(1).iter.len(), 4u64) == 0u64;
       have to_integer((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) - adler_chunk_bytes(loop(1).iter.len(), 4u64)) == to_integer(((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) by { rewrite(adler_chunk_bytes(loop(1).iter.len(), 4u64), 0u64); close(); }
@@ -1544,7 +1835,11 @@ impl adler2::Adler32 {
       have at(full_seed_add, b) == at(full_lane_prefix, b) by close();
       have to_integer(at(full_seed_add, at(full_product, (22208u32 * a)))) == 22208 * to_integer(at(full_lane_prefix, a)) by close();
       have to_integer(at(full_seed_add, b) + at(full_seed_add, at(full_product, (22208u32 * a)))) == to_integer(at(full_seed_add, b)) + to_integer(at(full_seed_add, at(full_product, (22208u32 * a)))) by close();
-      step_until(loop(0).statement(2).entry);
+      if a == 0u32 {
+       step_until(loop(0).statement(2).entry);
+      } else {
+       step_until(loop(0).statement(2).entry);
+      }
       mark full_reduction_a;
       have at(full_reduction_a, a_vec.0[0]) == at(full_lane_prefix, a_vec.0[0]) by close();
       have at(full_reduction_a, a_vec.0[1]) == at(full_lane_prefix, a_vec.0[1]) by close();
@@ -1603,9 +1898,27 @@ impl adler2::Adler32 {
        rewrite(truncating_remainder(adler_lane_a(to_integer(at(full_lane_prefix, a)), to_integer(at(full_lane_prefix, a_vec.0[0])), to_integer(at(full_lane_prefix, a_vec.0[1])), to_integer(at(full_lane_prefix, a_vec.0[2])), to_integer(at(full_lane_prefix, a_vec.0[3]))), 65521), truncating_remainder(adler_lane_a(to_integer(at(full_lane_prefix, a)), truncating_remainder(to_integer(at(full_lane_prefix, a_vec.0[0])), 65521), truncating_remainder(to_integer(at(full_lane_prefix, a_vec.0[1])), 65521), truncating_remainder(to_integer(at(full_lane_prefix, a_vec.0[2])), 65521), truncating_remainder(to_integer(at(full_lane_prefix, a_vec.0[3])), 65521)), 65521));
        close();
       }
+      have to_integer((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64))) <= to_integer(bytes.len()) by deduce(
+       to_integer(adler_chunk_bytes(loop(0).iter.len(), 22208u64)) <= to_integer(((bytes.len()) - (bytes.len()) % 22208u64)),
+       to_integer(((bytes.len()) - (bytes.len()) % 22208u64)) <= to_integer(bytes.len())
+      );
+      have bytes.as_ptr() == at(full_lane_prefix, bytes.as_ptr()) by close();
+      have forall (k: uint64) { k < (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) implies bytes.as_ptr()[k] == (at(full_lane_prefix, bytes.as_ptr()))[k] } by {
+       intro() {
+        intro() {
+         have to_integer(k) < to_integer(bytes.len()) by deduce(
+          k < (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)),
+          to_integer((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64))) <= to_integer(bytes.len())
+         );
+         close();
+        }
+       }
+      }
+      apply(adler_spec_extensional_u64(bytes.as_ptr(), at(full_lane_prefix, bytes.as_ptr()), (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)), to_integer(at(full_lane_prefix, a)), old(to_integer((self.b as u32)))));
       have truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521) == adler_spec_a_u64(bytes.as_ptr(), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(a)) by {
        rewrite(truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521), truncating_remainder(adler_lane_a(to_integer(at(full_lane_prefix, a)), to_integer(at(full_lane_prefix, a_vec.0[0])), to_integer(at(full_lane_prefix, a_vec.0[1])), to_integer(at(full_lane_prefix, a_vec.0[2])), to_integer(at(full_lane_prefix, a_vec.0[3]))), 65521));
        rewrite(to_integer(a), to_integer(at(full_lane_prefix, a)));
+       rewrite(adler_spec_a_u64(bytes.as_ptr(), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(at(full_lane_prefix, a))), adler_spec_a_u64(at(full_lane_prefix, bytes.as_ptr()), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(at(full_lane_prefix, a))));
        close();
       }
       have to_integer(at(full_scalar_mod, b)) == to_integer(at(full_lane_prefix, b)) + 22208 * to_integer(at(full_lane_prefix, a)) by close();
@@ -1634,7 +1947,12 @@ impl adler2::Adler32 {
        rewrite(to_integer(b_vec.0[3]), truncating_remainder(to_integer(at(full_lane_prefix, b_vec.0[3])), 65521));
        close();
       }
-      have truncating_remainder(adler_lane_b(to_integer(b), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521) == adler_spec_b_u64(bytes.as_ptr(), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(a), old(to_integer((self.b as u32)))) by { rewrite(truncating_remainder(adler_lane_b(to_integer(b), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521), truncating_remainder(adler_lane_b(to_integer(at(full_lane_prefix, b)) + 22208 * to_integer(at(full_lane_prefix, a)), to_integer(at(full_lane_prefix, a_vec.0[1])), to_integer(at(full_lane_prefix, a_vec.0[2])), to_integer(at(full_lane_prefix, a_vec.0[3])), to_integer(at(full_lane_prefix, b_vec.0[0])), to_integer(at(full_lane_prefix, b_vec.0[1])), to_integer(at(full_lane_prefix, b_vec.0[2])), to_integer(at(full_lane_prefix, b_vec.0[3]))), 65521)); close(); }
+      have truncating_remainder(adler_lane_b(to_integer(b), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521) == adler_spec_b_u64(bytes.as_ptr(), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(a), old(to_integer((self.b as u32)))) by {
+       rewrite(truncating_remainder(adler_lane_b(to_integer(b), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521), truncating_remainder(adler_lane_b(to_integer(at(full_lane_prefix, b)) + 22208 * to_integer(at(full_lane_prefix, a)), to_integer(at(full_lane_prefix, a_vec.0[1])), to_integer(at(full_lane_prefix, a_vec.0[2])), to_integer(at(full_lane_prefix, a_vec.0[3])), to_integer(at(full_lane_prefix, b_vec.0[0])), to_integer(at(full_lane_prefix, b_vec.0[1])), to_integer(at(full_lane_prefix, b_vec.0[2])), to_integer(at(full_lane_prefix, b_vec.0[3]))), 65521));
+       rewrite(to_integer(a), to_integer(at(full_lane_prefix, a)));
+       rewrite(adler_spec_b_u64(bytes.as_ptr(), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(at(full_lane_prefix, a)), old(to_integer((self.b as u32)))), adler_spec_b_u64(at(full_lane_prefix, bytes.as_ptr()), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(at(full_lane_prefix, a)), old(to_integer((self.b as u32)))));
+       close();
+      }
       apply(integer::uint32_remainder_less_than_divisor(at(full_scalar_mod, b), 65521u32));
       have b < 65521u32 by { rewrite(b, at(full_scalar_mod, b) % 65521u32); close(); }
       have to_integer(b) <= 65520 by deduce(to_integer(b) < 65521);
@@ -1712,17 +2030,48 @@ impl adler2::Adler32 {
       have to_integer(b_vec.0[3]) <= 65520 by close();
       have (bytes.as_ptr() + (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64))) == bytes.as_ptr() + (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) by close();
       have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) } by close();
+      have bytes.as_ptr() == at(batch_reduced, bytes.as_ptr()) by close();
+      have forall (k: uint64) { k < (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) implies bytes.as_ptr()[k] == (at(batch_reduced, bytes.as_ptr()))[k] } by {
+       intro() {
+        intro() {
+         have to_integer(k) < to_integer(bytes.len()) by deduce(
+          k < (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)),
+          to_integer((((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64))) <= to_integer(bytes.len())
+         );
+         close();
+        }
+       }
+      }
+      apply(adler_spec_extensional_u64(bytes.as_ptr(), at(batch_reduced, bytes.as_ptr()), (((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)), to_integer(at(batch_reduced, a)), old(to_integer((self.b as u32)))));
       have truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521) == adler_spec_a_u64(bytes.as_ptr(), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(a)) by {
        rewrite(a, at(batch_reduced, a));
        rewrite(a_vec.0[0], at(batch_reduced, a_vec.0[0]));
        rewrite(a_vec.0[1], at(batch_reduced, a_vec.0[1]));
        rewrite(a_vec.0[2], at(batch_reduced, a_vec.0[2]));
        rewrite(a_vec.0[3], at(batch_reduced, a_vec.0[3]));
+       rewrite(adler_spec_a_u64(bytes.as_ptr(), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(at(batch_reduced, a))), adler_spec_a_u64(at(batch_reduced, bytes.as_ptr()), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(at(batch_reduced, a))));
        close();
       }
-      have truncating_remainder(adler_lane_b(to_integer(b), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521) == adler_spec_b_u64(bytes.as_ptr(), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(a), old(to_integer((self.b as u32)))) by close();
+      have truncating_remainder(adler_lane_b(to_integer(b), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521) == adler_spec_b_u64(bytes.as_ptr(), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(a), old(to_integer((self.b as u32)))) by {
+       rewrite(a, at(batch_reduced, a));
+       rewrite(b, at(batch_reduced, b));
+       rewrite(a_vec.0[1], at(batch_reduced, a_vec.0[1]));
+       rewrite(a_vec.0[2], at(batch_reduced, a_vec.0[2]));
+       rewrite(a_vec.0[3], at(batch_reduced, a_vec.0[3]));
+       rewrite(b_vec.0[0], at(batch_reduced, b_vec.0[0]));
+       rewrite(b_vec.0[1], at(batch_reduced, b_vec.0[1]));
+       rewrite(b_vec.0[2], at(batch_reduced, b_vec.0[2]));
+       rewrite(b_vec.0[3], at(batch_reduced, b_vec.0[3]));
+       rewrite(adler_spec_b_u64(bytes.as_ptr(), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(at(batch_reduced, a)), old(to_integer((self.b as u32)))), adler_spec_b_u64(at(batch_reduced, bytes.as_ptr()), ((bytes.len()) - (bytes.len()) % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64), to_integer(at(batch_reduced, a)), old(to_integer((self.b as u32)))));
+       close();
+      }
       // The outer invariants at the back edge, one batch further on.
-      have loop(0).iter.len() == at(outer_head, loop(0).iter.len()) - 1u64;
+      have loop(0).iter.len() == at(outer_head, loop(0).iter.len()) - 1u64 by {
+       apply(adler_quotient_step(at(outer_head, loop(0).iter.v.len()), 22208u64));
+       rewrite(loop(0).iter.v.len(), at(outer_head, loop(0).iter.v.len()) - 22208u64);
+       rewrite(loop(0).iter.chunk_size, 22208u64);
+       close();
+      }
       have to_integer(loop(0).iter.len()) + (iterations + 1) == to_integer((bytes.len()) / 22208u64) by deduce(loop(0).iter.len() == at(outer_head, loop(0).iter.len()) - 1u64, 0u64 < at(outer_head, loop(0).iter.len()), to_integer(at(outer_head, loop(0).iter.len())) + iterations == to_integer((bytes.len()) / 22208u64));
       have iterations + 1 == (to_integer((bytes.len()) / 22208u64) - to_integer(loop(0).iter.len())) by deduce(to_integer(loop(0).iter.len()) + (iterations + 1) == to_integer((bytes.len()) / 22208u64));
       have loop(0).iter.v.as_ptr() == bytes.as_ptr() + ((bytes.len() - bytes.len() % 22208u64) - adler_chunk_bytes(loop(0).iter.len(), 22208u64)) by close();
@@ -1733,6 +2082,7 @@ impl adler2::Adler32 {
        have bytes.as_ptr() == old(bytes.as_ptr());
        have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) };
        have bytes.len() == old(bytes.len() - bytes.len() % 4u64);
+       have bytes.len() <= old(bytes.len());
        have a <= 65520u32;
        have b <= 65520u32;
        have adler_chunk_bytes(loop(0).iter.len(), 22208u64) % 22208u64 == 0u64;
@@ -1765,6 +2115,7 @@ impl adler2::Adler32 {
        have bytes.as_ptr() == old(bytes.as_ptr());
        have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) };
        have bytes.len() == old(bytes.len() - bytes.len() % 4u64);
+       have bytes.len() <= old(bytes.len());
        have a <= 65520u32;
        have b <= 65520u32;
        have adler_chunk_bytes(loop(0).iter.len(), 22208u64) % 22208u64 == 0u64;
@@ -1789,7 +2140,11 @@ impl adler2::Adler32 {
       }
      }
      }
-     have loop(0).iter.len() == 0u64;
+     have loop(0).iter.v.len() < loop(0).iter.chunk_size by deduce(not (loop(0).iter.chunk_size <= loop(0).iter.v.len()));
+     have 0u64 < loop(0).iter.chunk_size by { rewrite(loop(0).iter.chunk_size, 22208u64); close(); }
+     have loop(0).iter.len() == 0u64 by {
+      apply(adler_exhausted_quotient_zero(loop(0).iter.v.len(), loop(0).iter.chunk_size));
+     }
      apply(adler_chunk_bytes_none(22208u64));
      have adler_chunk_bytes(loop(0).iter.len(), 22208u64) == 0u64 by { rewrite(loop(0).iter.len(), 0u64); close(); }
      have adler_chunk_bytes(loop(0).iter.len(), 22208u64) < 22208u64 by deduce(adler_chunk_bytes(loop(0).iter.len(), 22208u64) == 0u64);
@@ -1838,17 +2193,18 @@ impl adler2::Adler32 {
      have bytes.len() == old(bytes.len() - bytes.len() % 4u64) by close();
      have adler_chunk_bytes(loop(2).iter.len(), 4u64) <= 22208u64 by deduce(adler_chunk_bytes(loop(2).iter.len(), 4u64) == remainder_chunk.len(), remainder_chunk.len() <= 22204u64);
      apply(adler_bounded_count(remainder_chunk.len()));
-     have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == remainder_chunk by { rewrite(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32), ((remainder_chunk.len() as u32) as i32)); close(); }
+     have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == remainder_chunk.as_ptr() by { rewrite(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32), ((remainder_chunk.len() as u32) as i32)); close(); }
      have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == remainder_chunk.as_ptr() + (remainder_chunk.len() - adler_chunk_bytes(loop(2).iter.len(), 4u64)) by {
-      apply(adler_uint64_self_subtract(remainder_chunk.len())); rewrite(adler_chunk_bytes(loop(2).iter.len(), 4u64), remainder_chunk.len()); rewrite(to_integer(remainder_chunk.len() - remainder_chunk.len()), to_integer(0u64)); deduce((remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == remainder_chunk);
+      apply(adler_uint64_self_subtract(remainder_chunk.len())); rewrite(adler_chunk_bytes(loop(2).iter.len(), 4u64), remainder_chunk.len()); rewrite(to_integer(remainder_chunk.len() - remainder_chunk.len()), to_integer(0u64)); deduce((remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == remainder_chunk.as_ptr());
      }
      have adler_chunk_bytes(loop(2).iter.len(), 4u64) <= remainder_chunk.len() by { rewrite(adler_chunk_bytes(loop(2).iter.len(), 4u64), remainder_chunk.len()); close(); }
+     have bytes.len() % 4u64 <= bytes.len() by close();
      have to_integer((bytes.len())) <= to_integer(bytes.len()) by deduce(bytes.len() % 4u64 <= bytes.len());
      have to_integer((bytes.len()) % 22208u64) <= to_integer((bytes.len())) by close();
      have to_integer(((bytes.len()) - (bytes.len()) % 22208u64)) <= to_integer((bytes.len())) by deduce(to_integer((bytes.len()) % 22208u64) <= to_integer((bytes.len())), bytes.len() % 4u64 <= bytes.len());
      have to_integer(((bytes.len()) - (bytes.len()) % 22208u64)) <= to_integer(bytes.len()) by deduce(to_integer(((bytes.len()) - (bytes.len()) % 22208u64)) <= to_integer((bytes.len())), to_integer((bytes.len())) <= to_integer(bytes.len()), to_integer((bytes.len()) % 22208u64) <= to_integer((bytes.len())), bytes.len() % 4u64 <= bytes.len());
      have to_integer(((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64))) == to_integer(((bytes.len()) - (bytes.len()) % 22208u64)) by { rewrite(adler_chunk_bytes(loop(2).iter.len(), 4u64), remainder_chunk.len()); rewrite(remainder_chunk.len(), (bytes.len()) % 22208u64); close(); }
-     have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == bytes.as_ptr() + ((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64)) by { rewrite(to_integer(((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(((bytes.len()) - (bytes.len()) % 22208u64))); deduce((remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == remainder_chunk, remainder_chunk.as_ptr() == bytes.as_ptr() + ((bytes.len()) - (bytes.len()) % 22208u64)); }
+     have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == bytes.as_ptr() + ((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64)) by { rewrite(to_integer(((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(((bytes.len()) - (bytes.len()) % 22208u64))); deduce((remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == remainder_chunk.as_ptr(), remainder_chunk.as_ptr() == bytes.as_ptr() + ((bytes.len()) - (bytes.len()) % 22208u64)); }
      have to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) <= to_integer((bytes.len())) by { rewrite(adler_chunk_bytes(loop(2).iter.len(), 4u64), remainder_chunk.len()); rewrite(remainder_chunk.len(), (bytes.len()) % 22208u64); close(); }
      have 0 <= to_integer(b);
      have to_integer(b) <= 4294967295;
@@ -1866,7 +2222,11 @@ impl adler2::Adler32 {
      // The remainder continues the uint64 running prefix at its cursor.
      have truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521) == adler_spec_a_u64(bytes.as_ptr(), (bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64), to_integer(a)) by { rewrite(to_integer(((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(((bytes.len()) - (bytes.len()) % 22208u64))); close(); }
      have truncating_remainder(adler_lane_b(to_integer(b) + to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) * to_integer(a), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521) == adler_spec_b_u64(bytes.as_ptr(), (bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64), to_integer(a), old(to_integer((self.b as u32)))) by { rewrite(to_integer(((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(((bytes.len()) - (bytes.len()) % 22208u64))); rewrite(to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))), 0); have to_integer(b) + 0 * to_integer(a) == to_integer(b) by deduce(); rewrite(to_integer(b) + 0 * to_integer(a), to_integer(b)); close(); }
+     have old(bytes.len() % 4u64) <= old(bytes.len()) by close();
+     have bytes.len() <= old(bytes.len()) by deduce(bytes.len() == old(bytes.len() - bytes.len() % 4u64), old(bytes.len() % 4u64) <= old(bytes.len()));
      have defined(((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32));
+     have separate(memory((a_vec as (uint8 *))[0..16]), at(function.entry, memory(bytes[0u64..program::bytes.len()]))) by close();
+     have separate(memory((b_vec as (uint8 *))[0..16]), at(function.entry, memory(bytes[0u64..program::bytes.len()]))) by close();
      loop {
       decreases loop(2).iter.len();
       invariant loop(2).iter.chunk_size == 4u64;
@@ -1887,6 +2247,7 @@ impl adler2::Adler32 {
       invariant to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) <= to_integer((bytes.len()));
       invariant to_integer((bytes.len())) <= to_integer(bytes.len());
       invariant bytes.len() % 4u64 <= bytes.len();
+      invariant bytes.len() <= old(bytes.len());
       invariant bytes.as_ptr() == old(bytes.as_ptr());
       invariant bytes.len() == old(bytes.len() - bytes.len() % 4u64);
       invariant a <= 65520u32;
@@ -1911,6 +2272,8 @@ impl adler2::Adler32 {
       invariant remainder_chunk.len() % 4u64 == 0u64;
       invariant remainder_chunk.len() <= 22204u64;
       initialize by {
+       have loop(2).iter.chunk_size == 4u64;
+       have loop(2).iter.v.len() == adler_chunk_bytes(loop(2).iter.len(), 4u64);
        have adler_chunk_bytes(loop(2).iter.len(), 4u64) <= 22208u64;
        have truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521) == adler_spec_a_u64(bytes.as_ptr(), (bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64), to_integer(a));
        have 0 <= adler_lane_b(to_integer(b) + to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) * to_integer(a), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3]));
@@ -1923,8 +2286,10 @@ impl adler2::Adler32 {
        have to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) <= to_integer((bytes.len()));
        have to_integer((bytes.len())) <= to_integer(bytes.len());
        have bytes.len() % 4u64 <= bytes.len();
+       have bytes.len() <= old(bytes.len());
        have bytes.as_ptr() == old(bytes.as_ptr());
        have bytes.len() == old(bytes.len() - bytes.len() % 4u64);
+       have bytes.len() <= old(bytes.len());
        have a <= 65520u32;
        have b <= 65520u32;
        have 0 <= ((remainder_chunk.len() as u32) as i32);
@@ -2020,7 +2385,7 @@ impl adler2::Adler32 {
         }
         have remainder_chunk.len() <= 22208u64 by deduce(remainder_chunk.len() <= 22204u64);
         have remainder_chunk.len() - adler_chunk_bytes(loop(2).iter.len(), 4u64) <= 22208u64 by deduce(adler_chunk_bytes(loop(2).iter.len(), 4u64) <= remainder_chunk.len(), remainder_chunk.len() <= 22208u64);
-        apply(adler_count_byte_pointer(remainder_chunk, remainder_chunk.len() - adler_chunk_bytes(loop(2).iter.len(), 4u64)));
+        apply(adler_count_byte_pointer(remainder_chunk.as_ptr(), remainder_chunk.len() - adler_chunk_bytes(loop(2).iter.len(), 4u64)));
         apply(adler_count_step(remainder_chunk.len(), adler_chunk_bytes(loop(2).iter.len(), 4u64)));
         have loop(2).iter.v.as_ptr() == (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) by {
          rewrite(to_integer(((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), to_integer((((remainder_chunk.len() - adler_chunk_bytes(loop(2).iter.len(), 4u64)) as uint32) as int32)));
@@ -2048,14 +2413,24 @@ impl adler2::Adler32 {
         have 4u64 <= at(lane_head, loop(2).iter.v.len());
         apply(integer::uint64_subtract_to_integer(at(lane_head, loop(2).iter.v.len()), 4u64));
         have loop(2).iter.v.len() == at(lane_head, loop(2).iter.v.len()) - 4u64 by close();
-        have loop(2).iter.len() == at(lane_head, loop(2).iter.len()) - 1u64;
+        have loop(2).iter.len() == at(lane_head, loop(2).iter.len()) - 1u64 by {
+         apply(adler_quotient_step(at(lane_head, loop(2).iter.v.len()), 4u64));
+         rewrite(loop(2).iter.v.len(), at(lane_head, loop(2).iter.v.len()) - 4u64);
+         rewrite(loop(2).iter.chunk_size, 4u64);
+         close();
+        }
         have to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) - 4u64) by { rewrite(loop(2).iter.len(), at(lane_head, loop(2).iter.len()) - 1u64); close(); }
         have 4u64 <= at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64));
         have at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) <= 22208u64;
         apply(integer::uint64_subtract_to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)), 4u64));
         have adler_chunk_bytes(loop(2).iter.len(), 4u64) == at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) - 4u64 by deduce(to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) - 4u64), to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) - 4u64) == to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) - to_integer(4u64));
         apply(adler_count_lane_step(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))));
-        have to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4);
+        have to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4) by {
+         rewrite(adler_chunk_bytes(loop(2).iter.len(), 4u64), at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) - 4u64);
+         close();
+        }
+        have 0 <= ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) by deduce(to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204);
+        have ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) <= ((remainder_chunk.len() as u32) as i32) by deduce(to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204);
         have to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4)) == to_integer((((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))) by deduce(to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204);
         have 0 <= to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4)) by { rewrite(to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4)), to_integer((((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))))); close(); }
         have to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4)) <= 22204 by { rewrite(to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4)), to_integer((((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))))); close(); }
@@ -2081,6 +2456,10 @@ impl adler2::Adler32 {
         have to_integer(4u64) <= to_integer(bytes.len() - ((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))) by deduce(4u64 <= at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)), to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) <= to_integer((bytes.len())), to_integer((bytes.len())) <= to_integer(bytes.len()), bytes.len() % 4u64 <= bytes.len());
         have to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))) <= to_integer(18446744073709551611u64) by deduce(4u64 <= at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)), to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) <= to_integer((bytes.len())), bytes.len() % 4u64 <= bytes.len());
         have to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))) + 4 <= 18446744073709551615 by deduce(to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))) <= to_integer(18446744073709551611u64));
+        apply(integer::uint64_to_integer_less_equal_implies_less_equal(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))), bytes.len()));
+        apply(integer::uint64_to_integer_less_equal_implies_less_equal(4u64, bytes.len() - ((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))));
+        have old(bytes.len() % 4u64) <= old(bytes.len()) by close();
+        have bytes.len() <= old(bytes.len()) by deduce(bytes.len() == old(bytes.len() - bytes.len() % 4u64), old(bytes.len() % 4u64) <= old(bytes.len()));
         mark remainder_constructor;
         step_until(loop(2).statement(1).entry);
         mark vector_a;
@@ -2170,8 +2549,34 @@ impl adler2::Adler32 {
         have to_integer(at(vector_a, val.0[3])) <= 255;
         apply(adler_lane_iterator_add_contracts(((remainder_chunk.len() as u32) as i32), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(vector_a, a_vec.0[3]), at(vector_a, b_vec.0[3]), at(vector_a, val.0[3])));
         apply(adler_lane_iterator_native_preservation(((remainder_chunk.len() as u32) as i32), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(vector_a, a_vec.0[3]), at(vector_a, b_vec.0[3]), at(vector_a, val.0[3])));
+        have 0 <= ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) by deduce(to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204);
+        have ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) <= ((remainder_chunk.len() as u32) as i32) by deduce(to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204);
         have to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4)) == to_integer((((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))) by deduce(to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204);
-        have truncating_remainder(adler_lane_a(to_integer(a), to_integer(at(vector_a, a_vec.0[0])), to_integer(at(vector_a, a_vec.0[1])), to_integer(at(vector_a, a_vec.0[2])), to_integer(at(vector_a, a_vec.0[3]))), 65521) == adler_spec_a_u64(at(vector_a, bytes.as_ptr()), ((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(a)) by { close(); }
+        have at(vector_a, a_vec.0[0]) == at(lane_head, a_vec.0[0]) by close();
+        have at(vector_a, a_vec.0[1]) == at(lane_head, a_vec.0[1]) by close();
+        have at(vector_a, a_vec.0[2]) == at(lane_head, a_vec.0[2]) by close();
+        have at(vector_a, a_vec.0[3]) == at(lane_head, a_vec.0[3]) by close();
+        have at(vector_a, b_vec.0[0]) == at(lane_head, b_vec.0[0]) by close();
+        have at(vector_a, b_vec.0[1]) == at(lane_head, b_vec.0[1]) by close();
+        have at(vector_a, b_vec.0[2]) == at(lane_head, b_vec.0[2]) by close();
+        have at(vector_a, b_vec.0[3]) == at(lane_head, b_vec.0[3]) by close();
+        have at(vector_a, bytes.as_ptr()) == at(lane_head, bytes.as_ptr()) by close();
+        have forall (k: uint64) { k < ((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) implies (at(vector_a, bytes.as_ptr()))[k] == (at(lane_head, bytes.as_ptr()))[k] } by {
+         intro() {
+          intro() {
+           have to_integer(k) < to_integer(bytes.len()) by deduce(
+            k < ((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))),
+            to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))) <= to_integer(bytes.len())
+           );
+           close();
+          }
+         }
+        }
+        apply(adler_spec_extensional_u64(at(vector_a, bytes.as_ptr()), at(lane_head, bytes.as_ptr()), ((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(a), old(to_integer((self.b as u32)))));
+        have truncating_remainder(adler_lane_a(to_integer(a), to_integer(at(vector_a, a_vec.0[0])), to_integer(at(vector_a, a_vec.0[1])), to_integer(at(vector_a, a_vec.0[2])), to_integer(at(vector_a, a_vec.0[3]))), 65521) == adler_spec_a_u64(at(vector_a, bytes.as_ptr()), ((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(a)) by {
+         rewrite(adler_spec_a_u64(at(vector_a, bytes.as_ptr()), ((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(a)), adler_spec_a_u64(at(lane_head, bytes.as_ptr()), ((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(a)));
+         close();
+        }
         have 0 <= adler_lane_b(to_integer(b) + to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4)) * to_integer(a), to_integer(at(vector_a, a_vec.0[1])), to_integer(at(vector_a, a_vec.0[2])), to_integer(at(vector_a, a_vec.0[3])), to_integer(at(vector_a, b_vec.0[0])), to_integer(at(vector_a, b_vec.0[1])), to_integer(at(vector_a, b_vec.0[2])), to_integer(at(vector_a, b_vec.0[3]))) by { have to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4)) == to_integer(((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) by deduce(to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4)) == to_integer(((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))); rewrite(to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4)), to_integer(((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))); close(); }
         apply(integer::uint32_add_to_integer(at(vector_a, a_vec.0[0]), at(vector_a, val.0[0])));
         have to_integer(at(vector_a, b_vec.0[0])) + (to_integer(at(vector_a, a_vec.0[0])) + to_integer(at(vector_a, val.0[0]))) <= 4294967295 by { rewrite(to_integer(at(vector_a, a_vec.0[0])) + to_integer(at(vector_a, val.0[0])), to_integer(at(vector_a, a_vec.0[0]) + at(vector_a, val.0[0]))); close(); }
@@ -2244,7 +2649,13 @@ impl adler2::Adler32 {
         have 0 <= ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) by deduce(to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)));
         have ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) <= ((remainder_chunk.len() as u32) as i32) by deduce(to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204);
         have 0 <= ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) and ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) <= ((remainder_chunk.len() as u32) as i32) by close();
-        have ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) % 4 == 0 by { rewrite(to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4)); deduce(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) % 4 == 0, 4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204); }
+        have at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= 22208 by deduce(
+         at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32),
+         ((remainder_chunk.len() as u32) as i32) <= 22204
+        );
+        have ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) % 4 == 0 by {
+         apply(adler_int32_multiple_of_4_step(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)));
+        }
         have to_integer((((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) + 4) == to_integer(((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) by deduce(to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204);
         have 0 <= to_integer(((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) by deduce(4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204);
         have to_integer(((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) <= 22200 by deduce(4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204);
@@ -2280,24 +2691,42 @@ impl adler2::Adler32 {
         have to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) <= to_integer((bytes.len())) by deduce(to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) - 4u64), 4u64 <= at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)), to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) <= to_integer((bytes.len())), bytes.len() % 4u64 <= bytes.len());
         have to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))) <= to_integer(18446744073709551611u64) by deduce(4u64 <= at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)), to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) <= to_integer((bytes.len())), bytes.len() % 4u64 <= bytes.len());
         // The cursor term advanced by four bytes with the count.
-        apply(adler_bounded_pointer_association(remainder_chunk, (((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))));
+        apply(adler_bounded_pointer_association(remainder_chunk.as_ptr(), (((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))));
         have at(lane_head, (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))) == remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)));
-        have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == at(lane_head, (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))) + 4 by { rewrite(at(lane_head, (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))), remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))); rewrite((remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))) + 4, remainder_chunk.as_ptr() + ((((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) + 4)); rewrite(to_integer((((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) + 4), to_integer(((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))); deduce(); }
+        have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == at(lane_head, (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))) + 4 by { rewrite(at(lane_head, (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))), remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))); rewrite((remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))) + 4, remainder_chunk.as_ptr() + ((((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) + 4)); rewrite(to_integer((((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) + 4), to_integer(((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))); close(); }
         have to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))) + to_integer(4u64) <= 18446744073709551615 by deduce(to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))) <= to_integer(18446744073709551611u64));
         apply(integer::uint64_add_to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))), 4u64));
-        have byte_vec.as_ptr() + 4 == bytes.as_ptr() + (((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64) by { rewrite(byte_vec.as_ptr(), bytes.as_ptr() + ((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))); deduce(to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))) + to_integer(4u64) <= 18446744073709551615, to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64) == to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))) + to_integer(4u64)); }
-        have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == byte_vec.as_ptr() + 4 by { rewrite(byte_vec.as_ptr(), at(lane_head, (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))))); close(); }
+        have at(lane_head, (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))) + 4 == bytes.as_ptr() + (((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64) by {
+         rewrite(at(lane_head, (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))), bytes.as_ptr() + ((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))));
+         apply(adler_uint64_pointer_add4(bytes.as_ptr(), ((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))));
+        }
         have to_integer(((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64))) == to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64) by deduce(to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) - 4u64), 4u64 <= at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)), to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) <= to_integer((bytes.len())), bytes.len() % 4u64 <= bytes.len());
-        have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == bytes.as_ptr() + ((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64)) by { rewrite(to_integer(((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64)); deduce((remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == byte_vec.as_ptr() + 4, byte_vec.as_ptr() + 4 == bytes.as_ptr() + (((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64)); }
+        have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == bytes.as_ptr() + ((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64)) by { rewrite(to_integer(((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64)); deduce((remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == at(lane_head, (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))) + 4, at(lane_head, (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))) + 4 == bytes.as_ptr() + (((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64)); }
         have adler_chunk_bytes(loop(2).iter.len(), 4u64) <= 22208u64 by deduce(to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) - 4u64), 4u64 <= at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)), at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) <= 22208u64);
         have adler_chunk_bytes(loop(2).iter.len(), 4u64) <= remainder_chunk.len() by deduce(to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) - 4u64), 4u64 <= at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)), at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) <= remainder_chunk.len());
-        apply(adler_bounded_pointer_association(remainder_chunk, (((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))));
+        apply(adler_bounded_pointer_association(remainder_chunk.as_ptr(), (((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)))));
         have to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == to_integer((((remainder_chunk.len() as u32) as i32) - at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) + 4) by deduce(to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) == to_integer(at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) - 4), 4 <= at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)), at(lane_head, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204);
         have (remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == remainder_chunk.as_ptr() + (((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32));
         // A advances at the uint64 cursor, using the real iterator state.
         have to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4) + 4) == to_integer(((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) by deduce(0 <= ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32), ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) <= ((remainder_chunk.len() as u32) as i32), ((remainder_chunk.len() as u32) as i32) <= 22204, 0 <= to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4)));
         have defined((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4) + 4) by close();
+        have to_integer(((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64))) <= to_integer(bytes.len()) by deduce(
+         to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) <= to_integer((bytes.len()))
+        );
+        have forall (k: uint64) { k < ((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64)) implies (bytes.as_ptr())[k] == (at(vector_a, bytes.as_ptr()))[k] } by {
+         intro() {
+          intro() {
+           have to_integer(k) < to_integer(bytes.len()) by deduce(
+            k < ((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64)),
+            to_integer(((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64))) <= to_integer(bytes.len())
+           );
+           close();
+          }
+         }
+        }
+        apply(adler_spec_extensional_u64(bytes.as_ptr(), at(vector_a, bytes.as_ptr()), ((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64)), to_integer(a), old(to_integer((self.b as u32)))));
         have truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521) == adler_spec_a_u64(bytes.as_ptr(), (bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64), to_integer(a)) by {
+         rewrite(adler_spec_a_u64(bytes.as_ptr(), (bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64), to_integer(a)), adler_spec_a_u64(at(vector_a, bytes.as_ptr()), (bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64), to_integer(a)));
          rewrite(to_integer(((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64));
          rewrite(to_integer(a_vec.0[0]), to_integer(at(vector_a, a_vec.0[0]) + at(vector_a, val.0[0])));
          rewrite(to_integer(a_vec.0[1]), to_integer(at(vector_a, a_vec.0[1]) + at(vector_a, val.0[1])));
@@ -2326,6 +2755,7 @@ impl adler2::Adler32 {
          close();
         }
         have truncating_remainder(adler_lane_b(to_integer(b) + to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) * to_integer(a), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521) == adler_spec_b_u64(bytes.as_ptr(), (bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64), to_integer(a), old(to_integer((self.b as u32)))) by {
+         rewrite(adler_spec_b_u64(bytes.as_ptr(), (bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64), to_integer(a), old(to_integer((self.b as u32)))), adler_spec_b_u64(at(vector_a, bytes.as_ptr()), (bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64), to_integer(a), old(to_integer((self.b as u32)))));
          rewrite(to_integer(((bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64))), to_integer(((bytes.len()) - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64));
          have to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4) + 4) by deduce(to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) == to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4) + 4));
          rewrite(to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))), to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) - 4) + 4));
@@ -2346,12 +2776,49 @@ impl adler2::Adler32 {
          close();
         }
         // The invariants at the back edge, one pass further on.
-        have loop(2).iter.v.as_ptr() == remainder_chunk.as_ptr() + (remainder_chunk.len() - adler_chunk_bytes(loop(2).iter.len(), 4u64));
+        have at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) <= remainder_chunk.len() by close();
+        apply(adler_uint64_sub_add_cancel(remainder_chunk.len(), at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)), 4u64));
+        apply(adler_uint64_pointer_association(remainder_chunk.as_ptr(), remainder_chunk.len() - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)), 4u64));
+        apply(integer::uint64_subtract_to_integer(remainder_chunk.len(), at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))));
+        apply(integer::uint64_add_to_integer(remainder_chunk.len() - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)), 4u64));
+        apply(integer::uint64_subtract_to_integer(remainder_chunk.len(), adler_chunk_bytes(loop(2).iter.len(), 4u64)));
+        have (remainder_chunk.len() - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64 == remainder_chunk.len() - adler_chunk_bytes(loop(2).iter.len(), 4u64) by deduce(
+         to_integer((remainder_chunk.len() - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64) == to_integer(remainder_chunk.len() - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4,
+         to_integer(remainder_chunk.len() - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) == to_integer(remainder_chunk.len()) - to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))),
+         to_integer(remainder_chunk.len() - adler_chunk_bytes(loop(2).iter.len(), 4u64)) == to_integer(remainder_chunk.len()) - to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)),
+         to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) == to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) - 4u64),
+         to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) - 4u64) == to_integer(at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) - 4
+        );
+        have at(lane_head, loop(2).iter.v.as_ptr()) == remainder_chunk.as_ptr() + (remainder_chunk.len() - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) by close();
+        have loop(2).iter.v.as_ptr() == remainder_chunk.as_ptr() + (remainder_chunk.len() - adler_chunk_bytes(loop(2).iter.len(), 4u64)) by {
+         rewrite(loop(2).iter.v.as_ptr(), at(lane_head, loop(2).iter.v.as_ptr()) + 4u64);
+         rewrite(at(lane_head, loop(2).iter.v.as_ptr()), remainder_chunk.as_ptr() + (remainder_chunk.len() - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))));
+         rewrite((remainder_chunk.as_ptr() + (remainder_chunk.len() - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)))) + 4u64, remainder_chunk.as_ptr() + ((remainder_chunk.len() - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64));
+         rewrite((remainder_chunk.len() - at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64))) + 4u64, remainder_chunk.len() - adler_chunk_bytes(loop(2).iter.len(), 4u64));
+         close();
+        }
         have to_integer(loop(2).iter.len()) + (iterations + 1) == to_integer(remainder_chunk.len() / 4u64) by deduce(loop(2).iter.len() == at(lane_head, loop(2).iter.len()) - 1u64, 0u64 < at(lane_head, loop(2).iter.len()), to_integer(at(lane_head, loop(2).iter.len())) + iterations == to_integer(remainder_chunk.len() / 4u64));
         have loop(2).iter.len() <= remainder_chunk.len() / 4u64 by deduce(to_integer(loop(2).iter.len()) + (iterations + 1) == to_integer(remainder_chunk.len() / 4u64), 0 <= iterations);
         have remainder_chunk.len() % 4u64 == 0u64;
         have remainder_chunk.len() <= 22204u64;
         // Every invariant at the back edge.
+        have to_integer(((remainder_chunk.len() as u32) as i32)) - to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= 2147483647 by deduce(
+         0 <= ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32),
+         ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) <= ((remainder_chunk.len() as u32) as i32),
+         ((remainder_chunk.len() as u32) as i32) <= 22204
+        );
+        have to_integer(((remainder_chunk.len() as u32) as i32)) - to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) >= -2147483648 by deduce(
+         0 <= ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32),
+         ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) <= ((remainder_chunk.len() as u32) as i32),
+         ((remainder_chunk.len() as u32) as i32) <= 22204
+        );
+        have loop(2).iter.chunk_size == 4u64 by close();
+        have loop(2).iter.v.len() == adler_chunk_bytes(loop(2).iter.len(), 4u64) by {
+         rewrite(loop(2).iter.v.len(), at(lane_head, loop(2).iter.v.len()) - 4u64);
+         rewrite(adler_chunk_bytes(loop(2).iter.len(), 4u64), at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)) - 4u64);
+         rewrite(at(lane_head, loop(2).iter.v.len()), at(lane_head, adler_chunk_bytes(loop(2).iter.len(), 4u64)));
+         close();
+        }
         have adler_chunk_bytes(loop(2).iter.len(), 4u64) <= 22208u64;
         have truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521) == adler_spec_a_u64(bytes.as_ptr(), (bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64), to_integer(a));
         have 0 <= adler_lane_b(to_integer(b) + to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) * to_integer(a), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3]));
@@ -2364,6 +2831,7 @@ impl adler2::Adler32 {
         have to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) <= to_integer((bytes.len()));
         have to_integer((bytes.len())) <= to_integer(bytes.len());
         have bytes.len() % 4u64 <= bytes.len();
+       have bytes.len() <= old(bytes.len());
         have bytes.as_ptr() == old(bytes.as_ptr());
         have bytes.len() == old(bytes.len() - bytes.len() % 4u64);
         have a <= 65520u32;
@@ -2394,6 +2862,18 @@ impl adler2::Adler32 {
        } else {
         // No chunk is left: the header test fails and the loop leaves by `break`.
         step();
+        have to_integer(((remainder_chunk.len() as u32) as i32)) - to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) <= 2147483647 by deduce(
+         0 <= ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32),
+         ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) <= ((remainder_chunk.len() as u32) as i32),
+         ((remainder_chunk.len() as u32) as i32) <= 22204
+        );
+        have to_integer(((remainder_chunk.len() as u32) as i32)) - to_integer(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32)) >= -2147483648 by deduce(
+         0 <= ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32),
+         ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) <= ((remainder_chunk.len() as u32) as i32),
+         ((remainder_chunk.len() as u32) as i32) <= 22204
+        );
+        have loop(2).iter.chunk_size == 4u64 by close();
+        have loop(2).iter.v.len() == adler_chunk_bytes(loop(2).iter.len(), 4u64) by close();
         have adler_chunk_bytes(loop(2).iter.len(), 4u64) <= 22208u64;
         have truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521) == adler_spec_a_u64(bytes.as_ptr(), (bytes.len()) - adler_chunk_bytes(loop(2).iter.len(), 4u64), to_integer(a));
         have 0 <= adler_lane_b(to_integer(b) + to_integer((((remainder_chunk.len() as u32) as i32) - ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32))) * to_integer(a), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3]));
@@ -2406,6 +2886,7 @@ impl adler2::Adler32 {
         have to_integer(adler_chunk_bytes(loop(2).iter.len(), 4u64)) <= to_integer((bytes.len()));
         have to_integer((bytes.len())) <= to_integer(bytes.len());
         have bytes.len() % 4u64 <= bytes.len();
+       have bytes.len() <= old(bytes.len());
         have bytes.as_ptr() == old(bytes.as_ptr());
         have bytes.len() == old(bytes.len() - bytes.len() % 4u64);
         have a <= 65520u32;
@@ -2433,7 +2914,11 @@ impl adler2::Adler32 {
        }
       }
      }
-     have loop(2).iter.len() == 0u64;
+     have loop(2).iter.v.len() < loop(2).iter.chunk_size by deduce(not (loop(2).iter.chunk_size <= loop(2).iter.v.len()));
+     have 0u64 < loop(2).iter.chunk_size by { rewrite(loop(2).iter.chunk_size, 4u64); close(); }
+     have loop(2).iter.len() == 0u64 by {
+      apply(adler_exhausted_quotient_zero(loop(2).iter.v.len(), loop(2).iter.chunk_size));
+     }
      apply(adler_chunk_bytes_none(4u64));
      have adler_chunk_bytes(loop(2).iter.len(), 4u64) == 0u64 by { rewrite(loop(2).iter.len(), 0u64); close(); }
      have adler_chunk_bytes(loop(2).iter.len(), 4u64) < 4u64 by deduce(adler_chunk_bytes(loop(2).iter.len(), 4u64) == 0u64);
@@ -2442,8 +2927,8 @@ impl adler2::Adler32 {
      apply(adler_bounded_count_upper(adler_chunk_bytes(loop(2).iter.len(), 4u64), 3));
      have ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) < 4 by deduce(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) <= 3);
 
-     have ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) % 4 == ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) by deduce(0 <= ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32), ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) < 4);
-     have ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) == 0 by deduce(((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) % 4 == 0, ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) % 4 == ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32));
+     have ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) % 4 == ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) by { rewrite(adler_chunk_bytes(loop(2).iter.len(), 4u64), 0u64); close(); }
+     have ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) == 0 by { rewrite(adler_chunk_bytes(loop(2).iter.len(), 4u64), 0u64); close(); }
      apply(adler_bounded_count(adler_chunk_bytes(loop(2).iter.len(), 4u64)));
      have adler_chunk_bytes(loop(2).iter.len(), 4u64) == 0u64 by deduce((((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) as uint64) == adler_chunk_bytes(loop(2).iter.len(), 4u64), ((adler_chunk_bytes(loop(2).iter.len(), 4u64) as uint32) as int32) == 0);
 
@@ -2492,13 +2977,24 @@ impl adler2::Adler32 {
      have to_integer(at(seed_product, ((remainder_chunk.len() as u32) * a))) <= 1454806080 by { rewrite(to_integer(at(seed_product, ((remainder_chunk.len() as u32) * a))), to_integer(at(seed_product, (remainder_chunk.len() as u32)) * at(seed_product, a))); rewrite(to_integer(at(seed_product, (remainder_chunk.len() as u32)) * at(seed_product, a)), to_integer(at(seed_product, (remainder_chunk.len() as u32))) * to_integer(at(seed_product, a))); close(); }
      have b <= 65520u32 by close();
      have to_integer(b) + to_integer(at(seed_product, ((remainder_chunk.len() as u32) * a))) <= 4294967295 by deduce(to_integer(b) <= 65520, to_integer(at(seed_product, ((remainder_chunk.len() as u32) * a))) <= 1454806080);
-     have b <= 4294967295u32 - at(seed_product, ((remainder_chunk.len() as u32) * a)) by deduce(to_integer(b) + to_integer(at(seed_product, ((remainder_chunk.len() as u32) * a))) <= 4294967295);
+     have to_integer(at(seed_product, ((remainder_chunk.len() as u32) * a))) == to_integer(at(seed_product, (remainder_chunk.len() as u32))) * to_integer(at(seed_product, a)) by {
+      rewrite(to_integer(at(seed_product, ((remainder_chunk.len() as u32) * a))), to_integer(at(seed_product, (remainder_chunk.len() as u32)) * at(seed_product, a)));
+      close();
+     }
+     have b <= 4294967295u32 - at(seed_product, ((remainder_chunk.len() as u32) * a)) by deduce(
+      to_integer(b) + to_integer(at(seed_product, ((remainder_chunk.len() as u32) * a))) <= 4294967295,
+      to_integer(at(seed_product, ((remainder_chunk.len() as u32) * a))) == to_integer(at(seed_product, (remainder_chunk.len() as u32))) * to_integer(at(seed_product, a))
+     );
      mark deferred_b;
      have to_integer(at(deferred_b, b)) == to_integer(at(remainder_lane_prefix, b));
      have to_integer(at(deferred_b, at(seed_product, ((remainder_chunk.len() as u32) * a)))) == to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a));
      have to_integer(at(deferred_b, b)) + to_integer(at(deferred_b, at(seed_product, ((remainder_chunk.len() as u32) * a)))) <= 4294967295 by deduce(to_integer(b) + to_integer(at(seed_product, ((remainder_chunk.len() as u32) * a))) <= 4294967295);
      have to_integer(at(deferred_b, b) + at(deferred_b, at(seed_product, ((remainder_chunk.len() as u32) * a)))) == to_integer(at(deferred_b, b)) + to_integer(at(deferred_b, at(seed_product, ((remainder_chunk.len() as u32) * a)))) by apply(integer::uint32_add_to_integer(at(deferred_b, b), at(deferred_b, at(seed_product, ((remainder_chunk.len() as u32) * a)))));
-     step_until(statement(12).entry);
+     if a == 0u32 {
+      step_until(statement(12).entry);
+     } else {
+      step_until(statement(12).entry);
+     }
      mark reduction_a;
      have to_integer(at(reduction_a, a_vec.0[0])) == to_integer(at(remainder_lane_prefix, a_vec.0[0]));
      have to_integer(at(reduction_a, a_vec.0[1])) == to_integer(at(remainder_lane_prefix, a_vec.0[1]));
@@ -2574,7 +3070,16 @@ impl adler2::Adler32 {
      have to_integer(a_vec.0[3]) == to_integer(at(reduction_a, a_vec.0[3]) % 65521u32) by deduce(a_vec.0[3] == at(reduction_a, a_vec.0[3]) % 65521u32);
      have truncating_remainder(to_integer(at(reduction_a, a_vec.0[3])), 65521) == truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[3])), 65521) by { rewrite(to_integer(at(reduction_a, a_vec.0[3])), to_integer(at(remainder_lane_prefix, a_vec.0[3]))); close(); }
      have to_integer(a_vec.0[3]) == truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[3])), 65521) by deduce(to_integer(a_vec.0[3]) == to_integer(at(reduction_a, a_vec.0[3]) % 65521u32), to_integer(at(reduction_a, a_vec.0[3]) % 65521u32) == truncating_remainder(to_integer(at(reduction_a, a_vec.0[3])), to_integer(65521u32)), truncating_remainder(to_integer(at(reduction_a, a_vec.0[3])), 65521) == truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[3])), 65521));
-     have truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521) == adler_spec_a_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a))) by { rewrite(to_integer(a), to_integer(at(remainder_lane_prefix, a))); rewrite(to_integer(a_vec.0[0]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[0])), 65521)); rewrite(to_integer(a_vec.0[1]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[1])), 65521)); rewrite(to_integer(a_vec.0[2]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[2])), 65521)); rewrite(to_integer(a_vec.0[3]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[3])), 65521)); deduce(truncating_remainder(adler_lane_a(to_integer(at(remainder_lane_prefix, a)), to_integer(at(remainder_lane_prefix, a_vec.0[0])), to_integer(at(remainder_lane_prefix, a_vec.0[1])), to_integer(at(remainder_lane_prefix, a_vec.0[2])), to_integer(at(remainder_lane_prefix, a_vec.0[3]))), 65521) == truncating_remainder(adler_lane_a(to_integer(at(remainder_lane_prefix, a)), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[0])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[1])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[2])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[3])), 65521)), 65521), truncating_remainder(adler_lane_a(to_integer(at(remainder_lane_prefix, a)), to_integer(at(remainder_lane_prefix, a_vec.0[0])), to_integer(at(remainder_lane_prefix, a_vec.0[1])), to_integer(at(remainder_lane_prefix, a_vec.0[2])), to_integer(at(remainder_lane_prefix, a_vec.0[3]))), 65521) == adler_spec_a_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a)))); }
+     have bytes.as_ptr() == at(remainder_lane_prefix, bytes.as_ptr()) by close();
+     have forall (k: uint64) { k < (bytes.len()) implies bytes.as_ptr()[k] == (at(remainder_lane_prefix, bytes.as_ptr()))[k] } by {
+      intro() {
+       intro() {
+        close();
+       }
+      }
+     }
+     apply(adler_spec_extensional_u64(bytes.as_ptr(), at(remainder_lane_prefix, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32)))));
+     have truncating_remainder(adler_lane_a(to_integer(a), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])), 65521) == adler_spec_a_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a))) by { rewrite(to_integer(a), to_integer(at(remainder_lane_prefix, a))); rewrite(to_integer(a_vec.0[0]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[0])), 65521)); rewrite(to_integer(a_vec.0[1]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[1])), 65521)); rewrite(to_integer(a_vec.0[2]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[2])), 65521)); rewrite(to_integer(a_vec.0[3]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[3])), 65521)); rewrite(adler_spec_a_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a))), adler_spec_a_u64(at(remainder_lane_prefix, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)))); deduce(truncating_remainder(adler_lane_a(to_integer(at(remainder_lane_prefix, a)), to_integer(at(remainder_lane_prefix, a_vec.0[0])), to_integer(at(remainder_lane_prefix, a_vec.0[1])), to_integer(at(remainder_lane_prefix, a_vec.0[2])), to_integer(at(remainder_lane_prefix, a_vec.0[3]))), 65521) == truncating_remainder(adler_lane_a(to_integer(at(remainder_lane_prefix, a)), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[0])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[1])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[2])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[3])), 65521)), 65521), truncating_remainder(adler_lane_a(to_integer(at(remainder_lane_prefix, a)), to_integer(at(remainder_lane_prefix, a_vec.0[0])), to_integer(at(remainder_lane_prefix, a_vec.0[1])), to_integer(at(remainder_lane_prefix, a_vec.0[2])), to_integer(at(remainder_lane_prefix, a_vec.0[3]))), 65521) == adler_spec_a_u64(at(remainder_lane_prefix, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)))); }
      have b_vec.0[0] == at(reduction_b, b_vec.0[0]) % statement(13).call(0).result;
      have b_vec.0[0] == at(reduction_b, b_vec.0[0]) % 65521u32 by { rewrite(b_vec.0[0], at(reduction_b, b_vec.0[0]) % statement(13).call(0).result); deduce(statement(13).call(0).result == 65521u32); }
      apply(integer::uint32_remainder_to_integer(at(reduction_b, b_vec.0[0]), 65521u32));
@@ -2606,7 +3111,7 @@ impl adler2::Adler32 {
      have to_integer(b) == to_integer(at(before_scalar_mod, b) % 65521u32) by deduce(b == at(before_scalar_mod, b) % 65521u32);
      have truncating_remainder(to_integer(at(before_scalar_mod, b)), 65521) == truncating_remainder(to_integer(at(remainder_lane_prefix, b)) + to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a)), 65521) by { rewrite(to_integer(at(before_scalar_mod, b)), to_integer(at(remainder_lane_prefix, b)) + to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a))); close(); }
      have to_integer(b) == truncating_remainder(to_integer(at(remainder_lane_prefix, b)) + to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a)), 65521) by deduce(to_integer(b) == to_integer(at(before_scalar_mod, b) % 65521u32), to_integer(at(before_scalar_mod, b) % 65521u32) == truncating_remainder(to_integer(at(before_scalar_mod, b)), to_integer(65521u32)), truncating_remainder(to_integer(at(before_scalar_mod, b)), 65521) == truncating_remainder(to_integer(at(remainder_lane_prefix, b)) + to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a)), 65521));
-     have truncating_remainder(adler_lane_b(to_integer(b), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521) == adler_spec_b_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32)))) by { rewrite(to_integer(b), truncating_remainder(to_integer(at(remainder_lane_prefix, b)) + to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a)), 65521)); rewrite(to_integer(a_vec.0[1]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[1])), 65521)); rewrite(to_integer(a_vec.0[2]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[2])), 65521)); rewrite(to_integer(a_vec.0[3]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[3])), 65521)); rewrite(to_integer(b_vec.0[0]), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[0])), 65521)); rewrite(to_integer(b_vec.0[1]), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[1])), 65521)); rewrite(to_integer(b_vec.0[2]), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[2])), 65521)); rewrite(to_integer(b_vec.0[3]), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[3])), 65521)); deduce(truncating_remainder(adler_lane_b(to_integer(at(remainder_lane_prefix, b)) + to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a)), to_integer(at(remainder_lane_prefix, a_vec.0[1])), to_integer(at(remainder_lane_prefix, a_vec.0[2])), to_integer(at(remainder_lane_prefix, a_vec.0[3])), to_integer(at(remainder_lane_prefix, b_vec.0[0])), to_integer(at(remainder_lane_prefix, b_vec.0[1])), to_integer(at(remainder_lane_prefix, b_vec.0[2])), to_integer(at(remainder_lane_prefix, b_vec.0[3]))), 65521) == truncating_remainder(adler_lane_b(truncating_remainder(to_integer(at(remainder_lane_prefix, b)) + to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a)), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[1])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[2])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[3])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[0])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[1])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[2])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[3])), 65521)), 65521), truncating_remainder(adler_lane_b(to_integer(at(remainder_lane_prefix, b)) + to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a)), to_integer(at(remainder_lane_prefix, a_vec.0[1])), to_integer(at(remainder_lane_prefix, a_vec.0[2])), to_integer(at(remainder_lane_prefix, a_vec.0[3])), to_integer(at(remainder_lane_prefix, b_vec.0[0])), to_integer(at(remainder_lane_prefix, b_vec.0[1])), to_integer(at(remainder_lane_prefix, b_vec.0[2])), to_integer(at(remainder_lane_prefix, b_vec.0[3]))), 65521) == adler_spec_b_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32))))); }
+     have truncating_remainder(adler_lane_b(to_integer(b), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]), to_integer(b_vec.0[0]), to_integer(b_vec.0[1]), to_integer(b_vec.0[2]), to_integer(b_vec.0[3])), 65521) == adler_spec_b_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32)))) by { rewrite(to_integer(b), truncating_remainder(to_integer(at(remainder_lane_prefix, b)) + to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a)), 65521)); rewrite(to_integer(a_vec.0[1]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[1])), 65521)); rewrite(to_integer(a_vec.0[2]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[2])), 65521)); rewrite(to_integer(a_vec.0[3]), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[3])), 65521)); rewrite(to_integer(b_vec.0[0]), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[0])), 65521)); rewrite(to_integer(b_vec.0[1]), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[1])), 65521)); rewrite(to_integer(b_vec.0[2]), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[2])), 65521)); rewrite(to_integer(b_vec.0[3]), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[3])), 65521)); rewrite(adler_spec_b_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32)))), adler_spec_b_u64(at(remainder_lane_prefix, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32))))); deduce(truncating_remainder(adler_lane_b(to_integer(at(remainder_lane_prefix, b)) + to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a)), to_integer(at(remainder_lane_prefix, a_vec.0[1])), to_integer(at(remainder_lane_prefix, a_vec.0[2])), to_integer(at(remainder_lane_prefix, a_vec.0[3])), to_integer(at(remainder_lane_prefix, b_vec.0[0])), to_integer(at(remainder_lane_prefix, b_vec.0[1])), to_integer(at(remainder_lane_prefix, b_vec.0[2])), to_integer(at(remainder_lane_prefix, b_vec.0[3]))), 65521) == truncating_remainder(adler_lane_b(truncating_remainder(to_integer(at(remainder_lane_prefix, b)) + to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a)), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[1])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[2])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, a_vec.0[3])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[0])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[1])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[2])), 65521), truncating_remainder(to_integer(at(remainder_lane_prefix, b_vec.0[3])), 65521)), 65521), truncating_remainder(adler_lane_b(to_integer(at(remainder_lane_prefix, b)) + to_integer(((remainder_chunk.len() as u32) as i32)) * to_integer(at(remainder_lane_prefix, a)), to_integer(at(remainder_lane_prefix, a_vec.0[1])), to_integer(at(remainder_lane_prefix, a_vec.0[2])), to_integer(at(remainder_lane_prefix, a_vec.0[3])), to_integer(at(remainder_lane_prefix, b_vec.0[0])), to_integer(at(remainder_lane_prefix, b_vec.0[1])), to_integer(at(remainder_lane_prefix, b_vec.0[2])), to_integer(at(remainder_lane_prefix, b_vec.0[3]))), 65521) == adler_spec_b_u64(at(remainder_lane_prefix, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32))))); }
      mark weighted_b;
      have truncating_remainder(adler_lane_b(to_integer(at(weighted_b, b)), to_integer(at(weighted_b, a_vec.0[1])), to_integer(at(weighted_b, a_vec.0[2])), to_integer(at(weighted_b, a_vec.0[3])), to_integer(at(weighted_b, b_vec.0[0])), to_integer(at(weighted_b, b_vec.0[1])), to_integer(at(weighted_b, b_vec.0[2])), to_integer(at(weighted_b, b_vec.0[3]))), 65521) == adler_spec_b_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32))));
      step_until(statement(16).entry);
@@ -2727,6 +3232,7 @@ impl adler2::Adler32 {
      have to_integer(a) == to_integer(at(remainder_sum_a_0, (a + av)));
      have to_integer(a) == to_integer(at(remainder_lane_prefix, a)) + to_integer(a_vec.0[0]) by deduce(to_integer(a) == to_integer(at(remainder_sum_a_0, (a + av))), to_integer(at(remainder_sum_a_0, (a + av))) == to_integer(at(remainder_sum_a_0, a)) + to_integer(at(remainder_sum_a_0, av)), to_integer(at(remainder_sum_a_0, a)) == to_integer(at(remainder_lane_prefix, a)), to_integer(at(remainder_sum_a_0, av)) == to_integer(a_vec.0[0]));
 
+     step(); step();
      step_until(loop(3).statement(0).entry);
      have av == a_vec.0[1];
      have to_integer(av) <= 65520 by { rewrite(av, a_vec.0[1]); deduce(to_integer(a_vec.0[1]) < 65521); }
@@ -2748,6 +3254,7 @@ impl adler2::Adler32 {
      have to_integer(a) == to_integer(at(remainder_sum_a_1, (a + av)));
      have to_integer(a) == to_integer(at(remainder_lane_prefix, a)) + to_integer(a_vec.0[0]) + to_integer(a_vec.0[1]) by deduce(to_integer(a) == to_integer(at(remainder_sum_a_1, (a + av))), to_integer(at(remainder_sum_a_1, (a + av))) == to_integer(at(remainder_sum_a_1, a)) + to_integer(at(remainder_sum_a_1, av)), to_integer(at(remainder_sum_a_1, a)) == to_integer(at(remainder_lane_prefix, a)) + to_integer(a_vec.0[0]), to_integer(at(remainder_sum_a_1, av)) == to_integer(a_vec.0[1]));
 
+     step(); step();
      step_until(loop(3).statement(0).entry);
      have av == a_vec.0[2];
      have to_integer(av) <= 65520 by { rewrite(av, a_vec.0[2]); deduce(to_integer(a_vec.0[2]) < 65521); }
@@ -2769,6 +3276,7 @@ impl adler2::Adler32 {
      have to_integer(a) == to_integer(at(remainder_sum_a_2, (a + av)));
      have to_integer(a) == to_integer(at(remainder_lane_prefix, a)) + to_integer(a_vec.0[0]) + to_integer(a_vec.0[1]) + to_integer(a_vec.0[2]) by deduce(to_integer(a) == to_integer(at(remainder_sum_a_2, (a + av))), to_integer(at(remainder_sum_a_2, (a + av))) == to_integer(at(remainder_sum_a_2, a)) + to_integer(at(remainder_sum_a_2, av)), to_integer(at(remainder_sum_a_2, a)) == to_integer(at(remainder_lane_prefix, a)) + to_integer(a_vec.0[0]) + to_integer(a_vec.0[1]), to_integer(at(remainder_sum_a_2, av)) == to_integer(a_vec.0[2]));
 
+     step(); step();
      step_until(loop(3).statement(0).entry);
      have av == a_vec.0[3];
      have to_integer(av) <= 65520 by { rewrite(av, a_vec.0[3]); deduce(to_integer(a_vec.0[3]) < 65521); }
@@ -2791,7 +3299,17 @@ impl adler2::Adler32 {
      have to_integer(a) == to_integer(at(remainder_lane_prefix, a)) + to_integer(a_vec.0[0]) + to_integer(a_vec.0[1]) + to_integer(a_vec.0[2]) + to_integer(a_vec.0[3]) by deduce(to_integer(a) == to_integer(at(remainder_sum_a_3, (a + av))), to_integer(at(remainder_sum_a_3, (a + av))) == to_integer(at(remainder_sum_a_3, a)) + to_integer(at(remainder_sum_a_3, av)), to_integer(at(remainder_sum_a_3, a)) == to_integer(at(remainder_lane_prefix, a)) + to_integer(a_vec.0[0]) + to_integer(a_vec.0[1]) + to_integer(a_vec.0[2]), to_integer(at(remainder_sum_a_3, av)) == to_integer(a_vec.0[3]));
 
      have to_integer(a) == adler_lane_a(to_integer(at(remainder_lane_prefix, a)), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3])) by { reveal(adler_lane_a(to_integer(at(remainder_lane_prefix, a)), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]))); close(); }
-     have truncating_remainder(to_integer(a), 65521) == adler_spec_a_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a))) by { rewrite(to_integer(a), adler_lane_a(to_integer(at(remainder_lane_prefix, a)), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]))); close(); }
+     have bytes.as_ptr() == at(weighted_b, bytes.as_ptr()) by close();
+     have forall (k: uint64) { k < (bytes.len()) implies bytes.as_ptr()[k] == (at(weighted_b, bytes.as_ptr()))[k] } by {
+      intro() {
+       intro() {
+        close();
+       }
+      }
+     }
+     apply(adler_spec_extensional_u64(bytes.as_ptr(), at(weighted_b, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32)))));
+     have truncating_remainder(to_integer(a), 65521) == adler_spec_a_u64(at(weighted_b, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a))) by { rewrite(to_integer(a), adler_lane_a(to_integer(at(remainder_lane_prefix, a)), to_integer(a_vec.0[0]), to_integer(a_vec.0[1]), to_integer(a_vec.0[2]), to_integer(a_vec.0[3]))); close(); }
+     have truncating_remainder(to_integer(a), 65521) == adler_spec_a_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a))) by { rewrite(adler_spec_a_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a))), adler_spec_a_u64(at(weighted_b, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)))); close(); }
      step_until(loop(4).entry);
      have statement(14).call(0).result == 65521u32;
      have 65521u32 == statement(14).call(0).result by deduce(statement(14).call(0).result == 65521u32);
@@ -2824,6 +3342,7 @@ impl adler2::Adler32 {
      have to_integer(b) == to_integer(at(weighted_b, b)) + to_integer(b_vec.0[0]) by deduce(to_integer(b) == to_integer(at(remainder_sum_b_0, (b + bv))), to_integer(at(remainder_sum_b_0, (b + bv))) == to_integer(at(remainder_sum_b_0, b)) + to_integer(at(remainder_sum_b_0, bv)), to_integer(at(remainder_sum_b_0, b)) == to_integer(at(weighted_b, b)), to_integer(at(remainder_sum_b_0, bv)) == to_integer(b_vec.0[0]));
 
      have to_integer(b_vec.0[1]) <= 327601;
+     step(); step();
      step_until(loop(4).statement(0).entry);
      have bv == b_vec.0[1];
      have to_integer(bv) <= 327601 by { rewrite(bv, b_vec.0[1]); close(); }
@@ -2846,6 +3365,7 @@ impl adler2::Adler32 {
      have to_integer(b) == to_integer(at(weighted_b, b)) + to_integer(b_vec.0[0]) + to_integer(b_vec.0[1]) by deduce(to_integer(b) == to_integer(at(remainder_sum_b_1, (b + bv))), to_integer(at(remainder_sum_b_1, (b + bv))) == to_integer(at(remainder_sum_b_1, b)) + to_integer(at(remainder_sum_b_1, bv)), to_integer(at(remainder_sum_b_1, b)) == to_integer(at(weighted_b, b)) + to_integer(b_vec.0[0]), to_integer(at(remainder_sum_b_1, bv)) == to_integer(b_vec.0[1]));
 
      have to_integer(b_vec.0[2]) <= 393122;
+     step(); step();
      step_until(loop(4).statement(0).entry);
      have bv == b_vec.0[2];
      have to_integer(bv) <= 393122 by { rewrite(bv, b_vec.0[2]); close(); }
@@ -2868,6 +3388,7 @@ impl adler2::Adler32 {
      have to_integer(b) == to_integer(at(weighted_b, b)) + to_integer(b_vec.0[0]) + to_integer(b_vec.0[1]) + to_integer(b_vec.0[2]) by deduce(to_integer(b) == to_integer(at(remainder_sum_b_2, (b + bv))), to_integer(at(remainder_sum_b_2, (b + bv))) == to_integer(at(remainder_sum_b_2, b)) + to_integer(at(remainder_sum_b_2, bv)), to_integer(at(remainder_sum_b_2, b)) == to_integer(at(weighted_b, b)) + to_integer(b_vec.0[0]) + to_integer(b_vec.0[1]), to_integer(at(remainder_sum_b_2, bv)) == to_integer(b_vec.0[2]));
 
      have to_integer(b_vec.0[3]) <= 458643;
+     step(); step();
      step_until(loop(4).statement(0).entry);
      have bv == b_vec.0[3];
      have to_integer(bv) <= 458643 by { rewrite(bv, b_vec.0[3]); close(); }
@@ -2895,7 +3416,17 @@ impl adler2::Adler32 {
      have remainder.len() <= 2147483647u64 by deduce(remainder.len() <= 3u64);
 
      have to_integer(b) == adler_lane_b(to_integer(at(weighted_b, b)), to_integer(at(weighted_b, a_vec.0[1])), to_integer(at(weighted_b, a_vec.0[2])), to_integer(at(weighted_b, a_vec.0[3])), to_integer(at(weighted_b, b_vec.0[0])), to_integer(at(weighted_b, b_vec.0[1])), to_integer(at(weighted_b, b_vec.0[2])), to_integer(at(weighted_b, b_vec.0[3]))) by { reveal(adler_lane_b(to_integer(at(weighted_b, b)), to_integer(at(weighted_b, a_vec.0[1])), to_integer(at(weighted_b, a_vec.0[2])), to_integer(at(weighted_b, a_vec.0[3])), to_integer(at(weighted_b, b_vec.0[0])), to_integer(at(weighted_b, b_vec.0[1])), to_integer(at(weighted_b, b_vec.0[2])), to_integer(at(weighted_b, b_vec.0[3])))); rewrite(adler_lane_b(to_integer(at(weighted_b, b)), to_integer(at(weighted_b, a_vec.0[1])), to_integer(at(weighted_b, a_vec.0[2])), to_integer(at(weighted_b, a_vec.0[3])), to_integer(at(weighted_b, b_vec.0[0])), to_integer(at(weighted_b, b_vec.0[1])), to_integer(at(weighted_b, b_vec.0[2])), to_integer(at(weighted_b, b_vec.0[3]))), to_integer(at(weighted_b, b)) + 4 * (to_integer(at(weighted_b, b_vec.0[0])) + to_integer(at(weighted_b, b_vec.0[1])) + to_integer(at(weighted_b, b_vec.0[2])) + to_integer(at(weighted_b, b_vec.0[3]))) + 393126 - to_integer(at(weighted_b, a_vec.0[1])) - 2 * to_integer(at(weighted_b, a_vec.0[2])) - 3 * to_integer(at(weighted_b, a_vec.0[3]))); deduce(to_integer(b) == to_integer(at(weighted_b, b)) + to_integer(b_vec.0[0]) + to_integer(b_vec.0[1]) + to_integer(b_vec.0[2]) + to_integer(b_vec.0[3]), to_integer(b_vec.0[0]) == to_integer(at(weighted_b, b_vec.0[0])) * 4, to_integer(b_vec.0[1]) == to_integer(at(weighted_b, b_vec.0[1])) * 4 + (65521 - to_integer(at(weighted_b, a_vec.0[1]))) * 1, to_integer(b_vec.0[2]) == to_integer(at(weighted_b, b_vec.0[2])) * 4 + (65521 - to_integer(at(weighted_b, a_vec.0[2]))) * 2, to_integer(b_vec.0[3]) == to_integer(at(weighted_b, b_vec.0[3])) * 4 + (65521 - to_integer(at(weighted_b, a_vec.0[3]))) * 3); }
-     have truncating_remainder(to_integer(b), 65521) == adler_spec_b_u64(bytes.as_ptr(), (old(bytes.len()) - old(bytes.len()) % 4u64), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32)))) by { rewrite(to_integer(b), adler_lane_b(to_integer(at(weighted_b, b)), to_integer(at(weighted_b, a_vec.0[1])), to_integer(at(weighted_b, a_vec.0[2])), to_integer(at(weighted_b, a_vec.0[3])), to_integer(at(weighted_b, b_vec.0[0])), to_integer(at(weighted_b, b_vec.0[1])), to_integer(at(weighted_b, b_vec.0[2])), to_integer(at(weighted_b, b_vec.0[3])))); close(); }
+     have bytes.as_ptr() == at(weighted_b, bytes.as_ptr()) by close();
+     have forall (k: uint64) { k < (bytes.len()) implies bytes.as_ptr()[k] == (at(weighted_b, bytes.as_ptr()))[k] } by {
+      intro() {
+       intro() {
+        close();
+       }
+      }
+     }
+     apply(adler_spec_extensional_u64(bytes.as_ptr(), at(weighted_b, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32)))));
+     have truncating_remainder(to_integer(b), 65521) == adler_spec_b_u64(at(weighted_b, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32)))) by { rewrite(to_integer(b), adler_lane_b(to_integer(at(weighted_b, b)), to_integer(at(weighted_b, a_vec.0[1])), to_integer(at(weighted_b, a_vec.0[2])), to_integer(at(weighted_b, a_vec.0[3])), to_integer(at(weighted_b, b_vec.0[0])), to_integer(at(weighted_b, b_vec.0[1])), to_integer(at(weighted_b, b_vec.0[2])), to_integer(at(weighted_b, b_vec.0[3])))); close(); }
+     have truncating_remainder(to_integer(b), 65521) == adler_spec_b_u64(bytes.as_ptr(), (old(bytes.len()) - old(bytes.len()) % 4u64), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32)))) by { rewrite(to_integer((old(bytes.len()) - old(bytes.len()) % 4u64)), to_integer((bytes.len()))); rewrite(adler_spec_b_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32)))), adler_spec_b_u64(at(weighted_b, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32))))); close(); }
      step_until(loop(5).entry);
      apply(adler_bounded_count(remainder.len()));
      apply(adler_bounded_count_upper(remainder.len(), 3));
@@ -2917,7 +3448,7 @@ impl adler2::Adler32 {
      have loop(5).iter.len() <= remainder.len() by { rewrite(loop(5).iter.len(), remainder.len()); close(); }
      have remainder.as_ptr() == bytes.as_ptr() + (old(bytes.len()) - old(bytes.len()) % 4u64);
      have to_integer(old(bytes.len()) - loop(5).iter.len()) == to_integer(old(bytes.len()) - old(bytes.len()) % 4u64) by { rewrite(loop(5).iter.len(), remainder.len()); rewrite(remainder.len(), old(bytes.len()) % 4u64); close(); }
-     have remainder.as_ptr() == bytes.as_ptr() + (old(bytes.len()) - old(bytes.len()) % 4u64) by deduce(remainder.as_ptr() == remainder, remainder.as_ptr() == bytes.as_ptr() + (old(bytes.len()) - old(bytes.len()) % 4u64));
+     have remainder.as_ptr() == bytes.as_ptr() + (old(bytes.len()) - old(bytes.len()) % 4u64) by close();
      have remainder.len() == old(bytes.len() % 4u64);
      have loop(5).iter.len() <= 3u64;
      // Connect the completed aligned prefix to the actual scalar iterator.
@@ -2925,12 +3456,49 @@ impl adler2::Adler32 {
      have 0 <= to_integer((old((self.a as u32))));
      have to_integer((old((self.a as u32)))) <= 4294967295;
      have to_integer((old((self.a as u32)))) <= to_integer(65520u32);
-     have truncating_remainder(to_integer(a), 65521) == adler_spec_a_u64(bytes.as_ptr(), old(bytes.len()) - loop(5).iter.len(), old(to_integer((self.a as u32)))) by { rewrite(to_integer(old(bytes.len()) - loop(5).iter.len()), to_integer(old(bytes.len()) - old(bytes.len()) % 4u64)); rewrite(old(to_integer((self.a as u32))), to_integer(at(remainder_lane_prefix, a))); close(); }
-     have truncating_remainder(to_integer(b), 65521) == adler_spec_b_u64(bytes.as_ptr(), old(bytes.len()) - loop(5).iter.len(), old(to_integer((self.a as u32))), old(to_integer((self.b as u32)))) by { rewrite(to_integer(old(bytes.len()) - loop(5).iter.len()), to_integer(old(bytes.len()) - old(bytes.len()) % 4u64)); rewrite(old(to_integer((self.a as u32))), to_integer(at(remainder_lane_prefix, a))); close(); }
+     have bytes.as_ptr() == at(weighted_b, bytes.as_ptr()) by close();
+     have forall (k: uint64) { k < (bytes.len()) implies bytes.as_ptr()[k] == (at(weighted_b, bytes.as_ptr()))[k] } by {
+      intro() {
+       intro() {
+        close();
+       }
+      }
+     }
+     apply(adler_spec_extensional_u64(bytes.as_ptr(), at(weighted_b, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32)))));
+     have truncating_remainder(to_integer(a), 65521) == adler_spec_a_u64(bytes.as_ptr(), old(bytes.len()) - loop(5).iter.len(), old(to_integer((self.a as u32)))) by { rewrite(to_integer(old(bytes.len()) - loop(5).iter.len()), to_integer(old(bytes.len()) - old(bytes.len()) % 4u64)); rewrite(to_integer(old(bytes.len()) - old(bytes.len()) % 4u64), to_integer((bytes.len()))); rewrite(old(to_integer((self.a as u32))), to_integer(at(remainder_lane_prefix, a))); rewrite(adler_spec_a_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a))), adler_spec_a_u64(at(weighted_b, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)))); close(); }
+     have truncating_remainder(to_integer(b), 65521) == adler_spec_b_u64(bytes.as_ptr(), old(bytes.len()) - loop(5).iter.len(), old(to_integer((self.a as u32))), old(to_integer((self.b as u32)))) by { rewrite(to_integer(old(bytes.len()) - loop(5).iter.len()), to_integer(old(bytes.len()) - old(bytes.len()) % 4u64)); rewrite(to_integer(old(bytes.len()) - old(bytes.len()) % 4u64), to_integer((bytes.len()))); rewrite(old(to_integer((self.a as u32))), to_integer(at(remainder_lane_prefix, a))); rewrite(adler_spec_b_u64(bytes.as_ptr(), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32)))), adler_spec_b_u64(at(weighted_b, bytes.as_ptr()), (bytes.len()), to_integer(at(remainder_lane_prefix, a)), old(to_integer((self.b as u32))))); close(); }
+     have to_integer(old(bytes.len()) % 4u64) <= to_integer(old(bytes.len())) by close();
+     apply(integer::uint64_subtract_to_integer(old(bytes.len()), old(bytes.len()) % 4u64));
+     have to_integer(bytes.len()) + to_integer(remainder.len()) <= 18446744073709551615 by deduce(
+      bytes.len() == old(bytes.len() - bytes.len() % 4u64),
+      remainder.len() == old(bytes.len() % 4u64),
+      to_integer(old(bytes.len()) - old(bytes.len()) % 4u64) == to_integer(old(bytes.len())) - to_integer(old(bytes.len()) % 4u64)
+     );
+     apply(integer::uint64_add_to_integer(bytes.len(), remainder.len()));
+     have bytes.len() + remainder.len() <= old(bytes.len()) by deduce(
+      to_integer(bytes.len() + remainder.len()) == to_integer(bytes.len()) + to_integer(remainder.len()),
+      bytes.len() == old(bytes.len() - bytes.len() % 4u64),
+      remainder.len() == old(bytes.len() % 4u64),
+      to_integer(old(bytes.len()) - old(bytes.len()) % 4u64) == to_integer(old(bytes.len())) - to_integer(old(bytes.len()) % 4u64)
+     );
+     have bytes.len() + remainder.len() == old(bytes.len()) by deduce(
+      to_integer(bytes.len() + remainder.len()) == to_integer(bytes.len()) + to_integer(remainder.len()),
+      bytes.len() == old(bytes.len() - bytes.len() % 4u64),
+      remainder.len() == old(bytes.len() % 4u64),
+      to_integer(old(bytes.len()) - old(bytes.len()) % 4u64) == to_integer(old(bytes.len())) - to_integer(old(bytes.len()) % 4u64)
+     );
+     have loop(5).iter.as_slice().as_ptr() == remainder.as_ptr() by close();
+     have loop(5).iter.as_slice().as_ptr() == remainder.as_ptr() + (remainder.len() - loop(5).iter.len()) by {
+      apply(adler_uint64_self_subtract(remainder.len()));
+      rewrite(loop(5).iter.len(), remainder.len());
+      rewrite(to_integer(remainder.len() - remainder.len()), to_integer(0u64));
+      close();
+     }
      loop {
       decreases loop(5).iter.len();
       views bytes[0u64..(bytes.len() + remainder.len())];
       invariant bytes.len() == old(bytes.len() - bytes.len() % 4u64);
+      invariant bytes.len() + remainder.len() == old(bytes.len());
       invariant bytes.as_ptr() == old(bytes.as_ptr());
       invariant forall (k: uint64) { k < old(bytes.len()) implies bytes[k] == old(bytes[k]) };
       invariant 0 <= ((remainder.len() as u32) as i32) and ((remainder.len() as u32) as i32) <= 3;
@@ -2940,6 +3508,7 @@ impl adler2::Adler32 {
        invariant loop(5).iter.len() <= remainder.len();
        invariant remainder.as_ptr() == bytes.as_ptr() + (old(bytes.len()) - old(bytes.len()) % 4u64);
        invariant remainder.len() == old(bytes.len() % 4u64);
+       invariant loop(5).iter.as_slice().as_ptr() == remainder.as_ptr() + (remainder.len() - loop(5).iter.len());
       invariant 0 <= old(to_integer((self.a as u32))) and old(to_integer((self.a as u32))) <= 65520;
       invariant 0 <= old(to_integer((self.b as u32)));
       invariant truncating_remainder(to_integer(a), 65521) == adler_spec_a_u64(bytes.as_ptr(), old(bytes.len()) - loop(5).iter.len(), old(to_integer((self.a as u32))));
@@ -2973,7 +3542,7 @@ impl adler2::Adler32 {
         have to_integer(remainder.len()) == to_integer(old(bytes.len()) - (old(bytes.len()) - old(bytes.len()) % 4u64)) by deduce(to_integer(old(bytes.len()) - (old(bytes.len()) - old(bytes.len()) % 4u64)) == to_integer(old(bytes.len())) - to_integer(old(bytes.len()) - old(bytes.len()) % 4u64), to_integer(old(bytes.len()) - old(bytes.len()) % 4u64) == to_integer(old(bytes.len())) - to_integer(old(bytes.len()) % 4u64), remainder.len() == old(bytes.len()) % 4u64);
         apply(adler_tail_read_offset(old(bytes.len()) - old(bytes.len()) % 4u64, old(bytes.len()), remainder.len(), loop(5).iter.len()));
         // The element this pass yields is `remaining` elements before the end of the scalar tail.
-        have at(tail_head, loop(5).iter.as_slice().as_ptr()) == remainder.as_ptr() + (remainder.len() - at(tail_head, loop(5).iter.len()));
+        have at(tail_head, loop(5).iter.as_slice().as_ptr()) == remainder.as_ptr() + (remainder.len() - at(tail_head, loop(5).iter.len())) by close();
         have at(tail_head, loop(5).iter.as_slice().as_ptr()) == bytes.as_ptr() + (old(bytes.len()) - at(tail_head, loop(5).iter.len())) by {
          apply(integer::uint64_subtract_to_integer(remainder.len(), at(tail_head, loop(5).iter.len())));
          have to_integer(at(tail_head, loop(5).iter.len())) <= to_integer(old(bytes.len())) by deduce(at(tail_head, loop(5).iter.len()) <= remainder.len(), remainder.len() <= old(bytes.len()));
@@ -2990,6 +3559,10 @@ impl adler2::Adler32 {
          rewrite(to_integer((old(bytes.len()) - at(tail_head, loop(5).iter.len()))), to_integer((old(bytes.len()) - old(bytes.len()) % 4u64) + (remainder.len() - at(tail_head, loop(5).iter.len()))));
          deduce(at(tail_head, loop(5).iter.as_slice().as_ptr()) == remainder.as_ptr() + (remainder.len() - at(tail_head, loop(5).iter.len())), remainder.as_ptr() + (remainder.len() - at(tail_head, loop(5).iter.len())) == bytes.as_ptr() + ((old(bytes.len()) - old(bytes.len()) % 4u64) + (remainder.len() - at(tail_head, loop(5).iter.len()))));
         }
+       have to_integer(old(bytes.len()) - at(tail_head, loop(5).iter.len())) < to_integer(bytes.len() + remainder.len()) by {
+        rewrite(bytes.len() + remainder.len(), old(bytes.len()));
+        close();
+       }
        step_until(loop(5).statement(0).entry);
        have to_integer(loop(5).iter.len()) == to_integer(at(tail_head, loop(5).iter.len()) - 1u64);
        have to_integer(((loop(5).iter.len() as u32) as i32)) == to_integer(at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1) by { rewrite(to_integer(loop(5).iter.len()), to_integer(at(tail_head, loop(5).iter.len()) - 1u64)); close(); }
@@ -3078,6 +3651,32 @@ impl adler2::Adler32 {
         have to_integer(old(bytes.len()) - at(tail_head, loop(5).iter.len())) <= to_integer(18446744073709551614u64) by deduce(1u64 <= at(tail_head, loop(5).iter.len()), at(tail_head, loop(5).iter.len()) <= remainder.len(), remainder.len() <= old(bytes.len()));
         have to_integer(old(bytes.len()) - loop(5).iter.len()) == to_integer((old(bytes.len()) - at(tail_head, loop(5).iter.len())) + 1u64) by deduce(to_integer(loop(5).iter.len()) == to_integer(at(tail_head, loop(5).iter.len()) - 1u64), 1u64 <= at(tail_head, loop(5).iter.len()), at(tail_head, loop(5).iter.len()) <= remainder.len(), remainder.len() <= old(bytes.len()));
         have loop(5).iter.len() < at(tail_head, loop(5).iter.len()) by deduce(to_integer(loop(5).iter.len()) == to_integer(at(tail_head, loop(5).iter.len()) - 1u64), 1u64 <= at(tail_head, loop(5).iter.len()));
+        have at(tail_head, loop(5).iter.len()) <= remainder.len() by close();
+        have 1u64 <= at(tail_head, loop(5).iter.len()) by close();
+        apply(integer::uint64_subtract_to_integer(at(tail_head, loop(5).iter.len()), 1u64));
+        apply(integer::uint64_subtract_to_integer(remainder.len(), at(tail_head, loop(5).iter.len())));
+        apply(integer::uint64_subtract_to_integer(remainder.len(), loop(5).iter.len()));
+        have to_integer(remainder.len() - at(tail_head, loop(5).iter.len())) + 1 <= 18446744073709551615 by deduce(
+         to_integer(remainder.len() - at(tail_head, loop(5).iter.len())) == to_integer(remainder.len()) - to_integer(at(tail_head, loop(5).iter.len())),
+         to_integer(remainder.len()) <= 3,
+         1 <= to_integer(at(tail_head, loop(5).iter.len()))
+        );
+        apply(integer::uint64_add_to_integer(remainder.len() - at(tail_head, loop(5).iter.len()), 1u64));
+        have to_integer(remainder.len() - loop(5).iter.len()) == to_integer((remainder.len() - at(tail_head, loop(5).iter.len())) + 1u64) by deduce(
+         to_integer(remainder.len() - loop(5).iter.len()) == to_integer(remainder.len()) - to_integer(loop(5).iter.len()),
+         to_integer((remainder.len() - at(tail_head, loop(5).iter.len())) + 1u64) == to_integer(remainder.len() - at(tail_head, loop(5).iter.len())) + 1,
+         to_integer(remainder.len() - at(tail_head, loop(5).iter.len())) == to_integer(remainder.len()) - to_integer(at(tail_head, loop(5).iter.len())),
+         to_integer(loop(5).iter.len()) == to_integer(at(tail_head, loop(5).iter.len()) - 1u64),
+         to_integer(at(tail_head, loop(5).iter.len()) - 1u64) == to_integer(at(tail_head, loop(5).iter.len())) - 1
+        );
+        have loop(5).iter.as_slice().as_ptr() == byte_offset(at(tail_head, loop(5).iter.as_slice().as_ptr()), 1) by close();
+        apply(adler_uint64_pointer_association(remainder.as_ptr(), remainder.len() - at(tail_head, loop(5).iter.len()), 1u64));
+        have loop(5).iter.as_slice().as_ptr() == remainder.as_ptr() + (remainder.len() - loop(5).iter.len()) by {
+         rewrite(loop(5).iter.as_slice().as_ptr(), byte_offset(at(tail_head, loop(5).iter.as_slice().as_ptr()), 1));
+         rewrite(at(tail_head, loop(5).iter.as_slice().as_ptr()), remainder.as_ptr() + (remainder.len() - at(tail_head, loop(5).iter.len())));
+         rewrite(to_integer(remainder.len() - loop(5).iter.len()), to_integer((remainder.len() - at(tail_head, loop(5).iter.len())) + 1u64));
+         close();
+        }
       }
      }
 

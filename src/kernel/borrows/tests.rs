@@ -5098,3 +5098,36 @@ fn materialized_escrow_receipts_keep_distinct_children_and_their_source() {
     }
     assert_eq!(restored.facts().len(), 2);
 }
+
+#[test]
+fn select_bound_view_falls_back_to_live_occurrence_when_stale_and_live_share_exact_view() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let assumptions = PureFactContext::new();
+    let escrow = owned("shared_slice");
+    let view = ResourceFact::View(escrow.resource().clone());
+    let (with_two, occurrences) = ResourceContext::new_with_equalities(&assumptions)
+        .unchecked_with_facts_and_occurrences([view.clone(), view.clone()]);
+    let stale_occ = occurrences[0].1;
+    let live_occ = occurrences[1].1;
+    let resources = with_two
+        .without_exact_representation_for_occurrence(stale_occ)
+        .expect("stale occurrence should be removable");
+    let (ledger, owner, reader) = participants();
+    let opened = lend_test(&ledger, owner, reader, escrow);
+    let binding = BorrowBinding {
+        borrow: opened.borrow,
+        scope: opened.scope,
+        share: opened.root_share,
+        support: backing(&owned("shared_slice")),
+        viewed: view.clone(),
+        hold: None,
+    };
+    let bindings = BorrowBindings::default()
+        .with_inserted(stale_occ, binding.clone())
+        .with_inserted(live_occ, binding);
+    assert_eq!(bindings.bound_view_candidate(&view), None);
+    assert_eq!(
+        bindings.select_bound_view(&view, &resources, &assumptions),
+        Some(live_occ)
+    );
+}
