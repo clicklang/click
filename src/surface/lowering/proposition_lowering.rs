@@ -238,24 +238,6 @@ pub(in crate::surface) fn bitvector32_shift_right(
     }
 }
 
-pub(in crate::surface) fn bitvector32_not(value: OldMachineTerm) -> OldMachineTerm {
-    if let Some((_, bits)) = word32_literal(&value) {
-        return OldMachineTerm::constant(!bits);
-    }
-    match value {
-        crate::kernel::OldMachineTerm::RetainedUnary(unary)
-            if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
-        {
-            unary.written_child().clone()
-        }
-        value => OldMachineTerm::written_unary(
-            MachineIntegerType::Int32,
-            crate::kernel::MachineUnaryOp::BitwiseNot,
-            value,
-        ),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
