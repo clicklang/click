@@ -23,5 +23,5 @@ uint32 g(uint32 x) {
 ```
 
 ```expect
-fail: `at(...)` and call results or parameters name points of `g`'s body, which a requirement precedes
+fail: name points of `g`'s body, which a requirement precedes
 ```

@@ -433,10 +433,11 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                     &context,
                 )?;
                 refuse_a_local_outside_the_body(proposition, function, &context)?;
-                if proposition_contains_at_expression(proposition) {
+                if proposition_names_a_point_after_entry(proposition) {
                     return Err(ClickError::new(format!(
-                        "`at(...)` and call results or parameters name points of `{}`'s body, \
-                         which a requirement precedes; they are not available in {context}",
+                        "`at(...)` past `function.entry`, and call results or parameters, name \
+                         points of `{}`'s body, which a requirement precedes; they are not \
+                         available in {context}",
                         function.signature().name()
                     )));
                 }
