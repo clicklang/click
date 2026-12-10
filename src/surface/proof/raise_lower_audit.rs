@@ -1977,6 +1977,31 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: verifies a resource-bearing loop"]
+    fn saved_pointer_ranges_preserve_historical_bounds_and_empty_spans() {
+        let records = round_trip_records(
+            "empty_loop_footprint_preserves_nested_read_transport.md",
+            include_str!(
+                "../../../mdtests/empty_loop_footprint_preserves_nested_read_transport.md"
+            ),
+        );
+        for (original, raised) in [
+            ("old(arena->occupied)", "[0..old(arena->capacity)]"),
+            ("old(arena->data) + i", "[i..i]"),
+        ] {
+            let range = records.iter().find(|fields| {
+                fields[2] == "MemoryLoadable"
+                    && fields[4] == "unfold"
+                    && fields[6].contains(original)
+            });
+            let range = range.unwrap_or_else(|| panic!("{records:#?}"));
+            assert_eq!(range[0], "same", "{range:#?}");
+            assert!(range[7].contains(raised), "{range:#?}");
+        }
+    }
+
+    #[test]
     fn bytes_of_a_static_struct_array_round_trip() {
         let records = raised_round_trips(
             "static_struct_array_byte_reads.md",

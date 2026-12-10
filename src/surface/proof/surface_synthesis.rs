@@ -2565,18 +2565,18 @@ fn loadable_element_count(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
-) -> Option<(ProgramExpression, ProgramType)> {
+) -> Option<(SyntaxTerm, ProgramType)> {
     Some(if let Some(byte_count) = bytes.word32_constant() {
         // A count that is not a whole number of four-byte units is a byte
         // span, spelled over the base viewed as bytes.
         if !byte_count.is_multiple_of(4) {
             (
-                ProgramExpression::value(int32(byte_count)),
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(byte_count))),
                 ProgramType::UInt8Pointer,
             )
         } else {
             (
-                ProgramExpression::value(int32(byte_count / 4)),
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(byte_count / 4))),
                 ProgramType::Int32Pointer,
             )
         }
@@ -2608,14 +2608,14 @@ fn loadable_element_count(
             return None;
         }
         (
-            raise_written_word(elements, parameter_binding, state, bound_variables)
-                .and_then(|word| contract_expression_to_program_expression(&word))
-                .or_else(|| {
+            raise_written_word(elements, parameter_binding, state, bound_variables).or_else(
+                || {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
                         "loadability: its element count has no spelling".to_string()
                     });
                     None
-                })?,
+                },
+            )?,
             ProgramType::Int32Pointer,
         )
     } else if !matches!(
@@ -2624,14 +2624,12 @@ fn loadable_element_count(
     ) {
         // A byte span remains unscaled over an explicit byte pointer.
         (
-            raise_written_word(bytes, parameter_binding, state, bound_variables)
-                .and_then(|word| contract_expression_to_program_expression(&word))
-                .or_else(|| {
-                    crate::surface::proof::raise_lower_audit::note_reason(|| {
-                        "loadability: its byte count has no spelling".to_string()
-                    });
-                    None
-                })?,
+            raise_written_word(bytes, parameter_binding, state, bound_variables).or_else(|| {
+                crate::surface::proof::raise_lower_audit::note_reason(|| {
+                    "loadability: its byte count has no spelling".to_string()
+                });
+                None
+            })?,
             ProgramType::UInt8Pointer,
         )
     } else {
@@ -2669,6 +2667,7 @@ fn synthesize_zero_based_loadable_segment(
     }
     let (element_count, element_pointer_type) =
         loadable_element_count(bytes, parameter_binding, state, bound_variables)?;
+    let element_count = contract_expression_to_program_expression(&element_count)?;
     // A named pointer whose elements are already these units names the base
     // itself, as the source wrote `p[0..n]`; no cast is needed.
     let width = if element_pointer_type == ProgramType::UInt8Pointer {
@@ -2839,19 +2838,26 @@ fn synthesize_loaded_base_viewable_segment(
             (
                 displacement,
                 SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-                SyntaxTerm::ProgramExpression(element_count),
+                element_count,
                 element_pointer_type,
             )
         }
         OffsetView::Int32Scaled { index, byte_width } => {
-            // The stored address and byte count both encode the range start.
-            // Use the original endpoints only when the two encodings agree.
-            let (start, end, scale) = loadable_range_ends(bytes)?;
-            if i64::from(scale) != byte_width
-                || !crate::kernel::machine_operand_syntax_cmp(index.operand_view(), start).is_eq()
-            {
-                return None;
-            }
+            let start = index.operand_view();
+            let scale = u32::try_from(byte_width).ok()?;
+            let end = if bytes.word32_constant() == Some(0) {
+                // An empty range ends at its start, which the address retains.
+                start
+            } else {
+                // The byte count and the address both encode the range start.
+                let (count_start, end, count_width) = loadable_range_ends(bytes)?;
+                if count_width != scale
+                    || !crate::kernel::machine_operand_syntax_cmp(start, count_start).is_eq()
+                {
+                    return None;
+                }
+                end
+            };
             let element_pointer_type = match scale {
                 1 => ProgramType::UInt8Pointer,
                 2 => ProgramType::UInt16Pointer,
