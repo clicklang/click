@@ -1,0 +1,229 @@
+   9068 TWINKEY-ATOM src/kernel/assumptions/contradiction_endpoints.rs:21 Int32
+   9060 TWINKEY-IN src/kernel/assumptions/contradiction_endpoints.rs:21 Int32
+   3754 TWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rs:262 Int32
+   2555 TWINKEY-IN src/kernel/assumptions/observation_comparisons.rs:262 Int32
+   1784 TWINKEY-ATOM src/kernel/assumptions/checked_scalar_facts.rs:128 Int32
+   1767 TWINKEY-ATOM src/kernel/assumptions.rs:982 Int32
+   1327 TWINKEY-ATOM src/kernel/assumptions/checked_scalar_facts.rs:119 Int32
+   1277 TWINKEY-IN src/kernel/assumptions/condition_reasoning/order_paths.rs:1020 UInt32
+   1277 TWINKEY-ATOM src/kernel/assumptions/condition_reasoning/order_paths.rs:1020 UInt32
+   1267 TWINKEY-ATOM src/kernel/difference_graph.rs:1058 Int32
+   1266 TWINKEY-IN src/kernel/difference_graph.rs:1058 Int32
+   1188 TWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rs:262 UInt32
+   1130 TWINKEY-IN src/kernel/assumptions/observation_comparisons.rs:262 UInt32
+   1048 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rs:92 UInt32
+   1047 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:92 UInt32
+    912 TWINKEY-ATOM src/kernel/difference_graph.rs:820 Int32
+    909 TWINKEY-IN src/kernel/difference_graph.rs:820 Int32
+    774 TWINKEY-IN src/kernel/assumptions/checked_scalar_facts.rs:128 Int32
+    689 TWINKEY-IN src/kernel/difference_graph/operand_views.rs:186 Int32
+    689 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:186 Int32
+    673 TWINKEY-ATOM src/kernel/equality_graph/terms/shared_machine.rs:30 Int32
+    614 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:592 Int32
+    613 TWINKEY-IN src/kernel/difference_graph/operand_views.rs:592 Int32
+    580 TWINKEY-IN src/kernel/assumptions/observation_comparisons.rs:262 Int64
+    580 TWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rs:262 Int64
+    500 TWINKEY-IN src/kernel/difference_graph/operand_views.rs:592 UInt32
+    499 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:592 UInt32
+    478 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rs:160 Int32
+    477 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rs:164 Int32
+    452 TWINKEY-ATOM src/kernel/assumptions.rs:15245 Int32
+    432 TWINKEY-IN src/kernel/difference_graph.rs:956 Int32
+    432 TWINKEY-ATOM src/kernel/difference_graph.rs:956 Int32
+    415 TWINKEY-ATOM src/kernel/assumptions/proposition_reasoning.rs:2625 Int32
+    408 TWINKEY-IN src/kernel/assumptions/observation_comparisons.rs:573 Int32
+    408 TWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rs:573 Int32
+    306 TWINKEY-IN src/kernel/difference_graph.rs:433 Int32
+    306 TWINKEY-ATOM src/kernel/difference_graph.rs:433 Int32
+    296 TWINKEY-ATOM src/kernel/equality_graph/terms/shared_machine.rs:30 UInt64
+    230 TWINKEY-ATOM src/kernel/difference_graph.rs:843 Int32
+    229 TWINKEY-IN src/kernel/difference_graph/operand_views.rs:176 Int32
+    228 TWINKEY-IN src/kernel/difference_graph.rs:843 Int32
+    228 TWINKEY-IN src/kernel/assumptions/condition_reasoning/order_paths.rs:801 Int32
+    228 TWINKEY-IN src/kernel/assumptions/checked_scalar_facts.rs:107 UInt64
+    228 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:176 Int32
+    228 TWINKEY-ATOM src/kernel/assumptions/condition_reasoning/order_paths.rs:801 Int32
+    228 TWINKEY-ATOM src/kernel/assumptions/checked_scalar_facts.rs:107 UInt64
+    226 TWINKEY-IN src/kernel/equality_graph/admitted.rs:226 UInt64
+    226 TWINKEY-IN src/kernel/difference_graph.rs:2245 Int64
+    226 TWINKEY-ATOM src/kernel/difference_graph.rs:2245 Int64
+    224 TWINKEY-ATOM src/kernel/equality_graph/admitted.rs:226 UInt64
+    223 TWINKEY-ATOM src/kernel/difference_graph.rs:470 Int32
+    222 TWINKEY-IN src/kernel/difference_graph.rs:470 Int32
+    192 TWINKEY-IN src/kernel/difference_graph/operand_views.rs:675 Int32
+    191 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:675 Int32
+    179 TWINKEY-IN src/kernel/assumptions/condition_reasoning/order_paths.rs:800 Int32
+    178 TWINKEY-ATOM src/kernel/assumptions/condition_reasoning/order_paths.rs:800 Int32
+    156 TWINKEY-IN src/kernel/difference_graph/operand_views.rs:176 UInt64
+    155 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:176 UInt64
+    147 TWINKEY-IN src/kernel/difference_graph/operand_views.rs:176 Int64
+    147 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:176 Int64
+    124 TWINKEY-ATOM src/kernel/assumptions/checked_order_bounds.rs:58 Int32
+    120 TWINKEY-ATOM src/kernel/reasoning/order_reasoning.rs:493 Int32
+    109 TWINKEY-IN src/kernel/difference_graph.rs:1058 UInt64
+    109 TWINKEY-ATOM src/kernel/difference_graph.rs:1058 UInt64
+     98 TWINKEY-IN src/kernel/assumptions/observation_comparisons.rs:262 UInt64
+     98 TWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rs:262 UInt64
+     97 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rs:92 Int32
+     95 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:92 Int32
+     85 TWINKEY-IN src/kernel/assumptions/checked_scalar_facts.rs:107 UInt32
+     85 TWINKEY-ATOM src/kernel/assumptions/checked_scalar_facts.rs:107 UInt32
+     80 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rs:164 UInt32
+     80 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rs:160 UInt32
+     79 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:142 Int64
+     74 TWINKEY-IN src/kernel/difference_graph/operand_views.rs:186 UInt32
+     74 TWINKEY-IN src/kernel/difference_graph.rs:820 UInt32
+     74 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:186 UInt32
+     74 TWINKEY-ATOM src/kernel/difference_graph.rs:820 UInt32
+     68 TWINKEY-IN src/kernel/assumptions/checked_scalar_facts.rs:107 Int64
+     68 TWINKEY-ATOM src/kernel/assumptions/checked_scalar_facts.rs:107 Int64
+     58 TWINKEY-IN src/kernel/assumptions/checked_scalar_facts.rs:107 Int32
+     58 TWINKEY-ATOM src/kernel/assumptions/checked_scalar_facts.rs:107 Int32
+     52 TWINKEY-IN src/kernel/difference_graph.rs:956 UInt32
+     52 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:164 UInt32
+     52 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:160 UInt32
+     52 TWINKEY-ATOM src/kernel/assumptions/checked_scalar_facts.rs:119 UInt32
+     51 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:164 UInt64
+     51 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:160 UInt64
+     51 TWINKEY-ATOM src/kernel/difference_graph.rs:956 UInt32
+     51 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rs:164 UInt64
+     51 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rs:160 UInt64
+     47 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:142 UInt64
+     42 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:142 Int32
+     38 TWINKEY-IN src/kernel/assumptions/condition_reasoning/bounds.rs:16 Int32
+     38 TWINKEY-ATOM src/kernel/assumptions/condition_reasoning/bounds.rs:16 Int32
+     35 TWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rs:262 Int8
+     32 TWINKEY-ATOM src/kernel/assumptions/condition_reasoning/order_paths.rs:1259 Int32
+     30 TWINKEY-ATOM src/kernel/eval/pointer_tags.rs:535 UInt64
+     30 TWINKEY-ATOM src/kernel/equality_graph/input_queries.rs:165 UInt64
+     26 TWINKEY-ATOM src/kernel/assumptions.rs:15235 Int32
+     24 TWINKEY-IN src/kernel/difference_graph.rs:1058 UInt32
+     24 TWINKEY-ATOM src/kernel/difference_graph.rs:1058 UInt32
+     22 TWINKEY-IN src/kernel/difference_graph.rs:843 UInt32
+     22 TWINKEY-ATOM src/kernel/difference_graph.rs:843 UInt32
+     21 TWINKEY-IN src/kernel/difference_graph.rs:1058 Int64
+     21 TWINKEY-ATOM src/kernel/equality_graph/input_queries.rs:123 UInt64
+     21 TWINKEY-ATOM src/kernel/difference_graph.rs:1058 Int64
+     20 TWINKEY-IN src/kernel/difference_graph.rs:2277 Int64
+     20 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:115 Int32
+     20 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:114 Int32
+     20 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:547 Int64
+     20 TWINKEY-ATOM src/kernel/difference_graph.rs:2277 Int64
+     20 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rs:115 Int32
+     20 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rs:114 Int32
+     19 TWINKEY-IN src/kernel/assumptions/condition_reasoning/order_paths.rs:1259 Int32
+     19 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:547 Int32
+     19 Int32  
+     16 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:164 Int64
+     16 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:160 Int64
+     16 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rs:164 Int64
+     16 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rs:160 Int64
+     15 TWINKEY-IN src/kernel/equality_graph/input_queries.rs:123 UInt64
+     14 TWINKEY-IN src/kernel/difference_graph/operand_views.rs:592 UInt64
+     14 TWINKEY-IN src/kernel/difference_graph/operand_views.rs:592 Int64
+     14 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:592 UInt64
+     14 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:592 Int64
+     13 TWINKEY-IN src/kernel/difference_graph/operand_views.rs:336 UInt64
+     13 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:336 UInt64
+     12   
+     11 TWINKEY-IN src/kernel/eval/pointer_tags.rs:535 UInt64
+     11 TWINKEY-IN src/kernel/equality_graph/input_queries.rs:165 UInt64
+      9 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:164 Int32
+      9 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:160 Int32
+      9 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:547 UInt64
+      8 TWINKEY-IN src/kernel/assumptions.rs:15245 Int32
+      8 TWINKEY-ATOM src/kernel/assumptions/checked_order_bounds.rs:167 UInt64
+      7 TWINKEY-IN src/kernel/assumptions/condition_reasoning/order_paths.rs:314 Int32
+      7 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:547 UInt32
+      7 TWINKEY-ATOM src/kernel/assumptions/condition_reasoning/order_paths.rs:314 Int32
+      6 UInt32  
+      6 TWINKEY-IN src/kernel/assumptions.rs:15266 Int32
+      6 TWINKEY-ATOM src/kernel/execution_facts.rs:327 UInt32
+      6 TWINKEY-ATOM src/kernel/assumptions.rs:15266 Int32
+      4 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:142 UInt32
+      3 :21 Int32 
+      2 TWINKEY-ATOM src/kernel/assumptions/condition_reasoning/order_paths.rs:1383 Int32
+      2 TWINKEY-ATOM src/kernel/assumptions/checked_order_bounds.rs:261 UInt64
+      2 21 Int32 
+      2 1058 Int32 
+      1 src/kernel/difference_graph/operand_views.rs:186 Int32 
+      1 src/kernel/difference_graph.rs:1058 Int32 
+      1 src/kernel/assumptions/observation_comparisons.rsTWINKEY-ATOM :src/kernel/difference_graph.rs:2621058 Int32Int32
+      1 src/kernel/assumptions/contradiction_endpoints.rs:TWINKEY-IN 21src/kernel/assumptions/observation_comparisons.rs :Int32262
+      1 src/kernel/assumptions/condition_reasoning/order_paths.rs:1020 UInt32 
+      1 src/kernel/assumptions/checked_scalar_facts.rs:128 Int32 
+      1 src/kernel/assumptions.rs:982 Int32 
+      1 TWINKEY-INTWINKEY-IN src/kernel/difference_graph/operand_views.rssrc/kernel/assumptions/condition_reasoning/order_paths.rs::1861020 Int32UInt32
+      1 TWINKEY-INTWINKEY-IN src/kernel/assumptions/observation_comparisons.rs:262 Int32
+      1 TWINKEY-INTWINKEY-IN src/kernel/assumptions/contradiction_endpoints.rssrc/kernel/assumptions/observation_comparisons.rs::21262 Int32Int32
+      1 TWINKEY-INTWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rssrc/kernel/assumptions/contradiction_endpoints.rs::26221 Int32Int32
+      1 TWINKEY-INTWINKEY-ATOM src/kernel/assumptions/condition_reasoning/order_paths.rssrc/kernel/assumptions/contradiction_endpoints.rs::102021 UInt32Int32
+      1 TWINKEY-IN src/kernel/reasoning/order_reasoning.rs:493 Int32
+      1 TWINKEY-IN src/kernel/difference_graph/operand_views.rs:TWINKEY-ATOM src/kernel/assumptions/condition_reasoning/order_paths.rs592
+      1 TWINKEY-IN src/kernel/difference_graph.rsTWINKEY-ATOM: 820src/kernel/assumptions/proposition_reasoning.rs
+      1 TWINKEY-IN src/kernel/difference_graph.rsTWINKEY-ATOM: 820src/kernel/assumptions/observation_comparisons.rs
+      1 TWINKEY-IN src/kernel/difference_graph.rs:TWINKEY-IN src/kernel/difference_graph.rs:1058
+      1 TWINKEY-IN src/kernel/difference_graph.rs:TWINKEY-IN 820src/kernel/difference_graph/operand_views.rs
+      1 TWINKEY-IN src/kernel/difference_graph.rs:1058 Int32TWINKEY-ATOM
+      1 TWINKEY-IN src/kernel/assumptions/retained_order_bounds.rs:92 TWINKEY-ATOM
+      1 TWINKEY-IN src/kernel/assumptions/observation_comparisons.rsTWINKEY-IN :src/kernel/assumptions/contradiction_endpoints.rs262:
+      1 TWINKEY-IN src/kernel/assumptions/observation_comparisons.rs:TWINKEY-ATOM 262src/kernel/difference_graph/operand_views.rs
+      1 TWINKEY-IN src/kernel/assumptions/observation_comparisons.rs:262TWINKEY-IN Int32src/kernel/assumptions/contradiction_endpoints.rs
+      1 TWINKEY-IN src/kernel/assumptions/observation_comparisons.rs:262 TWINKEY-ATOM
+      1 TWINKEY-IN src/kernel/assumptions/contradiction_endpoints.rsTWINKEY-IN: 21src/kernel/difference_graph.rs
+      1 TWINKEY-IN src/kernel/assumptions/contradiction_endpoints.rsTWINKEY-IN src/kernel/assumptions/condition_reasoning/order_paths.rs:1020
+      1 TWINKEY-IN src/kernel/assumptions/contradiction_endpoints.rs:TWINKEY-IN21 src/kernel/assumptions/checked_scalar_facts.rsInt32:
+      1 TWINKEY-IN src/kernel/assumptions/contradiction_endpoints.rs:TWINKEY-IN21 Int32src/kernel/assumptions/observation_comparisons.rs
+      1 TWINKEY-IN src/kernel/assumptions/contradiction_endpoints.rs:TWINKEY-ATOM 21src/kernel/assumptions/observation_comparisons.rs
+      1 TWINKEY-IN src/kernel/assumptions/contradiction_endpoints.rs:21TWINKEY-ATOM Int32src/kernel/difference_graph/operand_views.rs
+      1 TWINKEY-IN src/kernel/assumptions/contradiction_endpoints.rs:21 Int32TWINKEY-IN
+      1 TWINKEY-IN src/kernel/assumptions/condition_reasoning/order_paths.rsTWINKEY-IN: 1020src/kernel/assumptions/condition_reasoning/order_paths.rs
+      1 TWINKEY-IN src/kernel/assumptions.rs:15235 Int32
+      1 TWINKEY-IN TWINKEY-IN src/kernel/assumptions/contradiction_endpoints.rs:src/kernel/difference_graph/operand_views.rs21:
+      1 TWINKEY-IN TWINKEY-ATOMsrc/kernel/assumptions/observation_comparisons.rs:262 Int32
+      1 TWINKEY-IN TWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rs:262
+      1 TWINKEY-ATOMTWINKEY-IN src/kernel/difference_graph.rssrc/kernel/assumptions/checked_scalar_facts.rs::843119 Int32Int32
+      1 TWINKEY-ATOMTWINKEY-ATOM src/kernel/reasoning/order_reasoning.rssrc/kernel/equality_graph/terms/shared_machine.rs::49330 Int32UInt64
+      1 TWINKEY-ATOMTWINKEY-ATOM src/kernel/equality_graph/admitted.rssrc/kernel/assumptions/checked_scalar_facts.rs::226 128UInt64
+      1 TWINKEY-ATOMTWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rssrc/kernel/assumptions/contradiction_endpoints.rs::26221 UInt32Int32
+      1 TWINKEY-ATOMTWINKEY-ATOM src/kernel/assumptions/contradiction_endpoints.rssrc/kernel/difference_graph/operand_views.rs::21592 Int32Int32
+      1 TWINKEY-ATOMTWINKEY-ATOM src/kernel/assumptions/checked_scalar_facts.rssrc/kernel/assumptions/checked_scalar_facts.rs::128128 Int32Int32
+      1 TWINKEY-ATOM src/kernel/equality_graph/terms/shared_machine.rsTWINKEY-IN: src/kernel/difference_graph.rs30:
+      1 TWINKEY-ATOM src/kernel/equality_graph/admitted.rs:226TWINKEY-ATOM UInt64src/kernel/difference_graph/operand_views.rs
+      1 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:675TWINKEY-ATOM src/kernel/difference_graph/operand_views.rsInt32:
+      1 TWINKEY-ATOM src/kernel/difference_graph/operand_views.rs:142 TWINKEY-ATOMInt64
+      1 TWINKEY-ATOM src/kernel/difference_graph.rs:820 Int32TWINKEY-ATOM
+      1 TWINKEY-ATOM src/kernel/difference_graph.rs:433 TWINKEY-ATOM
+      1 TWINKEY-ATOM src/kernel/assumptions/retained_order_bounds.rsTWINKEY-IN: 164src/kernel/assumptions/observation_comparisons.rs
+      1 TWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rsTWINKEY-ATOM: 262src/kernel/assumptions.rs
+      1 TWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rs:TWINKEY-IN262 src/kernel/assumptions/contradiction_endpoints.rsInt32:
+      1 TWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rs:262TWINKEY-IN src/kernel/assumptions/contradiction_endpoints.rs:21
+      1 TWINKEY-ATOM src/kernel/assumptions/observation_comparisons.rs:262 TWINKEY-INInt32
+      1 TWINKEY-ATOM src/kernel/assumptions/contradiction_endpoints.rsTWINKEY-ATOM: 21src/kernel/assumptions/observation_comparisons.rs
+      1 TWINKEY-ATOM src/kernel/assumptions/contradiction_endpoints.rsTWINKEY-ATOM :src/kernel/difference_graph.rs21:
+      1 TWINKEY-ATOM src/kernel/assumptions/contradiction_endpoints.rs:TWINKEY-IN 21
+      1 TWINKEY-ATOM src/kernel/assumptions/contradiction_endpoints.rs:21TWINKEY-IN Int32src/kernel/assumptions/contradiction_endpoints.rs
+      1 TWINKEY-ATOM src/kernel/assumptions/condition_reasoning/order_paths.rsTWINKEY-ATOM: 1020src/kernel/assumptions/condition_reasoning/order_paths.rs
+      1 TWINKEY-ATOM src/kernel/assumptions/checked_scalar_facts.rs:TWINKEY-IN128 src/kernel/difference_graph.rsInt32:
+      1 TWINKEY-ATOM src/kernel/assumptions/checked_scalar_facts.rs:TWINKEY-ATOM128 src/kernel/assumptions/checked_scalar_facts.rsInt32:
+      1 TWINKEY-ATOM src/kernel/assumptions/checked_scalar_facts.rs:TWINKEY-ATOM119 src/kernel/assumptions/condition_reasoning/order_paths.rsInt32:
+      1 TWINKEY-ATOM src/kernel/assumptions/checked_scalar_facts.rs:TWINKEY-ATOM107 src/kernel/assumptions/contradiction_endpoints.rsUInt32:
+      1 TWINKEY-ATOM src/kernel/assumptions.rsTWINKEY-IN: 982src/kernel/assumptions/contradiction_endpoints.rs
+      1 TWINKEY-ATOM src/kernel/assumptions.rsTWINKEY-ATOM: 982src/kernel/assumptions/observation_comparisons.rs
+      1 TWINKEY-ATOM src/kernel/assumptions.rsTWINKEY-ATOM: 982src/kernel/assumptions.rs
+      1 TWINKEY-ATOM TWINKEY-ATOMsrc/kernel/assumptions/proposition_reasoning.rs :src/kernel/equality_graph/terms/shared_machine.rs2625:
+      1 TWINKEY-ATOM TWINKEY-ATOMsrc/kernel/assumptions/observation_comparisons.rs src/kernel/assumptions/contradiction_endpoints.rs::26221
+      1 TWINKEY-ATOM TWINKEY-ATOMsrc/kernel/assumptions/checked_scalar_facts.rs :src/kernel/assumptions/checked_scalar_facts.rs128:
+      1 TWINKEY-ATOM TWINKEY-ATOMsrc/kernel/assumptions.rs: 982src/kernel/assumptions.rs
+      1 :262 UInt32 
+      1 :186 Int32 
+      1 :176 UInt64 
+      1 :119 Int32 
+      1 :1058 Int32 
+      1 :1020 UInt32 
+      1 470TWINKEY-ATOM Int32src/kernel/difference_graph.rs 
+      1 433 Int32 
+      1 176 Int32 
+      1 128 Int32 
+      1 107 UInt32 
+      1 1020 UInt32 
