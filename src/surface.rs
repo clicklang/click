@@ -7458,9 +7458,9 @@ impl SpecElaborationContext {
             current_loop_entry: Some(loop_index),
             integer_values: PersistentBinderMap::default().with_inserted(
                 LOOP_ITERATIONS_NAME.to_string(),
-                crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(
-                    crate::kernel::LOOP_ITERATIONS_VARIABLE,
-                )),
+                crate::kernel::SpecIntegerExpression::Term(
+                    crate::kernel::IntegerTerm::var(crate::kernel::LOOP_ITERATIONS_VARIABLE).into(),
+                ),
             ),
             ..Self::default()
         }

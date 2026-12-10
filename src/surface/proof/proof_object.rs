@@ -1616,12 +1616,11 @@ impl Proof<'_> {
         // An Integer proof local, such as a loop's `iterations` or an
         // `obtain`'s binder, names the variable it holds.
         for (name, value) in self.local_integer_values().iter() {
-            if let crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::Variable(
-                variable,
-            )) = value
+            if let crate::kernel::SpecIntegerExpression::Term(term) = value
+                && let Some(variable) = term.as_variable()
                 && !shadowing.contains(name)
             {
-                intro.entry(*variable).or_insert_with(|| name.clone());
+                intro.entry(variable).or_insert_with(|| name.clone());
             }
         }
         let locals = self
@@ -2037,11 +2036,10 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
             }
         }
         for (name, value) in self.0.state().locals().integer_values.iter() {
-            if let crate::kernel::SpecIntegerExpression::Term(
-                crate::kernel::IntegerTerm::Variable(variable),
-            ) = value
+            if let crate::kernel::SpecIntegerExpression::Term(term) = value
+                && let Some(variable) = term.as_variable()
             {
-                labels.integer_source_name(*variable, name.to_string());
+                labels.integer_source_name(variable, name.to_string());
             }
         }
         // `intro` names a universal's binder on the goal it refines, not in
@@ -3227,7 +3225,7 @@ impl<'a> Proof<'a> {
             for (name, iterations) in recorded_states.loop_iteration_bindings() {
                 values.insert(
                     name,
-                    crate::kernel::SpecIntegerExpression::Term(iterations.clone()),
+                    crate::kernel::SpecIntegerExpression::Term(iterations.clone().into()),
                 );
             }
         }

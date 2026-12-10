@@ -363,7 +363,7 @@ impl PureTheoremContext {
                         };
                         let term = crate::kernel::capture_spec_integer_value(&state, &left, Some(&state), &assumptions)
                             .map_err(|refusal| ClickError::new(crate::surface::proof_diagnostics::render::describe_spec_capture_refusal(&refusal)))?;
-                        crate::kernel::SpecIntegerExpression::Term(term)
+                        crate::kernel::SpecIntegerExpression::Term(term.into())
                     }
                 };
                 let captured = SurfaceBinder::fresh();
@@ -890,9 +890,10 @@ fn pure_theorem_parameter_integer_values(
             |values, (index, parameter)| {
                 values.with_inserted(
                     parameter.name().to_string(),
-                    crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(
-                        crate::kernel::Variable(index as u64),
-                    )),
+                    crate::kernel::SpecIntegerExpression::Term(
+                        crate::kernel::IntegerTerm::var(crate::kernel::Variable(index as u64))
+                            .into(),
+                    ),
                 )
             },
         )
@@ -2549,7 +2550,10 @@ fn verify_kernel_standard_theorem_axiom(
         let parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.integer_values.get(parameter.name()) {
-                Some(crate::kernel::SpecIntegerExpression::Term(value)) => Ok(value.clone()),
+                // The truncation laws are still stated over native Integers.
+                Some(crate::kernel::SpecIntegerExpression::Term(value)) => {
+                    Ok(value.as_ref().clone())
+                }
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be Integer",
                     parameter.name()

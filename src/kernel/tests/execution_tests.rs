@@ -3355,7 +3355,7 @@ fn statement_reservations_cover_integer_arguments_of_machine_applications() {
     let call = SpecExpression::PureFunctionApplication {
         name: "f".into(),
         arguments: vec![SpecPureFunctionArgument::Integer(
-            SpecIntegerExpression::Term(IntegerTerm::var(held)),
+            SpecIntegerExpression::Term(IntegerTerm::var(held).into()),
         )],
         result_type: ProgramType::Int32,
         pointer_result: None,
@@ -3382,7 +3382,7 @@ fn statement_reservations_cover_integer_arguments_of_algebraic_applications() {
         node: SpecAlgebraicExpressionNode::PureFunctionApplication {
             name: "g".into(),
             arguments: vec![SpecPureFunctionArgument::Integer(
-                SpecIntegerExpression::Term(IntegerTerm::var(held)),
+                SpecIntegerExpression::Term(IntegerTerm::var(held).into()),
             )],
         },
     };

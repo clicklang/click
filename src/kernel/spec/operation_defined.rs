@@ -923,7 +923,7 @@ fn operand_paths(
                     next,
                     OperandPath {
                         reference: Reference::Integer(SpecIntegerExpression::Term(
-                            IntegerTerm::Variable(variable),
+                            IntegerTerm::Variable(variable).into(),
                         )),
                         facts: path.facts,
                         obligations: path.obligations,

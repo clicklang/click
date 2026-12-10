@@ -1190,7 +1190,8 @@ pub(super) fn theorem_application_bindings(
                         spec_definitions,
                         context.algebraic_values.clone(),
                     )?
-                    .0,
+                    .0
+                    .into(),
                 ),
             };
             integer_values = integer_values.with_inserted(parameter.name().to_string(), value);
@@ -2145,7 +2146,7 @@ theorem nested_count(value: int32) {
             assert_eq!(
                 bound.get("z"),
                 Some(&crate::kernel::SpecIntegerExpression::Term(
-                    crate::kernel::IntegerTerm::constant_i64(expected)
+                    crate::kernel::IntegerTerm::constant_i64(expected).into()
                 ))
             );
         }

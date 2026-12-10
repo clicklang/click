@@ -78,16 +78,16 @@ fn fold(
         accumulator: ACCUMULATOR,
         item: ITEM,
         body: Box::new(SpecIntegerExpression::Add(
-            Box::new(SpecIntegerExpression::Term(IntegerTerm::Variable(
-                ACCUMULATOR,
-            ))),
+            Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::Variable(ACCUMULATOR).into(),
+            )),
             Box::new(step),
         )),
     }
 }
 
 fn zero() -> SpecIntegerExpression {
-    SpecIntegerExpression::Term(IntegerTerm::constant_i64(0))
+    SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into())
 }
 
 /// The DFS example's `unmarked(v, lo, hi)`.
@@ -141,7 +141,7 @@ fn literal_endpoints_and_scalar_parameters_in_the_body_are_allowed() {
     let body = fold(
         int(0),
         name("hi"),
-        SpecIntegerExpression::Term(IntegerTerm::constant_i64(7)),
+        SpecIntegerExpression::Term(IntegerTerm::constant_i64(7).into()),
         counted(read_at(item()), name("lo"), int(0)),
     );
     let summary = check(body).expect("literals and scalar parameters read no memory");
@@ -313,7 +313,7 @@ fn each_unsupported_read_pattern_declines_the_whole_definition() {
             fold(
                 name("lo"),
                 name("hi"),
-                SpecIntegerExpression::Term(IntegerTerm::Variable(ACCUMULATOR)),
+                SpecIntegerExpression::Term(IntegerTerm::Variable(ACCUMULATOR).into()),
                 counted(read_at(item()), int(1), int(0)),
             ),
             FoldReadDecline::UnsupportedInitialValue("a free Integer variable".into()),
@@ -1077,7 +1077,7 @@ fn truncating_integer_terms_require_native_guards_before_fold_admission() {
     }
     for divisor in [IntegerTerm::var(ITEM), IntegerTerm::constant_i64(3)] {
         let left = Box::new(SpecIntegerExpression::FromMachine(Box::new(item())));
-        let right = Box::new(SpecIntegerExpression::Term(divisor));
+        let right = Box::new(SpecIntegerExpression::Term(divisor.into()));
         for expression in [
             SpecIntegerExpression::TruncatingQuotient(left.clone(), right.clone()),
             SpecIntegerExpression::TruncatingRemainder(left, right),
