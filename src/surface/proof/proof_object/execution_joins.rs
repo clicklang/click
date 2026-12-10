@@ -422,6 +422,10 @@ impl<'a> Proof<'a> {
             // here creates an equal resource context with different mutation
             // ancestry, so a later checked resource exchange rejects it.
             let resolved_state = arm_execution.core.reached_state().clone();
+            arm_execution
+                .presentation
+                .recorded_states
+                .record_resolved_pthread_create_effect(&current_state, &resolved_state);
             arm_execution.core.frontier.next_statement_index = if take_then {
                 then_statement_index
             } else {

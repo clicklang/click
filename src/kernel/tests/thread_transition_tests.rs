@@ -26,6 +26,7 @@ fn mapped_create_status_retains_its_root_and_selects_only_its_own_branch() {
         ThreadHandle(890_742).machine_root(),
         &success,
         &failure,
+        None,
     );
     let facts = PureFactContext::new();
     for order in [[0, 1], [1, 0]] {
@@ -88,6 +89,7 @@ fn state_substitution_keeps_the_pending_create_status_producer() {
         ThreadHandle(890_748).machine_root(),
         &parent(1),
         &parent(0),
+        None,
     ));
     let exports = KernelTermExport::machine_export_count();
     let Term::ExecutionState(mapped) =

@@ -195,6 +195,11 @@ has `statement(0).effect`, the form refusals print
 have at(call(set, 0).effect, *p) == 7 by close();
 ```
 
+A successful modeled `pthread_create` records its worker's memory view at the
+create's `.effect` point when the proof selects the successful status. The
+caller receives the worker's returned resources and postconditions at
+`pthread_join`. Reads through `.effect` use the caller's permissions.
+
 A loop proved by its rule also has a `.head` point: `loop(i).head` is the
 head of an arbitrary pass before its test, the point its invariants
 describe. A loop proof labeled `L` names the same point `L.head`

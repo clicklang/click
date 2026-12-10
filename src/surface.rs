@@ -6346,6 +6346,39 @@ impl RecordedStates {
         self.point_names.get(&id)
     }
 
+    /// Name the worker's retained view when a checked path selects a create's
+    /// success. The source layout indexes the region by its call step.
+    fn record_resolved_pthread_create_effect(
+        &mut self,
+        before: &ExecutionState,
+        resolved: &ExecutionState,
+    ) {
+        let Some(index) = before
+            .pending_pthread_create_call()
+            .and_then(|call| self.source_layout.as_ref()?.step_region(call))
+        else {
+            return;
+        };
+        let region = CodeRegionRef::Region(index);
+        let entry = ProgramPointRef {
+            region: region.clone(),
+            kind: ProgramPointKind::Entry,
+        };
+        let Some(effect) = self
+            .get(&entry)
+            .and_then(|entry| before.resolved_pthread_create_effect(resolved, entry))
+        else {
+            return;
+        };
+        self.insert(
+            ProgramPointRef {
+                region,
+                kind: ProgramPointKind::Effect,
+            },
+            effect,
+        );
+    }
+
     fn predicate_snapshot_point(
         &self,
         key: crate::kernel::PredicateSnapshotKey,

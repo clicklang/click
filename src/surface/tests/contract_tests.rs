@@ -4803,6 +4803,38 @@ fn a_resolved_thread_create_memory_raises_at_the_resolving_statement() {
     }
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies and audits both worker joins in the fork/join example"]
+fn worker_predicates_round_trip_at_the_create_effect() {
+    let source = concat!(
+        "target \"x86_64-unknown-linux-gnu\";\nruntime \"modeled-pthread\";\n",
+        include_str!("../../../examples/concurrency-fork-join/fork_join.click"),
+    );
+    let c = include_str!("../../../examples/concurrency-fork-join/fork_join.c");
+    let records = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(source, &[("fork_join.c", c)]).unwrap();
+    });
+    for job in ["first_job", "second_job"] {
+        let predicates: Vec<_> = records
+            .iter()
+            .map(|record| record.split('\t').collect::<Vec<_>>())
+            .filter(|fields| {
+                fields[2] == "predicate"
+                    && fields[6].starts_with("range_filled(")
+                    && fields[6].contains(job)
+            })
+            .collect();
+        assert!(!predicates.is_empty(), "{job} was not audited");
+        assert!(
+            predicates.iter().all(|fields| {
+                fields[0] == "same" && fields[7].contains(".effect") && fields[7].contains(job)
+            }),
+            "{predicates:#?}"
+        );
+    }
+}
+
 /// A byte read of a string literal raises as the read it is. Unfolding
 /// `format_output` over `printf("hello, world\n")` states that the first
 /// output byte is `*("hello.c"::main.string_literal(0))`; the kernel keeps
