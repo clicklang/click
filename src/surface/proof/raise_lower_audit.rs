@@ -2018,6 +2018,24 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    fn a_range_ending_at_a_call_result_round_trips() {
+        let records = round_trip_records(
+            "a_written_viewable_range_states_its_span_in_the_signed_spelling.md",
+            include_str!(
+                "../../../mdtests/a_written_viewable_range_states_its_span_in_the_signed_spelling.md"
+            ),
+        );
+        let range = records.iter().find(|fields| {
+            fields[2] == "MemoryLoadable"
+                && fields[4] == "step"
+                && fields[6].contains(".call(prefix, 0).result")
+        });
+        let range = range.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(range[0], "same", "{range:#?}");
+        assert!(range[7].starts_with("viewable(memory(a[0.."), "{range:#?}");
+    }
+
+    #[test]
     fn bytes_of_a_static_struct_array_round_trip() {
         let records = raised_round_trips(
             "static_struct_array_byte_reads.md",

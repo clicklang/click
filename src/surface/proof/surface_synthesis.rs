@@ -2667,7 +2667,7 @@ fn synthesize_zero_based_loadable_segment(
     }
     let (element_count, element_pointer_type) =
         loadable_element_count(bytes, parameter_binding, state, bound_variables)?;
-    let element_count = contract_expression_to_program_expression(&element_count)?;
+    let native_count = contract_expression_to_program_expression(&element_count);
     // A named pointer whose elements are already these units names the base
     // itself, as the source wrote `p[0..n]`; no cast is needed.
     let width = if element_pointer_type == ProgramType::UInt8Pointer {
@@ -2684,6 +2684,17 @@ fn synthesize_zero_based_loadable_segment(
                     .is_some_and(|start| start.operand_view().word32_constant() == Some(0))
         })
     {
+        let Some(element_count) = native_count else {
+            // A recorded result or saved read can be the bound of a
+            // memory descriptor even without a current C expression.
+            return Some(SyntaxProposition::ResourceViewable {
+                resource: ResourceSubject::SavedMemory {
+                    base: named.surface,
+                    start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+                    end: Some(element_count),
+                },
+            });
+        };
         return Some(SyntaxProposition::Loadable {
             segment: ContractSegment {
                 element_type: None,
@@ -2700,6 +2711,7 @@ fn synthesize_zero_based_loadable_segment(
             },
         });
     }
+    let element_count = native_count?;
     let semantic_base = synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
         .or_else(|| {
             // Preserve the declaration that already names the origin.
