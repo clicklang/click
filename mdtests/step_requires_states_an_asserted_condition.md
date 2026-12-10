@@ -13,12 +13,6 @@ int32 f(int32 x) {
     r = values[x];
     return r;
 }
-
-int32 known(int32 x) {
-    int32 r;
-    r = values[x];
-    return r;
-}
 ```
 
 ```click
@@ -42,20 +36,6 @@ int32 f(int32 x) {
     step();
     close();
 }
-int32 known(int32 x) {
-    owns values[0..4];
-    requires 0 <= x and x < 4;
-    ensures result == result;
-} by {
-    step();
-    step() {
-        requires x >= 0 and x < 4 by close();
-    }
-    step();
-    step();
-    close();
-}
-
 ```
 
 ```expect

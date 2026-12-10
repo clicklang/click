@@ -1140,9 +1140,8 @@ addition, subtraction, multiplication, division, and remainder even when the
 arithmetic domain is known. Shift counts and float-to-integer conversion
 bounds also remain available to a written proof. Ternary and short-circuit
 expressions over initialized, nonvolatile integer bindings retain these
-arithmetic checks under the source guard. Written proofs also retain assertion
-truth, the common allocation required for pointer subtraction and ordering,
-and the bounds of an `int32` indexed read or store when its written base names
+arithmetic checks under the source guard. Written proofs also retain the common
+allocation required for pointer subtraction and ordering, and the bounds of an `int32` indexed read or store when its written base names
 one directly held range. Other operation checks can still decide safety before
 emitting an obligation. Adding a fact can discharge those checks inline and
 change which written `by` or `requires` proofs the step accepts.
