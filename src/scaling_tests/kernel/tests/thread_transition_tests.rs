@@ -26,6 +26,7 @@ fn pending_status_resolution_scales_with_explicit_intervening_work() {
             ThreadHandle(890_001).machine_root(),
             &base,
             &base,
+            None,
         );
         let mut visible = base.clone();
         for index in 0..size {

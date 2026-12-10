@@ -706,7 +706,12 @@ pub(super) fn execute_branch_step_from_frontier_position(
         // Condition certification selects pending allocation and pthread-create
         // outcomes. Retain that exact checked successor: recomputing from the
         // old state can lose the selected resources or their mutation ancestry.
-        current_state = execution.core.reached_state().clone();
+        let resolved = execution.core.reached_state().clone();
+        execution
+            .presentation
+            .recorded_states
+            .record_resolved_pthread_create_effect(&current_state, &resolved);
+        current_state = resolved;
     }
     let selected_branch = if selected_then {
         *then_branch
@@ -3411,6 +3416,10 @@ fn apply_certified_statement_successor(
         StatementOutcome::UndefinedBehavior(_) | StatementOutcome::RuntimeError(_) => None,
         StatementOutcome::VerificationDiverges => None,
     } {
+        execution
+            .presentation
+            .recorded_states
+            .record_resolved_pthread_create_effect(&current_state, &statement_exit_state);
         record_statement_program_state(
             &mut execution.presentation.recorded_states,
             function_block,

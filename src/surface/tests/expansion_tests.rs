@@ -530,6 +530,21 @@ fn with_started_at_return_replays_in_its_written_scope() {
 }
 
 #[test]
+fn returned_resource_scope_matches_replay_before_contract_closure() {
+    for fixture in [
+        "mdtests/with_matches_an_integer_payload_after_return.md",
+        "mdtests/with_rejoins_balanced_return_match_arms.md",
+    ] {
+        let (source, program) = mdtest_sources(fixture);
+        let program = crate::cli::source_refs(&program);
+        let expanded = expand_function_proof_source(&source, &program, "read_tag")
+            .unwrap_or_else(|error| panic!("{fixture}: {}", error.report()));
+        without_implicit_solve(|| verify_c_sources(&expanded, &program))
+            .unwrap_or_else(|error| panic!("{fixture}: {}\n{expanded}", error.report()));
+    }
+}
+
+#[test]
 fn returned_unfold_witnesses_replay_in_their_written_scope() {
     let source = r#"
         verifying "id.c";
@@ -886,7 +901,6 @@ fn closed_decimal_calculations_expand_without_normalize() {
                 have stdio::decimal_length(987u64) == 3u64 by close();
                 reveal(stdio::decimal_digit(987u64, 1u64));
                 reveal(stdio::pow10(stdio::decimal_length(987u64) - 1u64 - 1u64));
-                rewrite(stdio::decimal_length(987u64), 3u64);
                 close();
             }
         }
@@ -1863,9 +1877,9 @@ fn earlier_viewable_premise_keeps_its_point_without_transport() {
     assert!(!source.contains("transport("));
     let error = verify_c_sources(&source, &[(name.as_str(), c.as_str())]).unwrap_err();
     let report = error.report();
-    assert!(report.contains("goal: viewable(old(q)[0..4])"), "{report}");
+    assert!(report.contains("goal: viewable(q[0..4])"), "{report}");
     assert!(
-        report.contains("at(function.entry, viewable(old(q)[0..k + 4u64 - k]))"),
+        report.contains("at(function.entry, viewable(q[0..k + 4u64 - k]))"),
         "{report}"
     );
 
@@ -25884,7 +25898,7 @@ fn unfolded_empty_fold_order_rejects_false_comparisons() {
     let false_conclusion = expanded.replacen("0 <= marks(end)", "0 < marks(end)", 1);
     assert_ne!(false_conclusion, expanded);
     verify_c_sources(&false_conclusion, &[]).expect_err("false expanded conclusion accepted");
-    assert!(expanded.contains("unfold(marks(end));"), "{expanded}");
+    assert!(expanded.contains("reveal(marks(end));"), "{expanded}");
 }
 
 // The arithmetic planner's affine sum is constant even though this goal

@@ -1264,6 +1264,7 @@ fn execute_modeled_pthread_create_paths(
                                             handle,
                                             &success,
                                             &failure,
+                                            Some(call),
                                         ));
                                     StatementOutcome::Normal(Box::new(neutral))
                                 }

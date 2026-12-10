@@ -1218,18 +1218,22 @@ pub(super) fn append_surface_steps_at_step_branch_path(
 }
 
 /// Append a checked suffix whose steps already carry their lexical scopes.
+/// Route into a terminal frontier split only before appending the suffix;
+/// a scope synthesized from checked outcome steps already has its exact end.
 pub(super) fn append_surface_steps_in_order(steps: &mut Vec<ProofStep>, suffix: Vec<ProofStep>) {
     let mut frontier_prefix_len = steps.len();
     for step in suffix {
         if attach_deferred_open_tail(steps, &step, Some(frontier_prefix_len)) {
             frontier_prefix_len = steps.len();
-        } else if ends_in_terminal_match(steps)
-            || matches!(
-                steps.last(),
-                Some(
-                    ProofStep::If { ensuring: None, .. } | ProofStep::Cases { ensuring: None, .. }
-                )
-            )
+        } else if steps.len() == frontier_prefix_len
+            && (ends_in_terminal_match(steps)
+                || matches!(
+                    steps.last(),
+                    Some(
+                        ProofStep::If { ensuring: None, .. }
+                            | ProofStep::Cases { ensuring: None, .. }
+                    )
+                ))
         {
             append_surface_step_to_leaves_ref(steps, &step);
         } else {

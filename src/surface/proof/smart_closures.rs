@@ -6105,6 +6105,7 @@ impl<'a> Proof<'a> {
 
 #[path = "driver/scripts.rs"]
 mod driver;
+pub(in crate::surface::proof) use driver::ReturnJoinFacts;
 
 /// One line naming the statement that may have overwritten a cell and the
 /// fact that keeps it, as the store search spelled that fact. `facts` are
