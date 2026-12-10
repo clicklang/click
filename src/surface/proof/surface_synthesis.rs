@@ -2243,8 +2243,7 @@ fn synthesize_surface_quantified_proposition(
         | Proposition::Exists {
             var, sort, body, ..
         } => {
-            // A machine integer binder, or a slice binder, which names its
-            // slice, its data pointer and its count
+            // A slice binder names its slice, its data pointer and its count
             // (`design/rust-slice-values.md`, step 2b-iii-b-i).
             let slice_element = match sort.pointer_type() {
                 Some(ProgramType::SlicePointer(element)) => Some(element),
@@ -2259,9 +2258,10 @@ fn synthesize_surface_quantified_proposition(
                     folds::BinderCarrier::Algebraic,
                 ),
                 _ => {
-                    let binder_type = match slice_element {
-                        Some(element) => ProgramType::SlicePointer(element),
-                        None => sort.machine_integer_type()?.program_type(),
+                    let binder_type = match (sort, slice_element) {
+                        (_, Some(element)) => ProgramType::SlicePointer(element),
+                        (Sort::ProgramPointer(pointer_type), None) => *pointer_type,
+                        _ => sort.machine_integer_type()?.program_type(),
                     };
                     (
                         ClickType::Program(
