@@ -122,7 +122,8 @@ fn common_call_import_keeps_growing_shared_arguments_without_exporting() {
                 let argument = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
                 let native = OldMachineTerm::ClickFunctionApplication {
                     name: "imported_call".into(),
-                    arguments: vec![PureFunctionArgument::SharedMachine(argument)], declared: crate::kernel::DeclaredResultType::int32(),
+                    arguments: vec![PureFunctionArgument::SharedMachine(argument)],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 };
                 root = KernelTermImport::default().machine(format, &native);
                 assert!(matches!(root.node(), KernelTermNode::Call { .. }));
@@ -234,7 +235,10 @@ fn opaque_call_slots_scale_with_argument_count() {
             let _session = crate::kernel::VerificationSession::enter();
             let _other_calls = (0..unrelated)
                 .map(|i| {
-                    SharedPureApplication::intern_fixture(format!("unrelated_opaque_call_{i}"), vec![])
+                    SharedPureApplication::intern_fixture(
+                        format!("unrelated_opaque_call_{i}"),
+                        vec![],
+                    )
                 })
                 .collect::<Vec<_>>();
             let argument = PureFunctionArgument::Value(ProgramValue::from_written_bool(

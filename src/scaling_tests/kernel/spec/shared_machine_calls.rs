@@ -104,7 +104,11 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
             .collect::<Vec<_>>();
         arguments.push(PureFunctionArgument::SharedMachine(read));
         let name = "cast_observed_call".to_string();
-        let original = OldMachineTerm::ClickFunctionApplication { name, arguments, declared: crate::kernel::DeclaredResultType::int32(), };
+        let original = OldMachineTerm::ClickFunctionApplication {
+            name,
+            arguments,
+            declared: crate::kernel::DeclaredResultType::int32(),
+        };
         let value = SharedMachineIntegerTerm::intern(source, original.clone());
         let application = value.captured_machine_application().unwrap();
         let exports = KernelTermExport::machine_export_count();

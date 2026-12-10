@@ -3077,7 +3077,8 @@ fn known_resource_constructor_skips_predicate_refutation_work() {
                 StoredConditionTerm::int32_equal(
                     OldMachineTerm::ClickFunctionApplication {
                         name: format!("predicate{index}"),
-                        arguments: vec![PureFunctionArgument::algebraic(model.clone())], declared: crate::kernel::DeclaredResultType::int32(),
+                        arguments: vec![PureFunctionArgument::algebraic(model.clone())],
+                        declared: crate::kernel::DeclaredResultType::int32(),
                     },
                     OldMachineTerm::constant(1),
                 ),
@@ -3179,7 +3180,8 @@ fn known_exclusion_skips_refutation_of_unpublishable_arms() {
                 StoredConditionTerm::int32_equal(
                     OldMachineTerm::ClickFunctionApplication {
                         name: format!("predicate{index}"),
-                        arguments: vec![PureFunctionArgument::algebraic(model.clone())], declared: crate::kernel::DeclaredResultType::int32(),
+                        arguments: vec![PureFunctionArgument::algebraic(model.clone())],
+                        declared: crate::kernel::DeclaredResultType::int32(),
                     },
                     OldMachineTerm::constant(1),
                 ),

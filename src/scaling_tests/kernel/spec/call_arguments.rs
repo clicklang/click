@@ -136,7 +136,8 @@ fn retained_constant_call_arguments_keep_existing_decision_identity() {
         name: "retained_steps".into(),
         arguments: vec![PureFunctionArgument::Value(
             crate::kernel::test_terms::int32_literal_value(1),
-        )], declared: crate::kernel::DeclaredResultType::int32(),
+        )],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let OldMachineTerm::ClickFunctionApplication { arguments, .. } = produced else {
         panic!("call");
