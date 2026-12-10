@@ -3071,6 +3071,39 @@ fn max_spec_integer_expression_variable(
         .max_by_key(|variable| variable.0)
 }
 
+/// A kernel C fragment, such as a contract segment's resolved bound, in the
+/// kernel's spec form at a fixed state. The fragment is already resolved
+/// and typed, so it lowers directly rather than as a written term.
+pub(in crate::surface) fn lower_fixed_state_program_fragment(
+    expression: &ProgramExpression,
+    array_element_types: BTreeMap<String, ProgramType>,
+    entry_state: &ExecutionState,
+    entry_values: ProgramValueBindings,
+    current_values: ProgramValueBindings,
+    result: Option<FixedStateResult<'_>>,
+) -> Result<SpecExpression, String> {
+    let retained_states = RecordedStates::new();
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let (mut lowerer, context) = fixed_state_elaboration(
+        array_element_types,
+        BTreeMap::new(),
+        entry_state,
+        entry_values,
+        current_values,
+        result,
+        &retained_states,
+        SpecDefinitions::without_structs(&predicates, &functions),
+        BTreeSet::new(),
+        BTreeMap::new(),
+    );
+    // A state the fragment enters reads only the names it reads.
+    let mut names = BTreeSet::new();
+    collect_program_expression_referenced_names(expression, &mut names);
+    lowerer.capture_referenced_names = Some(Arc::new(names));
+    lowerer.lower_program_expression_to_spec(expression, &context)
+}
+
 /// Elaborates an expression stated in a fixed-state proof into the kernel's
 /// spec form, as `elaborate_fixed_state_proposition` does a proposition; the
 /// kernel then evaluates the result at the proof's state.
@@ -3191,7 +3224,18 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_in
     // A state the expression enters reads only these names, as for a
     // proposition, rather than every local the state's state binds.
     lowerer.capture_referenced_names = Some(Arc::new(names));
-    lowerer.lower_contract_expression_to_spec(expression, &context)
+    // The term is elaborated from declarations and the names the context
+    // binds, then lowered from its Surface form, as a clause is.
+    let declarations = lowerer.declarations();
+    let scope =
+        declared_scope::DeclaredScope::of_context(&declarations, &context, lowerer.retained_states);
+    let typing = TypingEnvironment::in_scope(&scope);
+    let surface = lowerer.with_elaborator(|elaborator| {
+        elaborator
+            .native_operand(expression, &typing)
+            .ok_or_else(|| elaborator.no_c_value_refusal(expression, &typing))
+    })?;
+    lowerer.lower_surface_native(&surface, &context)
 }
 
 /// Elaborates one `requires` proposition into the kernel's spec form, exactly

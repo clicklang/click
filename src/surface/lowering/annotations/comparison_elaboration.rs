@@ -6426,6 +6426,21 @@ impl Elaborator<'_> {
     /// returns none, past
     /// the checks lowering makes first (a slice operation, a specialized
     /// callback and the argument count).
+    /// Why `term`, which has no native form, is no C value: its refusal as
+    /// one where elaboration knows it.
+    pub(super) fn no_c_value_refusal(
+        &self,
+        term: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> String {
+        self.refusal_as_c_value(term, typing).unwrap_or_else(|| {
+            format!(
+                "`{}` is not a C value",
+                crate::surface::diagnostics::describe_contract_expression(term)
+            )
+        })
+    }
+
     fn refusal_as_c_value(
         &self,
         term: &SyntaxTerm,
