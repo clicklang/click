@@ -4122,6 +4122,9 @@ struct RecordedStates {
     /// The first recorded state after a proof-step mint that still holds
     /// its instance under a proof binder.
     proof_mint_points: imbl::HashMap<crate::kernel::model_fields::MintId, ProgramPointSelector>,
+    /// Recorded states that hold exact folded instances with no mint of their
+    /// own. A later recorded state can name the same value under its binder.
+    unminted_instance_points: imbl::HashMap<crate::kernel::ResourceInstance, ProgramPointSelector>,
     /// The instance each recorded reference binding of a named parameter
     /// produced, by the binding's acquisition region: what
     /// `R.parameter(name)` names for a reference parameter. Written where
@@ -4435,6 +4438,7 @@ impl Default for RecordedStates {
             region_points: imbl::HashMap::new(),
             mint_transitions: imbl::HashMap::new(),
             proof_mint_points: imbl::HashMap::new(),
+            unminted_instance_points: imbl::HashMap::new(),
             reference_views: imbl::HashMap::new(),
             view_bindings: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
@@ -6040,6 +6044,21 @@ impl RecordedStates {
         self.minted_point(mint)
     }
 
+    /// The recorded spelling of a folded instance with no mint. A selector
+    /// can be recorded again, so confirm that it still reads this value.
+    pub(in crate::surface) fn unminted_instance_point(
+        &self,
+        instance: &crate::kernel::ResourceInstance,
+    ) -> Option<(&ProgramPointSelector, &str)> {
+        let selector = self.unminted_instance_points.get(instance)?;
+        let identity = instance.identity();
+        let held = self
+            .get(selector)?
+            .resource_instance_at_path(identity, &[])?;
+        (held.is_same_value(instance) || held == instance)
+            .then_some((selector, self.scope_binder_at(selector, identity)?))
+    }
+
     /// The recorded transition that made `mint`, with its state at the
     /// transition's end: one lookup. The caller confirms in O(1) that the
     /// state holds what was minted.
@@ -6258,6 +6277,43 @@ impl RecordedStates {
                     })
             {
                 self.proof_mint_points.insert(mint, selector.clone());
+            }
+        }
+    }
+
+    /// Index newly held folded instances from the resource changes between
+    /// this recording and the preceding one on the path.
+    fn name_recorded_unminted_instances(
+        &mut self,
+        selector: &ProgramPointSelector,
+        state: &ExecutionState,
+    ) {
+        let Some(before) = self
+            .version
+            .history
+            .as_ref()
+            .and_then(|change| self.get(&change.selector))
+        else {
+            return;
+        };
+        let Some(changes) = state.resources().changed_facts_since(before.resources()) else {
+            return;
+        };
+        for fact in changes {
+            let crate::kernel::ResourceFact::Own(crate::kernel::Resource::Instance(instance), _) =
+                fact
+            else {
+                continue;
+            };
+            let identity = instance.identity();
+            if instance.introduction().is_none()
+                && self.scope_names.name_of(identity).is_some()
+                && state
+                    .resource_instance_at_path(identity, &[])
+                    .is_some_and(|held| held.is_same_value(&instance) || held == &instance)
+            {
+                self.unminted_instance_points
+                    .insert(instance, selector.clone());
             }
         }
     }
@@ -6831,6 +6887,7 @@ impl RecordedStates {
         self.name_mints(&selector, &state);
         self.name_loop_mints_from_entry(&selector, &state);
         self.name_recorded_proof_mints(&selector, &state);
+        self.name_recorded_unminted_instances(&selector, &state);
         if let Some(memory) = crate::kernel::interned_storage_of(state.memory()) {
             self.memory_points
                 .insert(memory.read_identity(), selector.clone());

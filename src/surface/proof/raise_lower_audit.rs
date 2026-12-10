@@ -1940,7 +1940,7 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
-    fn a_recorded_statement_names_an_earlier_proof_step_resource() {
+    fn a_recorded_statement_names_an_earlier_proof_resource() {
         let c = "int user(void) { int x = 0; return x; }";
         let source = r#"
 import click::separation;
@@ -1957,7 +1957,7 @@ int32 user() {
     owns m: account();
     ensures result == 0;
 } by {
-    bump({ a: m });
+    REBIND
     step();
     mark saved;
     bump({ a: m });
@@ -1966,21 +1966,27 @@ int32 user() {
     close();
 }
 "#;
-        let lines = capture(|| {
-            crate::surface::verify_c_sources(source, &[("proof_resource.c", c)]).unwrap();
-        });
-        let records = lines
-            .iter()
-            .map(|line| line.split('\t').collect::<Vec<_>>())
-            .filter(|fields| fields[2] == "ResourceContains")
-            .collect::<Vec<_>>();
-        assert!(!records.is_empty(), "{lines:#?}");
-        assert!(
-            records
+        for rebind in [
+            "bump({ a: m });",
+            "unfold(m); let m = fold(account(), { total: old(m.total) + 1 });",
+        ] {
+            let source = source.replace("REBIND", rebind);
+            let lines = capture(|| {
+                crate::surface::verify_c_sources(&source, &[("proof_resource.c", c)]).unwrap();
+            });
+            let records = lines
                 .iter()
-                .all(|fields| fields[0] == "same" && fields[7].contains("at(")),
-            "{records:#?}"
-        );
+                .map(|line| line.split('\t').collect::<Vec<_>>())
+                .filter(|fields| fields[2] == "ResourceContains")
+                .collect::<Vec<_>>();
+            assert!(!records.is_empty(), "{lines:#?}");
+            assert!(
+                records
+                    .iter()
+                    .all(|fields| fields[0] == "same" && fields[7].contains("at(")),
+                "{records:#?}"
+            );
+        }
     }
 
     #[test]
