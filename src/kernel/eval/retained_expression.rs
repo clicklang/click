@@ -1506,7 +1506,7 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
                 })
             ) =>
         {
-            indexed_owned_access_bounds(state, expression).is_some()
+            indexed_access_bounds(state, expression, IndexedAccess::Read).is_some()
         }
         E::Add(left, right)
         | E::Subtract(left, right)

@@ -3553,7 +3553,7 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
         _ => None,
     };
     let bounds = retains_written_arithmetic_domains(assumptions)
-        .then(|| indexed_owned_access_bounds(state, expression))
+        .then(|| indexed_access_bounds(state, expression, IndexedAccess::Read))
         .flatten();
     let conditional_context = bounds.as_ref().map(|[lower, upper]| {
         assumptions
@@ -3589,12 +3589,20 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
     Ok(paths)
 }
 
-/// Bounds for a plain signed index into one directly held external array.
-/// The block bucket supplies at most one owner. The original access check
-/// still validates the chosen storage, provenance, and access permission.
-pub(super) fn indexed_owned_access_bounds(
+#[derive(Clone, Copy)]
+pub(super) enum IndexedAccess {
+    Read,
+    WrittenStore,
+    ImplicitStore,
+}
+
+/// Bounds for a signed index into a directly held array. The written base
+/// identifies its range before any facts are consulted. Execution separately
+/// checks the chosen storage, provenance, and access permission.
+pub(super) fn indexed_access_bounds(
     state: &ExecutionState,
     target: &ProgramExpression,
+    access: IndexedAccess,
 ) -> Option<[Proposition; 2]> {
     let (base, index) = match target {
         ProgramExpression::Load(pointer)
@@ -3638,14 +3646,23 @@ pub(super) fn indexed_owned_access_bounds(
     {
         return None;
     }
-    let mut owners = state.resources().owned_memory_facts_in_block(&address.base);
-    let range = owners.next()?.memory_own_range()?;
-    if owners.next().is_some()
-        || range.base() != address
-        || range.has_wide_bounds()
-        || range.element_width() != ProgramType::Int32.byte_width()
-        || range.start().as_const() != Some(0)
-    {
+    let resources = state.resources();
+    let range = match access {
+        IndexedAccess::Read => resources.unique_memory_member_with_base(address, true)?,
+        IndexedAccess::WrittenStore => resources.unique_memory_member_with_base(address, false)?,
+        IndexedAccess::ImplicitStore => {
+            let mut owners = resources.owned_memory_facts_in_block(&address.base);
+            let range = owners.next()?.memory_own_range()?;
+            if owners.next().is_some()
+                || range.base() != address
+                || range.start().as_const() != Some(0)
+            {
+                return None;
+            }
+            range
+        }
+    };
+    if range.has_wide_bounds() || range.element_width() != ProgramType::Int32.byte_width() {
         return None;
     }
     let index = index.try_written_predicate_operand().ok()?.into_owned();

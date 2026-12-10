@@ -144,7 +144,14 @@ fn execute_program_lvalue_assignment_paths_with_source(
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
     let bounds = assumptions
         .retains_required_obligations()
-        .then(|| indexed_owned_access_bounds(state, target))
+        .then(|| {
+            let access = if retains_written_arithmetic_domains(assumptions) {
+                IndexedAccess::WrittenStore
+            } else {
+                IndexedAccess::ImplicitStore
+            };
+            indexed_access_bounds(state, target, access)
+        })
         .flatten();
     // Use the bounds only while preparing this statement. The driver gets the
     // original input context and must prove the condition before publishing
