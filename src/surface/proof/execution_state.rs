@@ -1084,26 +1084,7 @@ pub(super) fn append_surface_tactics_by_leaf(
             append_certificate(threw_proof, path_steps, next_path, open_scope);
         } else if let Some(suffix) = path_steps.get(*next_path) {
             for step in suffix {
-                if attach_deferred_open_tail(steps, step, None) {
-                    continue;
-                }
-                if let ProofStep::Open {
-                    resource,
-                    proof,
-                    deferred_tail: Some(tail),
-                } = step
-                    && open_scope == Some(resource)
-                {
-                    steps.extend(proof.steps().iter().cloned());
-                    if *tail == DeferredOpenTail::Restore
-                        && let OpenTarget::Composite(resource @ ResourceClause::Named { .. }) =
-                            resource
-                    {
-                        steps.push(ProofStep::FoldResource(resource.clone()));
-                    }
-                } else {
-                    push_surface_step(steps, step);
-                }
+                append_scoped_leaf_step(steps, step, open_scope);
             }
             *next_path += 1;
         }
@@ -1118,6 +1099,32 @@ pub(super) fn append_surface_tactics_by_leaf(
             "surface/certificate path coverage diverged at p{next_path}: surface has {next_path} paths but frame certificate has {}",
             path_steps.len()
         ))
+    }
+}
+
+fn append_scoped_leaf_step(
+    steps: &mut Vec<ProofStep>,
+    step: &ProofStep,
+    open_scope: Option<&OpenTarget>,
+) {
+    if attach_deferred_open_tail(steps, step, None) {
+        return;
+    }
+    if let ProofStep::Open {
+        resource,
+        proof,
+        deferred_tail: Some(tail),
+    } = step
+        && open_scope == Some(resource)
+    {
+        steps.extend(proof.steps().iter().cloned());
+        if *tail == DeferredOpenTail::Restore
+            && let OpenTarget::Composite(resource @ ResourceClause::Named { .. }) = resource
+        {
+            steps.push(ProofStep::FoldResource(resource.clone()));
+        }
+    } else {
+        push_surface_step(steps, step);
     }
 }
 
@@ -1163,7 +1170,20 @@ pub(super) fn append_surface_steps_at_step_branch_path(
     keep_scopes: bool,
 ) -> Result<(), String> {
     let mut current = through_single_arm_matches_mut(steps);
+    let mut open_scope = None;
     for selected in branch_path {
+        if matches!(current.last(), Some(ProofStep::Open { proof, deferred_tail: None, .. })
+            if matches!(proof.steps().last(), Some(ProofStep::CallOutcomes { .. })))
+        {
+            let Some(ProofStep::Open {
+                resource, proof, ..
+            }) = current.last_mut()
+            else {
+                unreachable!("matched a scope with a terminal call split");
+            };
+            open_scope = Some(resource.clone());
+            current = proof.steps_mut();
+        }
         let (first, second) = match current.last_mut() {
             Some(ProofStep::If {
                 then_proof,
@@ -1207,7 +1227,11 @@ pub(super) fn append_surface_steps_at_step_branch_path(
     ) {
         return Err("execution path stops before its surface branch leaf".to_string());
     }
-    if keep_scopes {
+    if let Some(resource) = open_scope.as_ref() {
+        for step in &suffix {
+            append_scoped_leaf_step(current, step, Some(resource));
+        }
+    } else if keep_scopes {
         append_surface_steps_in_order(current, suffix);
     } else {
         for step in suffix {
