@@ -1691,9 +1691,17 @@ fn retained_comparison(
 }
 
 /// These operands observe scalar values without a volatile access.
-fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpression) -> bool {
+fn scalar_arithmetic_operand(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    allow_pointer: bool,
+) -> bool {
     use ProgramExpression as E;
-    let scalar = |ty| {
+    let pure_operand = |operand| scalar_arithmetic_operand(state, operand, allow_pointer);
+    let scalar = |ty: ProgramType| {
+        if allow_pointer && ty.is_pointer() {
+            return true;
+        }
         matches!(
             ty,
             ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64
@@ -1720,22 +1728,26 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
     crate::instrumentation::record_deterministic_work(1);
     match expression {
         E::Value(value) => scalar(value.program_type()),
-        E::Variable(name) => matches!(
-            state.locals.binding(name),
+        E::Variable(name) => match state.locals.binding(name) {
             Some(LocalBinding::Object {
                 storage_declared,
                 slot,
                 volatile: false,
                 program_type,
                 ..
-            }) if scalar(*program_type)
-                && (!storage_declared || !state.memory().requires_explicit_scalar_ownership(slot))
-        ),
+            }) => {
+                scalar(*program_type)
+                    && (!storage_declared
+                        || !state.memory().requires_explicit_scalar_ownership(slot))
+            }
+            Some(LocalBinding::ArrayObject { .. }) => allow_pointer,
+            _ => false,
+        },
         E::Cast {
             expression,
             target_type,
             ..
-        } => scalar(*target_type) && scalar_arithmetic_operand(state, expression),
+        } => scalar(*target_type) && pure_operand(expression),
         E::Not(operand)
         | E::BitwiseNot(operand)
         | E::Negate(operand)
@@ -1743,7 +1755,10 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
         | E::FloatClassification {
             expression: operand,
             ..
-        } => scalar_arithmetic_operand(state, operand),
+        } => pure_operand(operand),
+        E::AddressOf(target) if allow_pointer && let E::Index(base, index) = target.as_ref() => {
+            pure_operand(base) && pure_operand(index)
+        }
         E::Index(base, _) => prepare_read(base),
         E::Load(pointer)
         | E::TypedLoad {
@@ -1770,18 +1785,12 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
         | E::BitwiseOr(left, right)
         | E::BitwiseXor(left, right)
         | E::And(left, right)
-        | E::Or(left, right) => {
-            scalar_arithmetic_operand(state, left) && scalar_arithmetic_operand(state, right)
-        }
+        | E::Or(left, right) => pure_operand(left) && pure_operand(right),
         E::Ternary {
             condition,
             then_branch,
             else_branch,
-        } => {
-            scalar_arithmetic_operand(state, condition)
-                && scalar_arithmetic_operand(state, then_branch)
-                && scalar_arithmetic_operand(state, else_branch)
-        }
+        } => pure_operand(condition) && pure_operand(then_branch) && pure_operand(else_branch),
         _ => false,
     }
 }
@@ -1847,17 +1856,18 @@ fn prepare_scalar_conditional_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<Vec<ExecutionValuePath>>> {
     let preparation = SCALAR_PREPARATION.get();
-    if !preparation.operands_validated
-        && (!scalar_arithmetic_operand(state, condition)
-            || !arms.iter().all(|arm| scalar_arithmetic_operand(state, arm)))
-    {
-        return Ok(None);
-    }
-
     let reading = preparation.reading;
     let retain_value = as_truth
         || super::ConditionValueScope::is_active()
         || !matches!(reading, OperandReading::Selected);
+    if !preparation.operands_validated
+        && (!scalar_arithmetic_operand(state, condition, false)
+            || !arms
+                .iter()
+                .all(|arm| scalar_arithmetic_operand(state, arm, !retain_value)))
+    {
+        return Ok(None);
+    }
     let _validated = ScalarPreparationScope::enter(ScalarPreparation {
         operands_validated: true,
         ..preparation
