@@ -938,6 +938,14 @@ fn add_narrowing_bound_obligation(
     condition: StoredConditionTerm,
     context: &'static str,
 ) -> Option<()> {
+    if retains_written_arithmetic_domains(assumptions) {
+        obligations.push(
+            ProofObligation::verification_condition(Proposition::condition_is(condition, true))
+                .with_context(context)
+                .with_statement_entry_required(true),
+        );
+        return Some(());
+    }
     if add_proof_obligation_with_context(
         obligations,
         assumptions,

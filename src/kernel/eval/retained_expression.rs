@@ -702,13 +702,21 @@ fn evaluate_binary_paths(
                 if let Some((root, required)) =
                     crate::kernel::spec::execution_rust_shift(op, &left_value, &right_value)
                 {
-                    let context = assumptions_with_path_context(assumptions, &facts, &[]);
                     let mut obligations = obligations;
-                    obligations.extend(required.into_iter().filter(|obligation| {
-                        !crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged(
-                            &context, obligation.proposition(),
-                        )
-                    }));
+                    if retains_written_arithmetic_domains(assumptions) {
+                        obligations.extend(
+                            required
+                                .into_iter()
+                                .map(|obligation| obligation.with_statement_entry_required(true)),
+                        );
+                    } else {
+                        let context = assumptions_with_path_context(assumptions, &facts, &[]);
+                        obligations.extend(required.into_iter().filter(|obligation| {
+                            !crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged(
+                                &context, obligation.proposition(),
+                            )
+                        }));
+                    }
                     paths.push(ExecutionValuePath {
                         outcome: ExpressionOutcome::Value(root.into()),
                         facts,
