@@ -1917,6 +1917,25 @@ int32 lookup() {
     }
 
     #[test]
+    fn a_defined_read_rewritten_to_null_round_trips_as_false() {
+        let records = round_trip_records(
+            "pointer_existential_deref_requires_viewable.md",
+            include_str!("../../../mdtests/pointer_existential_deref_requires_viewable.md"),
+        );
+        let rewritten: Vec<_> = records
+            .iter()
+            .filter(|fields| fields[1] == "goal" && fields[4] == "rewrite")
+            .collect();
+        assert!(!rewritten.is_empty(), "{records:#?}");
+        assert!(
+            rewritten
+                .iter()
+                .all(|fields| fields[0] == "same" && fields[7] == "false"),
+            "{rewritten:#?}"
+        );
+    }
+
+    #[test]
     fn implicit_return_model_match_names_the_folded_field() {
         for (name, text, expected) in [
             (
