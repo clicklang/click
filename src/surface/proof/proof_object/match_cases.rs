@@ -287,7 +287,7 @@ impl<'a> Proof<'a> {
         let mut locals = self.state.locals().clone();
         locals.set_integer_values(locals.integer_values.with_inserted(
             crate::surface::LOOP_ITERATIONS_NAME.to_string(),
-            crate::kernel::SpecIntegerExpression::Term(count.clone()),
+            crate::kernel::SpecIntegerExpression::Term(count.clone().into()),
         ));
         self.with_kernel_state(self.state.with_locals(locals))
     }
@@ -487,7 +487,7 @@ impl<'a> Proof<'a> {
                     AlgebraicValue::Integer(value) => {
                         integer_scope = integer_scope.with_inserted(
                             name.clone(),
-                            crate::kernel::SpecIntegerExpression::Term(value.clone()),
+                            crate::kernel::SpecIntegerExpression::Term(value.clone().into()),
                         );
                         SyntaxTerm::Binding(name.clone())
                     }
@@ -1684,7 +1684,7 @@ impl<'a> Proof<'a> {
                     locals.set_integer_values(locals.integer_values.with_inserted(
                         name.clone(),
                         crate::kernel::SpecIntegerExpression::Term(
-                            crate::kernel::IntegerTerm::var(variable),
+                            crate::kernel::IntegerTerm::var(variable).into(),
                         ),
                     ));
                     SyntaxTerm::Binding(name.clone())

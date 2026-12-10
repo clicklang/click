@@ -59,7 +59,7 @@ fn integer_theorem_argument_capture_scales_with_unused_bindings_and_applications
         assert_eq!(
             bound.get("z"),
             Some(&crate::kernel::SpecIntegerExpression::Term(
-                crate::kernel::IntegerTerm::constant_i64(7)
+                crate::kernel::IntegerTerm::constant_i64(7).into()
             ))
         );
         work_samples.push(work);

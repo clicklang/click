@@ -199,7 +199,7 @@ mod tests {
                 );
                 assert_eq!(
                     evaluation
-                        .bound_integer_term(&IntegerTerm::var(variable))?
+                        .bound_integer_term(&IntegerTerm::var(variable).into())?
                         .into_kernel(),
                     root
                 );
@@ -209,7 +209,7 @@ mod tests {
                     |evaluation| {
                         assert_eq!(
                             evaluation
-                                .bound_integer_term(&IntegerTerm::var(variable))?
+                                .bound_integer_term(&IntegerTerm::var(variable).into())?
                                 .as_const(),
                             Some(&22.into())
                         );
@@ -220,7 +220,7 @@ mod tests {
         assert_eq!(result, Err(ExecutionLimit::Paths));
         assert_eq!(
             evaluation
-                .bound_integer_term(&IntegerTerm::var(variable))
+                .bound_integer_term(&IntegerTerm::var(variable).into())
                 .unwrap()
                 .into_kernel(),
             previous.into_kernel()
@@ -240,8 +240,12 @@ mod tests {
         )
         .unwrap();
         let index = SpecIntegerRangeFoldIndex::Integer {
-            start: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(variable))),
-            end: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(2))),
+            start: Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::var(variable).into(),
+            )),
+            end: Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::constant_i64(2).into(),
+            )),
         };
         let mut execution_budget = ExecutionBudget::default();
         let mut evaluation = SpecEvaluation::logical(&mut execution_budget);

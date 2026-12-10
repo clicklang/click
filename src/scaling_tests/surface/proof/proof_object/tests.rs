@@ -3117,7 +3117,7 @@ fn proof_binding_name_production_and_queries_follow_only_changed_bindings() {
                         format!("integer{index:05}"),
                         crate::kernel::SpecIntegerExpression::Term(IntegerTerm::Variable(
                             Variable(9_840_000 + index),
-                        )),
+                        ).into()),
                     ));
                     locals.set_algebraic_values(locals.algebraic_values.with_inserted(
                         format!("model{index:05}"),

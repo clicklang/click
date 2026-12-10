@@ -13,8 +13,8 @@ fn deferred_integer_endpoint_handoffs_ignore_bound_dag_size() {
                     .unwrap();
         }
         let index = SpecIntegerRangeFoldIndex::Integer {
-            start: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(variable))),
-            end: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(2))),
+            start: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(variable).into())),
+            end: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(2).into())),
         };
         let mut execution_budget = ExecutionBudget::default();
         let mut evaluation = SpecEvaluation::logical(&mut execution_budget);
@@ -34,11 +34,10 @@ fn deferred_integer_endpoint_handoffs_ignore_bound_dag_size() {
             panic!("one index path")
         };
         assert_eq!(index.bounds[0], root);
+        let bound: SharedIntegerTerm = IntegerTerm::var(variable).into();
         let ((), warm) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..32 {
-                let value = evaluation
-                    .bound_integer_term(&IntegerTerm::var(variable))
-                    .unwrap();
+                let value = evaluation.bound_integer_term(&bound).unwrap();
                 assert_eq!(value.into_kernel(), root);
                 assert_eq!(index.clone().bounds[0], root);
             }

@@ -724,7 +724,7 @@ mod tests {
                 vec![SpecProposition::IntegerComparison {
                     left: observation,
                     operator: IntegerComparisonOperator::Equal,
-                    right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+                    right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
                 }],
                 vec![],
                 vec![],

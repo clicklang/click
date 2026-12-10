@@ -15,7 +15,7 @@ fn checked_spec_rewrite_match_bindings_scale_with_arity() {
             binding_variables: (0..arity)
                 .map(|index| Some(Variable(100 + index as u64)))
                 .collect(),
-            body: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(0))),
+            body: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into())),
         };
         let program_replacements = BTreeMap::new();
         let integer_replacements = BTreeMap::new();
@@ -46,9 +46,9 @@ fn checked_spec_rewrite_scales_with_nested_spec_nodes() {
     let mut samples = Vec::new();
     for depth in [8usize, 16, 32, 64] {
         let mut proposition = SpecProposition::IntegerComparison {
-            left: SpecIntegerExpression::Term(IntegerTerm::var(source)),
+            left: SpecIntegerExpression::Term(IntegerTerm::var(source).into()),
             operator: IntegerComparisonOperator::Equal,
-            right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(7)),
+            right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(7).into()),
         };
         for _ in 0..depth {
             proposition = SpecProposition::Not(Box::new(proposition));

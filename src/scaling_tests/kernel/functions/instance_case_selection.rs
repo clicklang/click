@@ -88,9 +88,9 @@ fn check_resource_publication_work(
                     binding_variables: vec![Some(binding)],
                     contains: vec![],
                     facts: vec![SpecProposition::IntegerComparison {
-                        left: SpecIntegerExpression::Term(IntegerTerm::var(binding)),
+                        left: SpecIntegerExpression::Term(IntegerTerm::var(binding).into()),
                         operator: IntegerComparisonOperator::GreaterEqual,
-                        right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+                        right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
                     }],
                     children: vec![],
                 },

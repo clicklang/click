@@ -38,18 +38,18 @@ fn integer_result_storage_keeps_growing_shared_dags_and_constant_handoffs() {
 fn integer_result_nested_conditionals_do_not_reexport_prefixes() {
     let samples = [8, 32, 128].map(|size| {
         let _session = VerificationSession::enter();
-        let mut expression = SpecIntegerExpression::Term(IntegerTerm::var(Variable(1009720)));
+        let mut expression = SpecIntegerExpression::Term(IntegerTerm::var(Variable(1009720)).into());
         for index in 0..size {
             expression = SpecIntegerExpression::If {
                 condition: Box::new(SpecProposition::IntegerComparison {
                     left: SpecIntegerExpression::Term(IntegerTerm::var(Variable(
                         1009730 + index as u64,
-                    ))),
+                    )).into()),
                     operator: IntegerComparisonOperator::LessThan,
-                    right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+                    right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
                 }),
                 then_branch: Box::new(expression),
-                else_branch: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(0))),
+                else_branch: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into())),
             };
         }
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {

@@ -849,8 +849,8 @@ fn closed_integer_conditional_lowering_ignores_ambient_bounds() {
     let arm = IntegerTerm::var(variable);
     let expression = SpecIntegerExpression::If {
         condition: Box::new(SpecProposition::Truth(true)),
-        then_branch: Box::new(SpecIntegerExpression::Term(arm.clone())),
-        else_branch: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(7))),
+        then_branch: Box::new(SpecIntegerExpression::Term(arm.clone().into())),
+        else_branch: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(7).into())),
     };
     let mut baseline = None;
     for size in [0, 16, 64, 256] {

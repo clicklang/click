@@ -5614,7 +5614,9 @@ fn unified_certificate_terms_raise_and_lower_by_identity() {
         .collect::<BTreeMap<_, _>>();
     let bindings = PersistentBinderMap::default().with_inserted(
         "a",
-        crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::Variable(variable)),
+        crate::kernel::SpecIntegerExpression::Term(
+            crate::kernel::IntegerTerm::Variable(variable).into(),
+        ),
     );
     let one = KernelTerm::integer_literal(1.into());
     for op in [Op::Add, Op::Subtract, Op::Multiply, Op::Negate] {

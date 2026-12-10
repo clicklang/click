@@ -1538,13 +1538,17 @@ impl AnnotationLowerer<'_> {
         let mut body_environment = environment.clone();
         body_environment.integer_values.insert(
             accumulator.clone(),
-            SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(accumulator_variable)),
+            SpecIntegerExpression::Term(
+                crate::kernel::IntegerTerm::var(accumulator_variable).into(),
+            ),
         );
         let index = match index {
             RangeFoldIndex::Integer => {
                 body_environment.integer_values.insert(
                     item.clone(),
-                    SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(item_variable)),
+                    SpecIntegerExpression::Term(
+                        crate::kernel::IntegerTerm::var(item_variable).into(),
+                    ),
                 );
                 crate::kernel::SpecIntegerRangeFoldIndex::Integer {
                     start: Box::new(self.lower_surface_integer(start, environment)?),
@@ -1938,7 +1942,7 @@ impl AnnotationLowerer<'_> {
                         check_integer_lowering_work(integer_root_work(&term))?;
                         construct_integer_operation(
                             crate::kernel::KernelIntegerOperator::Negate,
-                            vec![term],
+                            vec![term.into_shared()],
                         )
                     }
                     inner => Ok(SpecIntegerExpression::Negate(Box::new(inner))),

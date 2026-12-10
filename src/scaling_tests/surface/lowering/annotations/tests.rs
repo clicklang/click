@@ -20,12 +20,12 @@ fn integer_certificate_lowering_scales_with_nodes_not_unrelated_bindings() {
         let mut bindings = PersistentBinderMap::default();
         bindings = bindings.with_inserted(
             "x",
-            SpecIntegerExpression::Term(IntegerTerm::var(Variable(7))),
+            SpecIntegerExpression::Term(IntegerTerm::var(Variable(7)).into()),
         );
         for index in 0..unrelated {
             bindings = bindings.with_inserted(
                 format!("unused{index}"),
-                SpecIntegerExpression::Term(IntegerTerm::var(Variable(index + 100))),
+                SpecIntegerExpression::Term(IntegerTerm::var(Variable(index + 100)).into()),
             );
         }
         let mut node_costs = Vec::new();
@@ -230,13 +230,13 @@ fn mathematical_lowering_keeps_repeated_squares_shared_without_evaluation() {
             for index in 0..size {
                 bindings = bindings.with_inserted(
                     format!("unused{index}"),
-                    SpecIntegerExpression::Term(IntegerTerm::constant_i64(index)),
+                    SpecIntegerExpression::Term(IntegerTerm::constant_i64(index).into()),
                 );
             }
             let mut value = IntegerTerm::constant_i64(2);
             for _ in 0..size {
                 bindings =
-                    bindings.with_inserted("selected", SpecIntegerExpression::Term(value.clone()));
+                    bindings.with_inserted("selected", SpecIntegerExpression::Term(value.clone().into()));
                 context.integer_values = bindings.clone();
                 let (lowered, work) = crate::instrumentation::measure_deterministic_work(|| {
                     if ordinary {
@@ -247,13 +247,15 @@ fn mathematical_lowering_keeps_repeated_squares_shared_without_evaluation() {
                         lower_contract_integer_to_spec(&expression, &bindings).unwrap()
                     }
                 });
-                let SpecIntegerExpression::Term(IntegerTerm::Multiply(left, right)) = lowered
-                else {
+                let SpecIntegerExpression::Term(lowered) = lowered else {
+                    panic!("lowering must retain an Integer term");
+                };
+                let IntegerTerm::Multiply(left, right) = lowered.as_ref() else {
                     panic!("lowering must retain the multiplication instead of evaluating it");
                 };
                 assert_eq!(left, right, "the two operands share one retained DAG");
                 assert_eq!(left.as_ref(), &value);
-                value = IntegerTerm::Multiply(left, right);
+                value = IntegerTerm::Multiply(left.clone(), right.clone());
                 // The first operation interns constants; all subsequent reads are
                 // shallow DAG roots, independent of depth and unrelated bindings.
                 assert!(work < 64, "size={size}, work={work}");

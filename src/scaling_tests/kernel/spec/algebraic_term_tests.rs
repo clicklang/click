@@ -168,7 +168,7 @@ fn algebraic_integer_match_scales_with_nested_depth() {
             node: SpecAlgebraicExpressionNode::Constructor {
                 variant: "Box".into(),
                 fields: vec![SpecAlgebraicValue::Integer(SpecIntegerExpression::Term(
-                    IntegerTerm::var(Variable(100_000 + depth as u64 - 1)),
+                    IntegerTerm::var(Variable(100_000 + depth as u64 - 1)).into(),
                 ))],
             },
         };
@@ -369,9 +369,9 @@ fn nested_algebraic_conditionals_retain_branches_with_linear_work() {
                 algebraic_type: ty.clone(),
                 node: SpecAlgebraicExpressionNode::If {
                     condition: Box::new(SpecProposition::IntegerComparison {
-                        left: SpecIntegerExpression::Term(IntegerTerm::var(Variable(999727))),
+                        left: SpecIntegerExpression::Term(IntegerTerm::var(Variable(999727)).into()),
                         operator: IntegerComparisonOperator::Equal,
-                        right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+                        right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
                     }),
                     then_branch: Box::new(expression),
                     else_branch: Box::new(leaf.clone()),

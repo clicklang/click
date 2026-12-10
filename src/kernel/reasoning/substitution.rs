@@ -6245,12 +6245,13 @@ mod spec_carrier_substitution_binder_tests {
             Box::new(SpecIntegerExpression::FromMachine(Box::new(int32_value(
                 item,
             )))),
-            Box::new(SpecIntegerExpression::Term(IntegerTerm::Machine(
-                SharedMachineIntegerTerm::intern(
+            Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                     MachineIntegerType::Int32,
                     OldMachineTerm::var(source),
-                ),
-            ))),
+                ))
+                .into(),
+            )),
         )
     }
 
@@ -6264,7 +6265,9 @@ mod spec_carrier_substitution_binder_tests {
                         crate::kernel::test_terms::int32_literal_value(8),
                     )),
                 },
-                initial: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(0))),
+                initial: Box::new(SpecIntegerExpression::Term(
+                    IntegerTerm::constant_i64(0).into(),
+                )),
                 accumulator: Variable(330),
                 item,
                 body: Box::new(fold_body(item, source)),
@@ -6309,9 +6312,10 @@ mod spec_carrier_substitution_binder_tests {
             *bound_item,
             SpecIntegerExpression::FromMachine(Box::new(int32_value(renamed_item)))
         );
-        let SpecIntegerExpression::Term(IntegerTerm::Machine(substituted_source)) =
-            *substituted_source
-        else {
+        let SpecIntegerExpression::Term(substituted_source) = *substituted_source else {
+            panic!("the source machine integer was silently dropped")
+        };
+        let IntegerTerm::Machine(substituted_source) = substituted_source.as_ref() else {
             panic!("the source machine integer was silently dropped")
         };
         assert_eq!(substituted_source.value(), &OldMachineTerm::var(item));
@@ -6351,10 +6355,13 @@ mod spec_carrier_substitution_binder_tests {
         );
         assert_eq!(
             *machine_source,
-            SpecIntegerExpression::Term(IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::var(source),
-            ),))
+            SpecIntegerExpression::Term(
+                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                    MachineIntegerType::Int32,
+                    OldMachineTerm::var(source),
+                ),)
+                .into()
+            )
         );
     }
 
@@ -9168,11 +9175,11 @@ fn substitute_pointer_variable_in_spec_integer(
         SpecIntegerExpression::Term(term) => {
             let Term::Integer(term) =
                 crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-                    .term(&Term::Integer(term.clone().into()))
+                    .term(&Term::Integer(term.to_stored()))
             else {
                 unreachable!()
             };
-            SpecIntegerExpression::Term(term.into_native_compat())
+            SpecIntegerExpression::Term(term.into_shared().into())
         }
         SpecIntegerExpression::If {
             condition,
@@ -9843,7 +9850,7 @@ mod machine_integer_pointer_substitution_tests {
                 ),
             ))),
             operator: IntegerComparisonOperator::Equal,
-            right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+            right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
         };
         let rewritten =
             substitute_pointer_variable_in_spec_proposition(&spec, binder, &replacement);
