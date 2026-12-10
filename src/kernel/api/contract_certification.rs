@@ -2092,7 +2092,7 @@ fn program_function_contract_entry_facts(
     // independent contract certification; the surface `observe` tactic names
     // the same invariant for proof scripts.
     for required in required_resources.facts() {
-        if required.owned_quantity_term().is_none() {
+        if !required.is_own() {
             continue;
         }
         let (name, arguments) = match required.resource() {

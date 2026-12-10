@@ -249,7 +249,7 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
             | Resource::Publication(_)
             | Resource::Iterated(_) => continue,
         };
-        if fact.owned_quantity_term().is_some() {
+        if fact.is_own() {
             populations.insert((name.clone(), arguments.clone()));
         }
     }

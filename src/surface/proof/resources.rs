@@ -1588,7 +1588,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
                 .get(name)
                 .is_some_and(|definition| definition.is_authorized())
     );
-    if abstract_resource.owned_quantity_term().is_some() {
+    if abstract_resource.is_own() {
         let count_authority = abstract_resource.clone();
         if counts_population {
             let count_witness = SyntaxProposition::Comparison {
