@@ -2605,3 +2605,43 @@ fn pointer_count_rewrite_reads_written_application_slots_directly() {
     });
     assert!(work.windows(2).all(|pair| pair[1] <= 5 * pair[0]));
 }
+
+#[test]
+fn shared_variable_leaf_work_is_independent_of_unrelated_typed_replacements() {
+    // The shared walker's Variable leaf looks a typed replacement up by its
+    // variable: unrelated replacements never add work.
+    let leaves = 32;
+    let mut measured = Vec::new();
+    for unrelated in [16, 64, 256] {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable = |index: usize| Variable(970_100 + index as u64);
+        let mut word = OldMachineTerm::var(variable(0));
+        for index in 1..leaves {
+            word = binary_node!(Int32, Add, word, OldMachineTerm::var(variable(index)));
+        }
+        let input = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(format, word));
+        let mut program_values = BTreeMap::from([(
+            variable(0),
+            TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(Variable(970_099))),
+        )]);
+        for index in 0..unrelated {
+            program_values.insert(
+                Variable(971_000 + index as u64),
+                TypedProgramValueReplacement::Bitvector(OldMachineTerm::constant(index as u32)),
+            );
+        }
+        let integer = BTreeMap::new();
+        let algebraic = BTreeMap::new();
+        let mut rewrite = TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
+        let (output, work) =
+            crate::instrumentation::measure_deterministic_work(|| rewrite.integer(&input));
+        assert!(rewrite.changed, "the related replacement applies");
+        assert_ne!(output, input);
+        measured.push(work);
+    }
+    assert!(
+        measured.iter().all(|work| *work == measured[0]),
+        "leaf work grows with unrelated replacements: {measured:?}"
+    );
+}
