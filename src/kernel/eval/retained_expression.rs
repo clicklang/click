@@ -1469,7 +1469,7 @@ fn retained_comparison(
     )
 }
 
-/// These operands observe scalar values without a volatile access.
+/// These operands only observe initialized scalar bindings and literals.
 fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpression) -> bool {
     use ProgramExpression as E;
     let scalar = |ty| {
@@ -1498,13 +1498,7 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
         E::Not(operand) | E::BitwiseNot(operand) | E::Negate(operand) => {
             scalar_arithmetic_operand(state, operand)
         }
-        E::Equal(left, right)
-        | E::NotEqual(left, right)
-        | E::LessThan(left, right)
-        | E::LessEqual(left, right)
-        | E::GreaterThan(left, right)
-        | E::GreaterEqual(left, right)
-        | E::Add(left, right)
+        E::Add(left, right)
         | E::Subtract(left, right)
         | E::Multiply(left, right)
         | E::Divide(left, right)
@@ -1514,6 +1508,21 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
             scalar_arithmetic_operand(state, left) && scalar_arithmetic_operand(state, right)
         }
         _ => false,
+    }
+}
+
+fn scalar_conditional_test(state: &ExecutionState, condition: &ProgramExpression) -> bool {
+    use ProgramExpression as E;
+    match condition {
+        E::Equal(left, right)
+        | E::NotEqual(left, right)
+        | E::LessThan(left, right)
+        | E::LessEqual(left, right)
+        | E::GreaterThan(left, right)
+        | E::GreaterEqual(left, right) => {
+            scalar_arithmetic_operand(state, left) && scalar_arithmetic_operand(state, right)
+        }
+        _ => scalar_arithmetic_operand(state, condition),
     }
 }
 
@@ -1528,16 +1537,14 @@ fn prepare_scalar_conditional_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<Vec<ExecutionValuePath>>> {
-    if !scalar_arithmetic_operand(state, condition)
+    if !scalar_conditional_test(state, condition)
         || !arms.iter().all(|arm| scalar_arithmetic_operand(state, arm))
     {
         return Ok(None);
     }
 
-    let needs_condition_value = super::ConditionValueScope::is_active();
     let entry = assumptions.without_facts();
     let mut prepare = |arm| -> ExecutionResult<Option<ExecutionValuePath>> {
-        let _boolean = super::ConditionValueScope::enter();
         let paths = evaluate_expression_value_paths(state, arm, &entry, budget)?;
         let Ok([path]) = <[_; 1]>::try_from(paths) else {
             return Ok(None);
@@ -1592,7 +1599,7 @@ fn prepare_scalar_conditional_paths(
                 }));
         }
         let reading = ARITHMETIC_OPERAND_READING.get();
-        if needs_condition_value || !matches!(reading, OperandReading::Selected) {
+        if !matches!(reading, OperandReading::Selected) {
             let [then_value, else_value] = arms.each_ref().map(|arm| {
                 let ExpressionOutcome::Value(value) = &arm.outcome else {
                     unreachable!("prepared arithmetic arm is a value")
