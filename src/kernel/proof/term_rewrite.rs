@@ -9464,16 +9464,16 @@ impl<'a> TermRewrite<'a> {
     fn rewrite_leaf(&mut self, v: &OldMachineTerm) -> Option<OldMachineTerm> {
         self.reserve_bitvector_variables_once(v);
         if self.checked_work_exhausted() {
-            return Some((OldMachineTerm::constant(0)));
+            return Some(OldMachineTerm::constant(0));
         }
         self.visit();
         if self.checked_work_exhausted() {
-            return Some((OldMachineTerm::constant(0)));
+            return Some(OldMachineTerm::constant(0));
         }
         if let Some(variable) = v.written_variable()
             && let Some(mapped) = self.scope.program_values.get(variable)
         {
-            return Some((OldMachineTerm::var(*mapped)));
+            return Some(OldMachineTerm::var(*mapped));
         }
         if let Some(variable) = v.written_variable()
             && let Some(replacements) = &self.typed_variables
@@ -9483,7 +9483,7 @@ impl<'a> TermRewrite<'a> {
                 .and_then(TypedProgramValueReplacement::written_word)
         {
             self.changed = true;
-            return Some((replacement.clone()));
+            return Some(replacement.clone());
         }
         // A slice binder's count goes with its binder
         // (`design/rust-slice-values.md`, step 2b-iii-b): a renamed binder's
@@ -9493,7 +9493,7 @@ impl<'a> TermRewrite<'a> {
             && let Some(slice) = variable.counted_slice()
         {
             if let Some(mapped) = self.scope.program_values.get(&slice) {
-                return Some((OldMachineTerm::var(mapped.element_count())));
+                return Some(OldMachineTerm::var(mapped.element_count()));
             }
             if let Some(replacements) = &self.typed_variables
                 && let Some(TypedProgramValueReplacement::Pointer(replacement)) =
@@ -9501,12 +9501,12 @@ impl<'a> TermRewrite<'a> {
                 && let Some(count) = replacement.written_element_count()
             {
                 self.changed = true;
-                return Some((count.clone()));
+                return Some(count.clone());
             }
         }
         if let Some(replacement) = self.comparison_read_replacement(MachineOperandView::Old(v)) {
             self.changed = true;
-            return Some((replacement.written().clone()));
+            return Some(replacement.written().clone());
         }
         if let Some((from, to)) = self.bitvector
             && !self.source_disabled
@@ -9544,23 +9544,21 @@ impl<'a> TermRewrite<'a> {
                     && let Some(value) = materialized_registered_load_value(rewritten)
                 {
                     self.changed = true;
-                    return Some((value));
+                    return Some(value);
                 }
-                return Some(
-                    (if self.comparison_arithmetic {
-                        crate::kernel::registered_load_read_for_variable(&rewritten)
-                            .map(WrittenMachineRead::into_word)
-                            .unwrap_or(OldMachineTerm::var(rewritten))
-                    } else {
-                        OldMachineTerm::var(rewritten)
-                    }),
-                );
+                return Some(if self.comparison_arithmetic {
+                    crate::kernel::registered_load_read_for_variable(&rewritten)
+                        .map(WrittenMachineRead::into_word)
+                        .unwrap_or(OldMachineTerm::var(rewritten))
+                } else {
+                    OldMachineTerm::var(rewritten)
+                });
             }
             if self.checked_work_exhausted() {
-                return Some((OldMachineTerm::constant(0)));
+                return Some(OldMachineTerm::constant(0));
             }
             if self.unsupported_integer_scope {
-                return Some((OldMachineTerm::var(*variable)));
+                return Some(OldMachineTerm::var(*variable));
             }
         }
         None

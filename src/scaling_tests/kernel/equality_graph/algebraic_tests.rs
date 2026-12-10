@@ -118,6 +118,7 @@ fn scalar_conflict_queries_and_selected_merges_skip_ambient_facts() {
     let getter = |model| OldMachineTerm::ClickFunctionApplication {
         name: "pending".into(),
         arguments: vec![PureFunctionArgument::algebraic(model)],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let mut costs = Vec::new();
     for size in [16u64, 64, 256, 1024] {
