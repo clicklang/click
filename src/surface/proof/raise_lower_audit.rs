@@ -1037,6 +1037,20 @@ void inspect(struct cell *slot, struct cell *replacement) {
     }
 
     #[test]
+    fn a_call_names_its_new_pointer_model_field() {
+        let records = round_trip_records(
+            "a_call_names_a_minted_pointer_field.md",
+            include_str!("../../../mdtests/a_call_names_a_minted_pointer_field.md"),
+        );
+        assert!(
+            records.iter().any(|fields| fields[4] == "step"
+                && fields[0] == "same"
+                && fields[7] == "held.link == p"),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn the_first_field_of_a_proof_binder_uses_its_member_address() {
         let lines = raised_round_trips(
             "egraph_resource_pointer_load_alias.md",

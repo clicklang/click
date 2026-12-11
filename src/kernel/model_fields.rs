@@ -22,6 +22,7 @@
 //! Diagnostics and proof expansion use this provenance to recover a source
 //! name. No kernel rule or premise depends on it.
 
+use crate::kernel::OffsetTree;
 use crate::kernel::primitives::{
     AlgebraicTerm, AlgebraicTermNode, InstanceId, IntegerTerm, Variable,
 };
@@ -41,6 +42,15 @@ pub(crate) fn algebraic_value_variable<'a>(
             node: AlgebraicTermNode::Variable(variable),
             ..
         }) => Some(*variable),
+        crate::kernel::ResourceFieldValue::Program(crate::kernel::ProgramValue::Pointer(
+            pointer,
+        )) => match (&pointer.address().base, pointer.address().offset.view()) {
+            (
+                crate::kernel::AddressBase::Symbolic(variable),
+                crate::kernel::OffsetView::Constant(0),
+            ) if pointer.address() == pointer.provenance() => Some(*variable),
+            _ => None,
+        },
         crate::kernel::ResourceFieldValue::Program(value) => {
             crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
                 .and_then(crate::kernel::MachineOperandView::variable)

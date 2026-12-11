@@ -11299,6 +11299,8 @@ fn raise_integer_address(
     };
     let expression = if let Some(operand) = pointer.shared().integer_address_operand() {
         raise_integer_address_pointer(operand, parameter_binding, state, bound_variables)?
+    } else if let Some(field) = synthesize_pointer_model_field(pointer, None, state) {
+        field
     } else {
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?
     };
@@ -14127,6 +14129,9 @@ fn synthesize_pointer_equality_operand(
     if let Some(witness) = synthesize_open_witness(value.address(), Some(value), state) {
         return Some(witness);
     }
+    if let Some(field) = synthesize_pointer_model_field(value.address(), Some(value), state) {
+        return Some(field);
+    }
     // A pointer converted from an integer word is the written conversion,
     // `(word) as (T *)`, unless a C local holds exactly this conversion: the
     // assignment that made it retains that local's name for it.
@@ -15452,6 +15457,50 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
         }))
     };
     spell_minted_model_field(&origin, state, field_at)
+}
+
+fn synthesize_pointer_model_field(
+    address: &Address,
+    pointer: Option<&crate::kernel::Pointer>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
+        (&address.base, address.offset.view())
+    else {
+        return None;
+    };
+    let origin = model_field_origin_on_path(*variable, state)?;
+    spell_minted_model_field(&origin, state, |holder, instance| {
+        let ProgramValue::Pointer(held) = instance
+            .fields()
+            .get(holder.field_index)?
+            .as_program_value()?
+        else {
+            return None;
+        };
+        if held.address() != address
+            || pointer.is_some_and(|pointer| !held.shared().same_source_payload(pointer.shared()))
+        {
+            return None;
+        }
+        let crate::kernel::ResourceFieldType::Program(interface_type) =
+            instance.schema().fields().get(holder.field_index)?.1
+        else {
+            return None;
+        };
+        Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
+            owner: holder.owner.as_ref()?.to_string(),
+            resource_name: instance.name().to_string(),
+            identity: holder.identity.into(),
+            children: vec![],
+            field: holder.field.to_string(),
+            field_index: holder.field_index,
+            click_type: Some(ClickType::Program(
+                crate::surface::generics::interface_type_from_program_type(interface_type),
+            )),
+            point_scope: crate::surface::PointScope::Lexical,
+        }))
+    })
 }
 
 /// The source spelling of an Integer model-field variable, as for a scalar
