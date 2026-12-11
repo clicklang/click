@@ -56,6 +56,7 @@ thread_local! {
     static STRUCTURAL_GOAL_SYNTHESIS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SYNTHESIS_QUALIFIED_SOURCES: std::cell::RefCell<Option<SurfacePropositionMap>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_ENTRY_STATE: std::cell::RefCell<Option<ExecutionState>> = const { std::cell::RefCell::new(None) };
+    static SYNTHESIS_PROGRAM_FUNCTIONS: std::cell::RefCell<Option<ExecutionEnvironment>> = const { std::cell::RefCell::new(None) };
     /// A second reference state, named by its own recorded program point selector
     /// rather than by `old(...)`. A loop back edge needs this: the iteration
     /// entry is neither the function entry nor the current state, and the
@@ -784,6 +785,20 @@ fn named_range_bases(
         .collect::<Vec<_>>();
     bases.extend(field_pointer_bases(parameter_binding, full_state));
     bases
+}
+
+pub(super) struct ProgramFunctionSynthesisScope(Option<ExecutionEnvironment>);
+
+impl ProgramFunctionSynthesisScope {
+    pub(super) fn enter(environment: &ExecutionEnvironment) -> Self {
+        Self(SYNTHESIS_PROGRAM_FUNCTIONS.with(|slot| slot.replace(Some(environment.clone()))))
+    }
+}
+
+impl Drop for ProgramFunctionSynthesisScope {
+    fn drop(&mut self) {
+        SYNTHESIS_PROGRAM_FUNCTIONS.with(|slot| slot.replace(self.0.take()));
+    }
 }
 
 pub(super) struct QualifiedSynthesisScope(Option<SurfacePropositionMap>);
@@ -14334,6 +14349,26 @@ fn synthesize_surface_pointer_expression_routes(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    if let (AddressBase::Function(function), OffsetView::Constant(0)) =
+        (&pointer.base, pointer.offset.view())
+        && let Some(ProgramType::FunctionPointer(signature)) =
+            SYNTHESIS_PROGRAM_FUNCTIONS.with(|slot| {
+                Some(
+                    slot.borrow()
+                        .as_ref()?
+                        .get_function(function)?
+                        .function_pointer_type(),
+                )
+            })
+    {
+        return Some(SyntaxTerm::CUnary {
+            operand: Box::new(SyntaxTerm::Binding(function.clone())),
+            op: CUnaryOp::FunctionAddress {
+                key: function.clone(),
+                signature,
+            },
+        });
+    }
     // One frame per pointer across both pointer routes: an offset that
     // asks for this pointer again, through either route, is refused.
     let _pointer_frame =

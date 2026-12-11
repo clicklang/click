@@ -2005,6 +2005,26 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn a_raised_function_address_keeps_its_declared_signature() {
+        let records = round_trip_records(
+            "a_contract_function_address_has_its_declared_type.md",
+            include_str!("../../../mdtests/a_contract_function_address_has_its_declared_type.md"),
+        );
+        let comparisons = records
+            .iter()
+            .filter(|row| {
+                row[2] == "condition:AddressEqual"
+                    && (row[7].contains("&compare") || row[7].contains("&subtract"))
+            })
+            .collect::<Vec<_>>();
+        assert!(!comparisons.is_empty(), "{records:#?}");
+        assert!(
+            comparisons.iter().all(|row| row[0] == "same"),
+            "{comparisons:#?}"
+        );
+    }
+
+    #[test]
     fn a_mark_names_the_original_mutex_acquisition() {
         let records = round_trip_records(
             "a_saved_mutex_guard_does_not_name_a_later_acquisition.md",

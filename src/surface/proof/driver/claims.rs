@@ -1091,6 +1091,8 @@ fn prove_claims_by_checked_tactics(
     let _automation_scope = super::implicit_solve_scope::ClaimScope::enter(proof_label);
     let _local_layouts =
         super::surface_synthesis::LocalStructLayoutScope::enter(parsed_function, function_block);
+    let _program_functions =
+        super::surface_synthesis::ProgramFunctionSynthesisScope::enter(function_environment);
     let program = build_internal_proof_with_source(tactics, proof_label.as_str(), tactic_source)?;
     let generated_by_source_index = match tactic_source {
         ProofTacticSource::SourceSyntax => None,
