@@ -5952,7 +5952,7 @@ impl<'a> TermRewrite<'a> {
                         && mapped.is_null() =>
                     {
                         Pointer::new(Address::null(), v.program_type())
-                            .with_object_class(v.object_class().cloned())
+                            .with_object_class(v.object_class())
                             .with_object_type_evidence(v.object_type_evidence().cloned())
                     }
                     Some(bounds) => mapped.with_bounds(Some(bounds)),

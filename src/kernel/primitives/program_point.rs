@@ -2650,7 +2650,7 @@ impl ProgramPoint {
             && self.id().is_some()
     }
 
-    pub(in crate::kernel) fn is_cell_version(&self) -> bool {
+    pub(crate) fn is_cell_version(&self) -> bool {
         matches!(self.read, ReadSelection::CellVersion)
     }
 
