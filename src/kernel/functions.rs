@@ -7908,6 +7908,24 @@ fn prepare_verified_function_call<'a>(
             obligations,
         )));
     }
+    // A source resource can state a consistent write bound for the explicit
+    // proof, but the actual projected bytes must still respect live views.
+    if !mutable_ranges.is_empty()
+        && written_write_bounds.as_ref().is_some_and(|bounds| {
+            bounds
+                .iter()
+                .any(|(bound, _)| !matches!(bound, Resource::Memory(_)))
+        })
+        && let Some(ledger) = caller_state.borrow_ledger()
+        && let Some(diagnostic) =
+            ledger.projected_write_overlap(&mutable_ranges, &effective_assumptions)
+    {
+        return Ok(Err(FunctionPath::new(
+            FunctionOutcome::RuntimeError(RuntimeError::BorrowRefusal(Box::new(diagnostic))),
+            facts,
+            obligations,
+        )));
+    }
     let projection_range_sources = projection.range_sources;
     {
         // Compare the effects against the complete checked view frontier, not

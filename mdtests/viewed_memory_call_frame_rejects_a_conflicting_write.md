@@ -29,5 +29,5 @@ int32 observe(int32* p, int32* q) {
 ```
 
 ```expect
-fail: prove the write by `mutate` is separate from the live views
+fail: overlaps the live view
 ```
