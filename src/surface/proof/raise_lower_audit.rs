@@ -2305,6 +2305,40 @@ pass
     }
 
     #[test]
+    fn a_null_test_raises_the_pointer_cast_from_its_recorded_word() {
+        let records = round_trip_records(
+            "masked_null.md",
+            r#"
+```c filename=masked_null.c
+struct node { unsigned long word; };
+void inspect(struct node *node) { (void)node; }
+```
+```click
+verifying "masked_null.c";
+void inspect(struct node* node) {
+    views node->word;
+    requires ((node->word & ~3u64) as (struct node *)) != 0;
+    ensures ((node->word & ~3u64) as (struct node *)) != 0;
+} by {
+    step_until(function.exit);
+    have ((node->word & ~3u64) as (struct node *)) != 0 by close();
+    close();
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|row| row[2] == "condition:AddressEqual"
+                && row[6].contains("18446744073709551612u64")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_numeric_pointer_address_raises_from_the_masked_word() {
         let c = include_str!("../../../examples/marked-linked-list/list_next.c");
         let source = r#"
