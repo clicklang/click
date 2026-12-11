@@ -2129,6 +2129,68 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn pointer_slots_and_signed_pointer_distances_round_trip() {
+        for (name, fixture) in [
+            (
+                "struct_pointer_arrays.md",
+                include_str!("../../../mdtests/struct_pointer_arrays.md"),
+            ),
+            (
+                "c_pointer_distance_wide_index.md",
+                include_str!("../../../mdtests/c_pointer_distance_wide_index.md"),
+            ),
+        ] {
+            let records = round_trip_records(name, fixture);
+            assert!(!records.is_empty(), "{name}");
+            assert!(
+                records.iter().all(|row| row[0] == "same"),
+                "{name}: {records:#?}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    fn a_constructors_facts_name_the_return_destination() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/cpp_preserve_names_an_ambiguous_read.md");
+        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let line = target
+            .project
+            .entry_source()
+            .unwrap()
+            .lines()
+            .position(|line| line.starts_with("struct View resize("))
+            .unwrap()
+            + 1;
+        let records = capture(|| {
+            crate::surface::verify_project_at(
+                &target.project,
+                &target.inputs.program_inputs(),
+                line,
+                1,
+            )
+            .unwrap();
+        });
+        let raised = records
+            .iter()
+            .map(|row| row.split('\t').collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        for field in [
+            "load<Pointer>(&result)",
+            "load<int32>(byte_offset(&result, 8))",
+        ] {
+            assert!(
+                raised
+                    .iter()
+                    .any(|row| row[0] == "same" && row[7].contains(field)),
+                "{field}: {raised:#?}"
+            );
+        }
+        assert!(raised.iter().all(|row| row[0] == "same"), "{raised:#?}");
+    }
+
+    #[test]
     fn a_raised_function_address_keeps_its_declared_signature() {
         let records = round_trip_records(
             "a_contract_function_address_has_its_declared_type.md",

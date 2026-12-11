@@ -338,10 +338,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             close();
                                         }
-                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by {
-                                            rewrite(rb_new->__rb_parent_color, at(before_rotate, rb_new->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
                                         let checked = fold(sized_at(rb_new), { model: SizedTree::Node(promoted, above, promoted_color, value, SizedTree::Node(identity, parent, color, 1, left_model, right_model), promoted_right), metadata: promoted_metadata, left: demoted_checked, right: other });
                                         have sized_shape(checked.model) == sized_shape(old(tree.model)) by { close(); }
                                         have to_integer(sized_value(checked.model)) == rb_subtree_size(sized_shape(checked.model)) by {
@@ -459,10 +456,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         let left = fold(sized_at(old(rb_old->rb_left)), { model: SizedTree::Empty });
                                         unfold(r);
                                         let rm = fold(size_metadata(rid), { value: rv });
-                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by {
-                                            rewrite(rid->__rb_parent_color, at(before_rotate, rid->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by close();
                                         have rm.value == rv by { close(); }
                                         have rleft.model == rl by { close(); }
                                         have rright.model == rr by { close(); }
@@ -568,10 +562,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             close();
                                         }
-                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by {
-                                            rewrite(rb_new->__rb_parent_color, at(before_rotate, rb_new->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
                                         let checked = fold(sized_at(rb_new), { model: SizedTree::Node(promoted, above, promoted_color, value, SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model), promoted_right), metadata: promoted_metadata, left: demoted_checked, right: other });
                                         have sized_shape(checked.model) == sized_shape(old(tree.model)) by { close(); }
                                         have to_integer(sized_value(checked.model)) == rb_subtree_size(sized_shape(checked.model)) by {
@@ -690,10 +681,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have metadata.value == 1 + lv by { close(); }
                                         unfold(l);
                                         let lm = fold(size_metadata(lid), { value: lv });
-                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by {
-                                            rewrite(lid->__rb_parent_color, at(before_rotate, lid->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by close();
                                         have lm.value == lv by { close(); }
                                         have lleft.model == ll by { close(); }
                                         have lright.model == lr by { close(); }
@@ -809,10 +797,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             close();
                                         }
-                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by {
-                                            rewrite(rb_new->__rb_parent_color, at(before_rotate, rb_new->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
                                         let checked = fold(sized_at(rb_new), { model: SizedTree::Node(promoted, above, promoted_color, value, SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model), promoted_right), metadata: promoted_metadata, left: demoted_checked, right: other });
                                         have sized_shape(checked.model) == sized_shape(old(tree.model)) by { close(); }
                                         have to_integer(sized_value(checked.model)) == rb_subtree_size(sized_shape(checked.model)) by {
@@ -946,10 +931,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         }
                                         unfold(l);
                                         let lm = fold(size_metadata(lid), { value: lv });
-                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by {
-                                            rewrite(lid->__rb_parent_color, at(before_rotate, lid->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by close();
                                         have lm.value == lv by { close(); }
                                         have lleft.model == ll by { close(); }
                                         have lright.model == lr by { close(); }
@@ -971,10 +953,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         let left = fold(sized_at(lid), { model: SizedTree::Node(lid, lp, lc, lv, ll, lr), metadata: lm, left: lleft, right: lright });
                                         unfold(r);
                                         let rm = fold(size_metadata(rid), { value: rv });
-                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by {
-                                            rewrite(rid->__rb_parent_color, at(before_rotate, rid->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by close();
                                         have rm.value == rv by { close(); }
                                         have rleft.model == rl by { close(); }
                                         have rright.model == rr by { close(); }
@@ -1088,10 +1067,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             close();
                                         }
-                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by {
-                                            rewrite(rb_new->__rb_parent_color, at(before_rotate, rb_new->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
                                         let checked = fold(sized_at(rb_new), { model: SizedTree::Node(promoted, above, promoted_color, value, SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model), promoted_right), metadata: promoted_metadata, left: demoted_checked, right: other });
                                         have sized_shape(checked.model) == sized_shape(old(tree.model)) by { close(); }
                                         have to_integer(sized_value(checked.model)) == rb_subtree_size(sized_shape(checked.model)) by {
@@ -1429,10 +1405,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             close();
                                         }
-                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by {
-                                            rewrite(rb_new->__rb_parent_color, at(before_rotate, rb_new->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
                                         let checked = fold(sized_at(rb_new), { model: SizedTree::Node(promoted, above, promoted_color, value, promoted_left, SizedTree::Node(identity, parent, color, 1, left_model, right_model)), metadata: promoted_metadata, left: other, right: demoted_checked });
                                         have sized_shape(checked.model) == sized_shape(old(tree.model)) by { close(); }
                                         have to_integer(sized_value(checked.model)) == rb_subtree_size(sized_shape(checked.model)) by {
@@ -1550,10 +1523,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         let left = fold(sized_at(old(rb_old->rb_left)), { model: SizedTree::Empty });
                                         unfold(r);
                                         let rm = fold(size_metadata(rid), { value: rv });
-                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by {
-                                            rewrite(rid->__rb_parent_color, at(before_rotate, rid->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by close();
                                         have rm.value == rv by { close(); }
                                         have rleft.model == rl by { close(); }
                                         have rright.model == rr by { close(); }
@@ -1659,10 +1629,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             close();
                                         }
-                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by {
-                                            rewrite(rb_new->__rb_parent_color, at(before_rotate, rb_new->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
                                         let checked = fold(sized_at(rb_new), { model: SizedTree::Node(promoted, above, promoted_color, value, promoted_left, SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)), metadata: promoted_metadata, left: other, right: demoted_checked });
                                         have sized_shape(checked.model) == sized_shape(old(tree.model)) by { close(); }
                                         have to_integer(sized_value(checked.model)) == rb_subtree_size(sized_shape(checked.model)) by {
@@ -1781,10 +1748,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have metadata.value == 1 + lv by { close(); }
                                         unfold(l);
                                         let lm = fold(size_metadata(lid), { value: lv });
-                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by {
-                                            rewrite(lid->__rb_parent_color, at(before_rotate, lid->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by close();
                                         have lm.value == lv by { close(); }
                                         have lleft.model == ll by { close(); }
                                         have lright.model == lr by { close(); }
@@ -1900,10 +1864,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             close();
                                         }
-                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by {
-                                            rewrite(rb_new->__rb_parent_color, at(before_rotate, rb_new->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
                                         let checked = fold(sized_at(rb_new), { model: SizedTree::Node(promoted, above, promoted_color, value, promoted_left, SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)), metadata: promoted_metadata, left: other, right: demoted_checked });
                                         have sized_shape(checked.model) == sized_shape(old(tree.model)) by { close(); }
                                         have to_integer(sized_value(checked.model)) == rb_subtree_size(sized_shape(checked.model)) by {
@@ -2037,10 +1998,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         }
                                         unfold(l);
                                         let lm = fold(size_metadata(lid), { value: lv });
-                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by {
-                                            rewrite(lid->__rb_parent_color, at(before_rotate, lid->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((lid->__rb_parent_color & ~3) as (struct rb_node *)) == lp by close();
                                         have lm.value == lv by { close(); }
                                         have lleft.model == ll by { close(); }
                                         have lright.model == lr by { close(); }
@@ -2062,10 +2020,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         let left = fold(sized_at(lid), { model: SizedTree::Node(lid, lp, lc, lv, ll, lr), metadata: lm, left: lleft, right: lright });
                                         unfold(r);
                                         let rm = fold(size_metadata(rid), { value: rv });
-                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by {
-                                            rewrite(rid->__rb_parent_color, at(before_rotate, rid->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((rid->__rb_parent_color & ~3) as (struct rb_node *)) == rp by close();
                                         have rm.value == rv by { close(); }
                                         have rleft.model == rl by { close(); }
                                         have rright.model == rr by { close(); }
@@ -2179,10 +2134,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             close();
                                         }
-                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by {
-                                            rewrite(rb_new->__rb_parent_color, at(before_rotate, rb_new->__rb_parent_color));
-                                            close();
-                                        }
+                                        have ((rb_new->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
                                         let checked = fold(sized_at(rb_new), { model: SizedTree::Node(promoted, above, promoted_color, value, promoted_left, SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)), metadata: promoted_metadata, left: other, right: demoted_checked });
                                         have sized_shape(checked.model) == sized_shape(old(tree.model)) by { close(); }
                                         have to_integer(sized_value(checked.model)) == rb_subtree_size(sized_shape(checked.model)) by {
