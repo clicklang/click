@@ -1278,13 +1278,19 @@ fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<
         if let Some(forms) = integer_polarity_forms(source, value, families) {
             return forms;
         }
-        if let Some((format, relation, [left, right])) = source.written_comparison_operands() {
+        // The mirrored and complemented forms reuse the comparison's own
+        // operand roots; they never re-import a written operand.
+        if let Some((
+            crate::kernel::BitvectorComparisonOp::Compare(format, relation),
+            [left, right],
+        )) = source.root().and_then(KernelTerm::machine_predicate_roots)
+        {
             if families.includes(format)
                 && let Some(operator) = OrderOperator::from_relation(relation)
             {
                 return canonical_order(
                     operator,
-                    OrderOperands::Machine(format, left, right),
+                    OrderOperands::MachineRoots(format, left, right),
                     value,
                 )
                 .forms(source.clone(), value);
@@ -1936,6 +1942,8 @@ impl OrderOperator {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OrderOperands<'a> {
     Machine(MachineIntegerType, &'a OldMachineTerm, &'a OldMachineTerm),
+    /// A stored machine comparison's own operand roots, reused as they are.
+    MachineRoots(MachineIntegerType, &'a KernelTerm, &'a KernelTerm),
     Integer(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
 }
 
@@ -1944,6 +1952,7 @@ impl OrderOperands<'_> {
     fn mirrored(self) -> Self {
         match self {
             Self::Machine(format, left, right) => Self::Machine(format, right, left),
+            Self::MachineRoots(format, left, right) => Self::MachineRoots(format, right, left),
             Self::Integer(left, right) => Self::Integer(right, left),
         }
     }
@@ -1951,17 +1960,25 @@ impl OrderOperands<'_> {
     /// The condition comparing these sides with `operator` in their family.
     fn condition(self, operator: OrderOperator) -> StoredConditionTerm {
         use OrderOperator::*;
+        let relation = match operator {
+            LessThan => CompareRelation::LessThan,
+            LessEqual => CompareRelation::LessEqual,
+            GreaterThan => CompareRelation::GreaterThan,
+            GreaterEqual => CompareRelation::GreaterEqual,
+        };
         match self {
             Self::Machine(format, left, right) => {
                 StoredConditionTerm::written_machine_comparison_with_raw_reads(
                     format,
-                    match operator {
-                        LessThan => CompareRelation::LessThan,
-                        LessEqual => CompareRelation::LessEqual,
-                        GreaterThan => CompareRelation::GreaterThan,
-                        GreaterEqual => CompareRelation::GreaterEqual,
-                    },
+                    relation,
                     [left, right].map(MachineOperandView::Old),
+                )
+            }
+            Self::MachineRoots(format, left, right) => {
+                StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                    format,
+                    relation,
+                    [left, right].map(MachineOperandView::Shared),
                 )
             }
             Self::Integer(left, right) => {
