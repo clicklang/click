@@ -3113,6 +3113,12 @@ received as a separate declaration, in source order.
 Click contracts can use scalar field places in resource clauses, such as
 `views owner->len`. A fixed array field uses its declared length:
 `views packet->buf` covers every element of `buf`, excluding struct padding.
+A signed plain-`char` array in a struct or union can be viewed by naming the
+whole member or an explicit element range, such as `views p->storage.bytes[1..2]`.
+
+<!-- verified-example: mdtests/c_char_array_field_views.md -->
+<!-- verified-example: mdtests/c_char_array_field_view_cannot_reach_other_union_bytes.md -->
+
 A resource clause names a place, and a place written alone is its own
 storage: `owns total` for a global, `owns q[i]` for one element,
 `owns owner->len` for a field, and `owns owner->data` for the slot that holds
