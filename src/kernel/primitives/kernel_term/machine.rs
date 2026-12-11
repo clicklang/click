@@ -1748,7 +1748,14 @@ impl KernelTermExport {
                 if let Some(MachineLeaf::Old(value)) = term.0.machine_leaf.0.get() {
                     value.clone()
                 } else {
-                    Old::read_named(point.clone(), address.export()?, *kind)
+                    // A descriptor's export interns its load but builds no
+                    // read site: the export alone makes no read owned.
+                    crate::kernel::WrittenMachineRead::exported(
+                        point.clone(),
+                        Box::new(address.export()?),
+                        *kind,
+                    )
+                    .into_word()
                 }
             }
             Node::BoolCast { .. } => term.written_bool_cast().ok_or("Boolean cast operand")?,

@@ -11570,11 +11570,7 @@ mod tests {
             let ExpressionOutcome::Value(ExecutionValue::Shared(root)) = retained.outcome else {
                 panic!("the retained path supplies the descriptor");
             };
-            // The retained descriptor names the registered load the public
-            // path reads.
-            let admitted = crate::kernel::RetainedUInt64::from_exact_root(&root)
-                .and_then(|word| word.written_read().cloned())
-                .expect("the registered descriptor is admitted");
+            assert!(crate::kernel::RetainedUInt64::from_exact_root(&root).is_none());
 
             let output = evaluate_indexed_read(
                 version.clone(),
@@ -11591,7 +11587,6 @@ mod tests {
             let read = value.written_read().expect("registered output read");
             let same_cell = crate::kernel::KernelMemoryRead::at(version.clone(), &address);
             assert!(read.identity() == same_cell.written_read(kind).identity());
-            assert!(admitted.identity() == read.identity());
             let (selected, selected_address, selected_kind) = read.written_read_parts();
             assert!(read.is_registered());
             assert!(selected.written_read_key() == version.written_read_key());
