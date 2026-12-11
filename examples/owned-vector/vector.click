@@ -435,7 +435,7 @@ int32 vector_grow(struct vector* owner) {
                         preserve(memory(new_data[k]), statement(12));
                     }
                     have separate(statement(13).footprint, memory(new_data[k])) by {
-                        deduce(separate(memory(owner->data[k]), memory(old(owner->data)[0..old(owner->cap)])), owner->data == new_data);
+                        close();
                     }
                     have at(statement(13).exit, new_data[k]) == at(statement(13).entry, new_data[k]) by {
                         preserve(memory(new_data[k]), statement(13));
