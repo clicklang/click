@@ -1544,8 +1544,11 @@ fn written_pointer_index_domain(
         _ => return None,
     };
     let address = pointer.address();
-    let base = address.object_base();
-    if pointer.provenance() != &base.object_identity() || pointer.bounds().is_some() {
+    let subobject = pointer.bounds();
+    let base = subobject
+        .map(|bounds| bounds.start().clone())
+        .unwrap_or_else(|| address.object_base());
+    if pointer.provenance() != &base.object_identity() {
         return None;
     }
     // A pointer-sized integer's representation record stays with the value
@@ -1622,9 +1625,48 @@ fn written_pointer_index_domain(
         };
         Some((StoredConditionTerm::signed_less_equal(start, index), upper))
     };
-    let (lower, upper) = if address.base.is_local_block() || address.base.is_static_storage_block()
-    {
-        let bytes = state.memory().block_size(&address.base)?.as_const()?;
+    let narrow_range_bounds = |start, end| match format {
+        MachineIntegerType::Int32 => signed_bounds(start, end),
+        MachineIntegerType::Int64 | MachineIntegerType::UInt32 => {
+            use crate::kernel::machine_integer::comparison::condition_for_operand_views as compare;
+            use crate::kernel::machine_integer::conversion::convert_term;
+            use MachineIntegerType as T;
+
+            let converted;
+            let index = if format == T::UInt32 {
+                converted = convert_term(
+                    format,
+                    T::Int64,
+                    index.try_written_predicate_operand().ok()?.into_owned(),
+                );
+                MachineOperandView::Old(&converted)
+            } else {
+                index
+            };
+            let [start, end] = [start, end].map(|term| convert_term(T::Int32, T::Int64, term));
+            Some((
+                compare(
+                    T::Int64,
+                    CompareRelation::LessEqual,
+                    [MachineOperandView::Old(&start), index],
+                ),
+                compare(
+                    T::Int64,
+                    upper_relation,
+                    [index, MachineOperandView::Old(&end)],
+                ),
+            ))
+        }
+        _ => None,
+    };
+    let recorded_extent = if let Some(bounds) = subobject {
+        Some(bounds.width().as_const()?)
+    } else if address.base.is_local_block() || address.base.is_static_storage_block() {
+        Some(state.memory().block_size(&address.base)?.as_const()?)
+    } else {
+        None
+    };
+    let (lower, upper) = if let Some(bytes) = recorded_extent {
         let elements = bytes.checked_div(byte_width)?;
         if bytes % byte_width != 0 || elements > i32::MAX as u32 {
             return None;
@@ -1665,7 +1707,7 @@ fn written_pointer_index_domain(
         let size = state.memory().live_heap_block_size(address)?;
         let count = size.stored_element_count(byte_width)?;
         match count.format() {
-            MachineIntegerType::Int32 if format == MachineIntegerType::Int32 => signed_bounds(
+            MachineIntegerType::Int32 => narrow_range_bounds(
                 OldMachineTerm::constant(0),
                 count
                     .operand_view()
@@ -1690,18 +1732,15 @@ fn written_pointer_index_domain(
         if range.element_width() != byte_width || inclusive && range.start_pointer() != base {
             return None;
         }
-        match (format, range.wide_bounds()) {
-            (MachineIntegerType::Int32, None) => {
-                signed_bounds(range.start().clone(), range.end().clone())?
-            }
-            (_, Some((start, end))) => written_wide_pointer_index_bounds(
+        match range.wide_bounds() {
+            None => narrow_range_bounds(range.start().clone(), range.end().clone())?,
+            Some((start, end)) => written_wide_pointer_index_bounds(
                 format,
                 index,
                 MachineOperandView::Old(start),
                 MachineOperandView::Old(end),
                 upper_relation,
             )?,
-            _ => return None,
         }
     } else {
         return None;

@@ -6996,7 +6996,8 @@ pub(in crate::kernel) fn evaluate_program_logical_or_paths(
 /// excluded here, before the condition is built: when the facts decide it
 /// the comparison is refused, and when they leave it open a refused path
 /// carrying the configuration is owed beside the comparison, whose own path
-/// keeps the facts it had.
+/// keeps the facts it had. A written proof keeps the placement condition
+/// even when the facts decide it.
 ///
 /// Only a pair whose blocks are proven distinct is examined; any other pair
 /// is already an undecided condition. Null comparisons and same-block
@@ -7008,7 +7009,7 @@ fn apply_pointer_adjacency_guard(
     left: &Address,
     right: &Address,
     facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
+    mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     apply: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
 ) -> Vec<ExpressionPath> {
@@ -7025,6 +7026,28 @@ fn apply_pointer_adjacency_guard(
         let Some(at_start) = pointer_at_object_start_condition(start) else {
             continue;
         };
+        if retains_written_statement_domains(assumptions) {
+            let requirement = match (
+                PureFactContext::decide_intrinsic_operand(at_end.producer_view()),
+                PureFactContext::decide_intrinsic_operand(at_start.producer_view()),
+            ) {
+                (Some(false), _) | (_, Some(false)) => continue,
+                (_, Some(true)) => Proposition::condition_is(at_end, false),
+                (Some(true), _) => Proposition::condition_is(at_start, false),
+                (None, None) => Proposition::Or(
+                    Box::new(Proposition::condition_is(at_end, false)),
+                    Box::new(Proposition::condition_is(at_start, false)),
+                ),
+            };
+            obligations.push(
+                ProofObligation::verification_condition(requirement)
+                    .with_context(
+                        "pointer comparison requires a result independent of object placement",
+                    )
+                    .with_statement_entry_required(true),
+            );
+            continue;
+        }
         match (
             decide_stored_with_facts(assumptions, &facts, &at_end),
             decide_stored_with_facts(assumptions, &facts, &at_start),
