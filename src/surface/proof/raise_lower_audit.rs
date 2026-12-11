@@ -2176,6 +2176,41 @@ void check(struct node* source, struct node* copy, struct node* parent) {
         crate::surface::verify_c_sources(proof, &[("packed.c", c)]).unwrap();
     }
 
+    #[test]
+    fn a_loaded_member_address_raises_with_its_cast_layout() {
+        let source = r#"
+```c filename=loaded.c
+struct link { struct link *child; };
+struct sized { struct link link; int size; };
+void check(struct link *node, struct sized *other) { other->size = 1; }
+```
+
+```click
+verifying "loaded.c";
+void check(struct link* node, struct sized* other) {
+    views node->child;
+    views ((node->child as (uint8 *)) as (struct sized *))->size;
+    owns other->size;
+    requires node->child != 0;
+    requires other != 0;
+    requires &((node->child as (uint8 *)) as (struct sized *))->size != &other->size;
+    ensures other->size == 1;
+} by {
+    have &((node->child as (uint8 *)) as (struct sized *))->size != &other->size by close();
+    step_until(function.exit);
+    close();
+}
+```
+"#;
+        let records = round_trip_records("loaded_cast_member.md", source);
+        let comparison = records
+            .iter()
+            .find(|row| row[2] == "condition:PointerEqual" && row[6].contains("&other->size"))
+            .expect("the loaded member address was compared");
+        assert_eq!(comparison[0], "same", "{comparison:#?}");
+        assert!(comparison[7].contains("struct sized"), "{comparison:#?}");
+    }
+
     /// Each fact's outcome and the text it raised to.
     fn raised_round_trips(name: &str, text: &str) -> Vec<(String, String)> {
         round_trip_field(name, text, 7)

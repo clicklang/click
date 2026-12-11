@@ -15,8 +15,17 @@ pub(super) fn evaluate(
         budget,
     )? {
         let context = assumptions_with_path_context(assumptions, &base.facts, &base.obligations);
-        let expression =
-            SpecExpression::ProgramExpression(address.program_expression(base.value.into_native()));
+        let base_value = base.value.into_native();
+        let member_cast = address.source.member_cast.as_ref().filter(|_| {
+            let ProgramValue::Pointer(pointer) = &base_value else {
+                return false;
+            };
+            // The provenance then names the original, undisplaced load.
+            pointer.address() == pointer.provenance()
+                && matches!(pointer.address().base, AddressBase::Load(_))
+                && matches!(pointer.address().offset.view(), OffsetView::Constant(0))
+        });
+        let expression = SpecExpression::ProgramExpression(address.program_expression(base_value));
         for path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
             scope,
             &expression,
@@ -33,8 +42,20 @@ pub(super) fn evaluate(
             ) else {
                 continue;
             };
+            let value = match (member_cast, path.value) {
+                (Some(cast), SpecValue::Native(ProgramValue::Pointer(pointer))) => {
+                    ProgramValue::Pointer(pointer.with_member_cast(cast)).into()
+                }
+                (Some(cast), SpecValue::Shared(root)) => match root.pointer_payload() {
+                    Some(pointer) => root
+                        .with_pointer_payload(pointer.with_member_cast(cast))
+                        .into(),
+                    None => root.into(),
+                },
+                (_, value) => value,
+            };
             result.push(SpecExpressionPath {
-                value: path.value,
+                value,
                 facts,
                 obligations,
             });

@@ -4221,28 +4221,37 @@ pub enum ProgramExpression {
     },
 }
 
-/// Optional source origin attached to a typed load. Two expressions that
+/// Optional source origin attached to a typed place. Two expressions that
 /// differ only in this metadata remain equal in kernel collections and caches.
-#[derive(Clone, Debug)]
-pub struct ExpressionLoadSource(Option<Arc<LoadSourceId>>);
+#[derive(Clone, Debug, Default)]
+pub struct ExpressionLoadSource {
+    load: Option<Arc<LoadSourceId>>,
+    pub(crate) member_cast: Option<Arc<MemberCastSpelling>>,
+}
+
+/// The record layout selected by a written member base cast through bytes.
+/// This supplies a field name to raising and proves no access authority.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct MemberCastSpelling {
+    pub(crate) tag: Arc<str>,
+    pub(crate) size: Option<u32>,
+    pub(crate) character_view: ProgramType,
+}
 
 impl ExpressionLoadSource {
     pub(crate) fn none() -> Self {
-        Self(None)
+        Self::default()
     }
 
     pub(crate) fn new(source: LoadSourceId) -> Self {
-        Self(Some(Arc::new(source)))
+        Self {
+            load: Some(Arc::new(source)),
+            member_cast: None,
+        }
     }
 
     pub(crate) fn as_ref(&self) -> Option<&LoadSourceId> {
-        self.0.as_deref()
-    }
-}
-
-impl Default for ExpressionLoadSource {
-    fn default() -> Self {
-        Self::none()
+        self.load.as_deref()
     }
 }
 
