@@ -63,7 +63,11 @@ pub(crate) fn clear_arithmetic_comparison_cache() {
 fn collect_machine_carriers(machine: &SharedMachineIntegerTerm, variables: &mut CarrierVariables) {
     // A captured Click call carries its arguments as its compatibility word
     // would; walk them without building that word.
-    if let Some(application) = machine.captured_machine_application() {
+    if let Some(application) = machine.captured_machine_application().or_else(|| {
+        machine
+            .shared_operand()
+            .and_then(observed_machine_application)
+    }) {
         if variables.visit() {
             collect_argument_list_carriers(application.arguments(), variables);
         }
@@ -72,6 +76,16 @@ fn collect_machine_carriers(machine: &SharedMachineIntegerTerm, variables: &mut 
     // Integer and Boolean conversion roots are walked as stored, like the
     // same conversions below a shared root.
     collect_machine_operand_carriers(machine.operand_view_preserving_casts(), variables);
+}
+
+/// The captured Click call an observation leaf reads, when it holds one.
+fn observed_machine_application(leaf: &KernelTerm) -> Option<&SharedPureApplication> {
+    match leaf.node() {
+        KernelTermNode::MachineObservationInput { observation, .. } => {
+            observation.captured_machine_application()
+        }
+        _ => None,
+    }
 }
 
 fn collect_machine_operand_carriers(
@@ -126,6 +140,11 @@ fn collect_machine_operand_carriers(
                 }
                 node if let Some((_, slots)) = node.written_word_slots() => {
                     collect_written_call_carriers(slots, variables);
+                }
+                _ if let Some(application) = observed_machine_application(leaf) => {
+                    if variables.visit() {
+                        collect_argument_list_carriers(application.arguments(), variables);
+                    }
                 }
                 _ => {
                     if let Some(word) = leaf.retained_machine_input() {
@@ -13113,6 +13132,70 @@ mod tests {
                 assert_eq!(carriers.pointer_terms, expected.pointer_terms);
             }
         }
+    }
+
+    #[test]
+    fn observed_call_leaves_walk_their_arguments_without_a_call_word() {
+        use crate::kernel::{KernelType, MachineBinaryOp};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let [integer, other] = [1_007_470, 1_007_471].map(Variable);
+        let value = Address::symbolic(Variable(1_007_472));
+        let call = SharedMachineIntegerTerm::intern(
+            format,
+            OldMachineTerm::ClickFunctionApplication {
+                name: "observed_carrier_call".into(),
+                arguments: vec![
+                    PureFunctionArgument::Integer(IntegerTerm::var(integer).into()),
+                    PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
+                        value,
+                        ProgramType::Int32Pointer,
+                    ))),
+                ],
+                declared: crate::kernel::DeclaredResultType::int32(),
+            },
+        );
+        let application = call
+            .captured_machine_application()
+            .expect("captured call observation")
+            .clone();
+        let leaf = KernelTerm::machine_observation_leaf(format, call);
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [
+                leaf.clone(),
+                KernelTerm::variable(KernelType::Program(ProgramType::Int32), other),
+            ],
+        );
+        let [root, sum] =
+            [leaf, sum].map(|term| SharedMachineIntegerTerm::from_shared(format, term).unwrap());
+        assert!(root.captured_machine_application().is_none());
+        let walked = [None, Some(Vec::new())].map(|pointer_terms| {
+            let mut carriers = CarrierVariables::for_rewrite(false);
+            carriers.pointer_terms = pointer_terms.clone();
+            collect_machine_carriers(&root, &mut carriers);
+            (pointer_terms, carriers)
+        });
+        let mut inner = CarrierVariables::for_rewrite(false);
+        collect_machine_carriers(&sum, &mut inner);
+        assert!(!application.has_native_call_output());
+        for (pointer_terms, carriers) in walked {
+            let mut expected = CarrierVariables::for_rewrite(false);
+            expected.pointer_terms = pointer_terms;
+            collect_bitvector_carriers(application.native_call(), &mut expected);
+            assert!(carriers.integer.contains(&integer));
+            assert_eq!(carriers.program_values, expected.program_values);
+            assert_eq!(carriers.integer, expected.integer);
+            assert_eq!(carriers.algebraic, expected.algebraic);
+            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+        }
+        let mut expected = CarrierVariables::for_rewrite(false);
+        collect_bitvector_carriers(application.native_call(), &mut expected);
+        expected.program_values.insert(other);
+        assert_eq!(inner.program_values, expected.program_values);
+        assert_eq!(inner.integer, expected.integer);
+        assert_eq!(inner.algebraic, expected.algebraic);
     }
 
     #[test]
