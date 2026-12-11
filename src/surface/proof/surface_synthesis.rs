@@ -1967,7 +1967,17 @@ fn synthesize_storage_element_pointer(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<ProgramExpression> {
-    let stride = match address.offset.view() {
+    // The indexed span can start at a field or interior byte of the object.
+    let (origin, index_offset) = match address.offset.view() {
+        OffsetView::Add(base, index) if matches!(base.view(), OffsetView::Constant(_)) => {
+            (address.with_offset(base.clone()), index)
+        }
+        _ => (
+            address.with_offset(AddressOffset::constant(0)),
+            &address.offset,
+        ),
+    };
+    let stride = match index_offset.view() {
         OffsetView::Int32Scaled { byte_width, .. } | OffsetView::Int64Scaled { byte_width, .. } => {
             byte_width
         }
@@ -1981,7 +1991,6 @@ fn synthesize_storage_element_pointer(
         16 => ProgramType::UInt128Pointer,
         _ => return None,
     };
-    let origin = address.with_offset(AddressOffset::constant(0));
     let index = synthesis_element_index(address, &origin, u32::try_from(stride).ok()?)?;
     let index = contract_expression_to_program_expression(&pointer_indices::raise(
         index.operand_view(),
@@ -6960,6 +6969,12 @@ fn spelled_at_character_view(
                 view,
             )
         }
+        SyntaxTerm::CUnary {
+            operand,
+            op: CUnaryOp::PointerOffsetBytes(_),
+        } if matches!(operand.as_ref(), SyntaxTerm::RegionAllocation(_)) => {
+            synthesize_observation_operand(expression, view)
+        }
         SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(target))
             if matches!(target.as_ref(), ProgramExpression::Variable(_)) =>
         {
@@ -8029,7 +8044,32 @@ fn raise_kernel_term_dispatch(
                 raise_array_argument_pointer(expression, *element_type)
             };
             match point {
-                Some(point) => synthesize_at_read_origin(point, state, raise)?,
+                Some(point) => {
+                    // The view at a named state can select the same indexed
+                    // version as the write that introduced the array contents.
+                    let block = pointer
+                        .pointer_payload()
+                        .map(|value| value.node().address.atom());
+                    let names_version = |selected: &ExecutionState| {
+                        block.is_some_and(|block| {
+                            selected
+                                .program_point()
+                                .indexed_array_version(block)
+                                .as_ref()
+                                == Some(point)
+                        })
+                    };
+                    if names_version(state) {
+                        raise(state)?
+                    } else if let Some(entry) =
+                        SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
+                        && names_version(&entry)
+                    {
+                        SyntaxTerm::Old(Box::new(raise(&entry)?))
+                    } else {
+                        synthesize_at_read_origin(point, state, raise)?
+                    }
+                }
                 // An array read at no state is an argument of a function
                 // that reads no memory, which lowers its plain pointer
                 // argument to no state.
@@ -11131,10 +11171,13 @@ fn synthesize_spelled_point_read(
     // A by-value struct parameter's input object is read only at entry, as
     // `old(p.f)`: after the body binds its own copy, the bare name `p` names
     // the copy, whichever object the current state's locals hold.
+    // The retained input can carry the cell version from before the body copy.
     if let Some((field, ty)) =
         by_value_parameter_input_field(pointer, value_type, parameter_binding)
         && let Some(entry) = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
-        && (unchanged_at(&entry) || selects_at(&entry, ty))
+        && (version.is_cell_version_at_function_entry()
+            || unchanged_at(&entry)
+            || selects_at(&entry, ty))
     {
         return Some((SyntaxTerm::Old(Box::new(field)), ty));
     }

@@ -3121,6 +3121,40 @@ char *data(struct base *p) {
     }
 
     #[test]
+    fn a_copied_byte_range_keeps_its_destination_displacement() {
+        let records = round_trip_records(
+            "memcpy_preserves_initialization_in_copied_and_untouched_bytes.md",
+            include_str!(
+                "../../../mdtests/memcpy_preserves_initialization_in_copied_and_untouched_bytes.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same" && row[2] == "forall/implies/condition:Compare(uint8 ==)"
+            }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
+    fn a_copied_byte_range_in_an_allocation_keeps_its_byte_view() {
+        let records = round_trip_records(
+            "byte_representation_integer_bytes_as_pointer_refused.md",
+            include_str!(
+                "../../../mdtests/byte_representation_integer_bytes_as_pointer_refused.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[2] == "predicate"
+                    && row[6].starts_with("click::bytes::equal(")
+            }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn a_returned_record_fields_resource_round_trips_at_call_exit() {
         let records = round_trip_records(
             "c_produced_resource_over_returned_struct_field.md",
@@ -4681,6 +4715,21 @@ int32 fill(int32* p) {
     }
 
     #[test]
+    fn a_pure_function_array_argument_raises_through_its_current_version() {
+        let records = round_trip_records(
+            "bubble_sort3_loop_permutation.md",
+            include_str!("../../../mdtests/bubble_sort3_loop_permutation.md"),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[7].contains("permutation::count")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_tactic_output_raises_at_the_entry_of_the_call_using_it() {
         let records = round_trip_records(
             "cell.md",
@@ -5838,6 +5887,20 @@ pass
             rows.iter()
                 .all(|(outcome, raised)| *outcome == "same" && raised.contains("old(")),
             "{rows:#?}"
+        );
+    }
+
+    #[test]
+    fn a_returned_copy_names_the_by_value_input_field() {
+        let records = round_trip_records(
+            "struct_union_by_value_copy.md",
+            include_str!("../../../mdtests/struct_union_by_value_copy.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same" && row[6].contains("old(value.tag)") && row[7].contains("old(")
+            }),
+            "{records:#?}"
         );
     }
 
