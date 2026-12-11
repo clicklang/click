@@ -1670,9 +1670,13 @@ fn a_recorded_aggregate_field_is_named_without_walking_aggregate_locals() {
         for owner in 0..size {
             memory = memory.with_block(format!("local:aggregate-owner-{owner}").as_str(), 16);
             for field in 0..4 {
-                memory = memory.store(cell(owner, field), int32((1000 * owner) as u32 + field as u32));
+                memory = memory.store(
+                    cell(owner, field),
+                    int32((1000 * owner) as u32 + field as u32),
+                );
             }
-            state = state.with_aggregate_local(format!("owner{owner}"), layout.clone(), cell(owner, 0));
+            state =
+                state.with_aggregate_local(format!("owner{owner}"), layout.clone(), cell(owner, 0));
         }
         let held = memory
             .clone()
@@ -1684,7 +1688,12 @@ fn a_recorded_aggregate_field_is_named_without_walking_aggregate_locals() {
         let current = ExecutionState::new();
         let _scope = SurfaceSynthesisScope::enter();
         let (raised, work) = crate::instrumentation::measure_deterministic_work(|| {
-            raise_kernel_term(&root, ParameterBinding::default(), &current, &BTreeMap::new())
+            raise_kernel_term(
+                &root,
+                ParameterBinding::default(),
+                &current,
+                &BTreeMap::new(),
+            )
         });
         assert_eq!(
             raised.map(|raised| diagnostics::describe_contract_expression(&raised)),
@@ -1739,12 +1748,15 @@ fn a_recorded_read_is_named_without_walking_colliding_reads() {
         let mut state = ExecutionState::new();
         for owner in 0..size {
             memory = memory.with_block(format!("local:read-owner-{owner}").as_str(), 4);
-            state = state.with_aggregate_local(format!("owner{owner}"), layout.clone(), local(owner));
+            state =
+                state.with_aggregate_local(format!("owner{owner}"), layout.clone(), local(owner));
         }
         let entry = state.clone().with_memory(memory.clone());
         let at = entry.program_point();
         let reads = (0..size)
-            .map(|owner| OldMachineTerm::read_named(at.clone(), Box::new(source(owner)), LoadKind::Int32))
+            .map(|owner| {
+                OldMachineTerm::read_named(at.clone(), Box::new(source(owner)), LoadKind::Int32)
+            })
             .collect::<Vec<_>>();
         let held = reads
             .iter()
