@@ -69,7 +69,9 @@ fn collect_machine_carriers(machine: &SharedMachineIntegerTerm, variables: &mut 
         }
         return;
     }
-    collect_machine_operand_carriers(machine.operand_view(), variables);
+    // Integer and Boolean conversion roots are walked as stored, like the
+    // same conversions below a shared root.
+    collect_machine_operand_carriers(machine.operand_view_preserving_casts(), variables);
 }
 
 fn collect_machine_operand_carriers(
@@ -13052,6 +13054,53 @@ mod tests {
             assert_eq!(carriers.integer, expected.integer);
             assert_eq!(carriers.algebraic, expected.algebraic);
             assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+        }
+    }
+
+    #[test]
+    fn conversion_roots_walk_their_stored_operands_like_their_written_words() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable = Variable(1_007_460);
+        for native in [
+            OldMachineTerm::IntegerToMachine {
+                destination: format,
+                value: IntegerTerm::var(variable).into(),
+            },
+            OldMachineTerm::BoolCast {
+                to: format,
+                value: StoredConditionTerm::signed_less_equal(
+                    OldMachineTerm::constant(4),
+                    OldMachineTerm::var(variable),
+                ),
+            },
+        ] {
+            let root = KernelTermImport::default()
+                .machine_arithmetic(format, &native)
+                .unwrap();
+            let machine = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+            assert!(!root.has_machine_leaf_output());
+            let walked = [None, Some(Vec::new())].map(|pointer_terms| {
+                let mut carriers = CarrierVariables::for_rewrite(false);
+                carriers.pointer_terms = pointer_terms.clone();
+                collect_machine_carriers(&machine, &mut carriers);
+                (pointer_terms, carriers)
+            });
+            assert!(!root.has_machine_leaf_output());
+            assert!(matches!(machine.operand_view(), MachineOperandView::Old(_)));
+            for (pointer_terms, carriers) in walked {
+                let mut expected = CarrierVariables::for_rewrite(false);
+                expected.pointer_terms = pointer_terms;
+                collect_bitvector_carriers(&native, &mut expected);
+                assert!(
+                    carriers.integer.contains(&variable)
+                        || carriers.program_values.contains(&variable)
+                );
+                assert_eq!(carriers.program_values, expected.program_values);
+                assert_eq!(carriers.integer, expected.integer);
+                assert_eq!(carriers.algebraic, expected.algebraic);
+                assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+            }
         }
     }
 
