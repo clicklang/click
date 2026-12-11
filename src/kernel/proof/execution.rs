@@ -10442,7 +10442,7 @@ impl ExecutionProofCore {
         );
         let mut exhausted = false;
         let equations =
-            crate::kernel::api::algebraic_constructor_case_equations(value, &mut || {
+            crate::kernel::api::algebraic_constructor_case_equations(value, true, &mut || {
                 binders.issue().unwrap_or_else(|| {
                     exhausted = true;
                     Variable::produced(crate::kernel::Producer::AlgebraicBinder, u64::MAX)
