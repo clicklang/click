@@ -676,14 +676,9 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
                 term.node().written_word_slot(),
                 Some(WrittenWordSlot::MixedCall(_))
             );
-        let held_read = match term.integer_read_form() {
-            Some(crate::kernel::IntegerReadForm::Slot(read, _))
-                if read.is_registered_at_format(format(term)) =>
-            {
-                Some(read)
-            }
-            _ => None,
-        };
+        let held_read = term
+            .owned_integer_read()
+            .filter(|read| read.is_registered_at_format(format(term)));
         let has_load = if opaque || held_read.is_some() {
             true
         } else if matches!(term.node(), KernelTermNode::FloatConvert { .. }) {
@@ -794,7 +789,7 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
                 }
             }
             _ => held_read
-                .and_then(|read| canonical_held_read(term, read))
+                .and_then(|read| canonical_held_read(term, &read))
                 .or_else(|| rewrite_retained_leaf(term, crate::kernel::eval::canonical_term))?,
         }
         .with_machine_observation_type(format(term));
@@ -809,12 +804,7 @@ pub(in crate::kernel) fn canonical_index(
     let shared = value.shared_operand();
     // A held read is neither a literal nor a variable. The compatibility
     // operand view would open its word just to check for those two forms.
-    if shared.is_none_or(|root| {
-        !matches!(
-            root.integer_read_form(),
-            Some(crate::kernel::IntegerReadForm::Slot(..))
-        )
-    }) {
+    if shared.is_none_or(|root| root.owned_integer_read().is_none()) {
         let operand = value.operand_view();
         if operand
             .variable()

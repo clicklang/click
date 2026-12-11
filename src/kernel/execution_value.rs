@@ -920,9 +920,7 @@ impl StoredMemoryValue {
         if root.ty() != &KernelType::Program(ProgramType::Int64) {
             return None;
         }
-        let crate::kernel::IntegerReadForm::Slot(read, _) = root.integer_read_form()? else {
-            return None;
-        };
+        let read = root.owned_integer_read()?;
         let carrier = MachineIntegerType::Int64;
         if !read.is_registered_at_format(carrier) {
             return None;
@@ -932,7 +930,7 @@ impl StoredMemoryValue {
             value: StoredProgramPayload::Machine {
                 carrier,
                 written: WrittenMachineProducer::Read {
-                    read: read.clone(),
+                    read: read.into_owned(),
                     root: std::sync::OnceLock::from(Some(root.clone())),
                 },
                 output: Default::default(),
@@ -973,7 +971,7 @@ impl StoredMemoryValue {
         (source == carrier || same_wide_word).then(|| {
             Self(std::sync::Arc::new(StoredMemoryData {
                 word_output: Default::default(),
-                value: StoredProgramPayload::from_written_read(carrier, read.clone()),
+                value: StoredProgramPayload::from_written_read(carrier, read.into_owned()),
                 key: Default::default(),
                 observed: self.is_observed(),
             }))
@@ -992,29 +990,34 @@ impl StoredMemoryValue {
         self.0.value.program_type()
     }
 
-    /// Borrow the registered read this cell already holds, keeping its
-    /// selected point and load kind. Descriptors and complete pointer words
-    /// do not supply a concrete read here.
+    /// The registered read this cell already holds, keeping its selected
+    /// point and load kind. A descriptor supplies one only as an owned read
+    /// ([`KernelTerm::owned_integer_read`]); complete pointer words do not.
     pub(in crate::kernel) fn exact_written_read(
         &self,
-    ) -> Option<(MachineIntegerType, &WrittenMachineRead)> {
-        let (carrier, read) = self.0.value.written_machine_read().or_else(|| {
-            let root = self.0.value.root()?;
-            match root.node() {
-                KernelTermNode::ImportedScalar(input) => input.exact_machine_read(),
-                KernelTermNode::WrittenMachine(_) => {
-                    let KernelType::Program(ty) = root.ty() else {
-                        return None;
-                    };
-                    let crate::kernel::IntegerReadForm::Slot(read, _) = root.integer_read_form()?
-                    else {
-                        return None;
-                    };
-                    Some((MachineIntegerType::from_program_type(*ty)?, read))
+    ) -> Option<(MachineIntegerType, std::borrow::Cow<'_, WrittenMachineRead>)> {
+        use std::borrow::Cow;
+        let (carrier, read) = match self.0.value.written_machine_read() {
+            Some((carrier, read)) => (carrier, Cow::Borrowed(read)),
+            None => {
+                let root = self.0.value.root()?;
+                match root.node() {
+                    KernelTermNode::ImportedScalar(input) => input
+                        .exact_machine_read()
+                        .map(|(carrier, read)| (carrier, Cow::Borrowed(read)))?,
+                    KernelTermNode::WrittenMachine(_) | KernelTermNode::MemoryLoad { .. } => {
+                        let KernelType::Program(ty) = root.ty() else {
+                            return None;
+                        };
+                        (
+                            MachineIntegerType::from_program_type(*ty)?,
+                            root.owned_integer_read()?,
+                        )
+                    }
+                    _ => return None,
                 }
-                _ => None,
             }
-        })?;
+        };
         let (point, _, kind) = read.written_read_parts();
         (self.program_type() == carrier.program_type()
             && read.is_registered()

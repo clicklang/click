@@ -1431,10 +1431,7 @@ fn rewrite_shared_pointer_reads(
         |word| Some(rewrite_word(word)),
         rebuild_transported_machine_node,
         |root| {
-            let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form()
-            else {
-                return None;
-            };
+            let read = root.owned_integer_read()?;
             let KernelType::Program(ty) = root.ty() else {
                 return None;
             };
@@ -1443,7 +1440,7 @@ fn rewrite_shared_pointer_reads(
                 return None;
             }
 
-            let readback = crate::kernel::eval::written_read_observation(read);
+            let readback = crate::kernel::eval::written_read_observation(&read);
             let rewritten = rewrite_pointer(&readback.pointer);
             let address = KernelTerm::scalar_read_address(&rewritten)?;
             let selected = crate::kernel::eval::select_exact_scalar_cell(

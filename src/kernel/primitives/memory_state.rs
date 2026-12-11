@@ -2539,10 +2539,7 @@ impl<'a> RecordedInteger<'a> {
                     KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
                 ) =>
             {
-                let crate::kernel::IntegerReadForm::Slot(read, _) = root.integer_read_form()?
-                else {
-                    return None;
-                };
+                let read = root.owned_integer_read()?;
                 let (load, kind) = read.identity();
                 read.is_registered().then_some(Self::Read(load.id(), kind))
             }
@@ -2861,7 +2858,7 @@ fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) 
     };
     if let Some(root) = held.shared() {
         if root.ty() == &KernelType::Program(ProgramType::Int64)
-            && let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form()
+            && let Some(read) = root.owned_integer_read()
         {
             return read.is_registered_at_format(MachineIntegerType::Int64)
                 && (root.with_machine_observation_type(format) == *term
@@ -2883,13 +2880,7 @@ fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) 
                         RecordedInteger::from_operand(MachineOperandView::Shared(term)),
                     ) {
                         (Some(left), Some(right)) => left == right,
-                        _ if matches!(
-                            root.integer_read_form(),
-                            Some(crate::kernel::IntegerReadForm::Slot(..))
-                        ) =>
-                        {
-                            false
-                        }
+                        _ if root.owned_integer_read().is_some() => false,
                         _ => root.with_machine_observation_type(format) == *term,
                     }
                 }
@@ -3179,7 +3170,7 @@ impl LocalEnvironment {
             }
             if let Some(root) = held.shared() {
                 if root.ty() == &KernelType::Program(ProgramType::Int64)
-                    && matches!(root.integer_read_form(), Some(crate::kernel::IntegerReadForm::Slot(..)))
+                    && root.owned_integer_read().is_some()
                 {
                     return RecordedInteger::from_operand(MachineOperandView::Shared(root))
                         == Some(RecordedInteger::from(term));
@@ -3195,7 +3186,7 @@ impl LocalEnvironment {
                     return recorded == RecordedInteger::from(term);
                 }
                 matches!(operand, MachineOperandView::Shared(root)
-                    if !matches!(root.integer_read_form(), Some(crate::kernel::IntegerReadForm::Slot(..)))
+                    if root.owned_integer_read().is_none()
                     && MachineIntegerType::from_program_type(held.program_type())
                         .is_some_and(|format| KernelTermImport::default().machine(format, term) == *root))
             }

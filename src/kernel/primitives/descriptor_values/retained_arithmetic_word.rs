@@ -148,6 +148,8 @@ pub(super) fn has_written_arithmetic_children_in(
             KernelTermNode::IntegerAddress { address, .. } if address.written().is_ok() => {}
             KernelTermNode::Variable(variable)
                 if root.is_machine_variable() && !crate::kernel::is_load_variable(variable) => {}
+            // An owned UInt64 read interned as its typed descriptor.
+            KernelTermNode::MemoryLoad { .. } if root.owned_integer_read().is_some() => {}
             node if node.exact_written_call_key().is_some() => {}
             KernelTermNode::Call { .. } if root.exact_written_scalar_atom().is_some() => {}
             node => match node.written_word_slot() {
@@ -517,9 +519,12 @@ mod tests {
         assert_eq!(operand.integer_address(), Some(cell.shared()));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let _ = KernelTermExport::machine(&unowned).unwrap();
+        // Exporting the descriptor interns its load, but no read site built
+        // it: the read stays unowned.
+        let exported = KernelTermExport::machine(&unowned).unwrap();
         let exports = KernelTermExport::machine_export_count();
         assert!(RetainedUInt64::from_written_operator(operation(unowned)).is_err());
+        assert!(matches!(exported, OldMachineTerm::MemoryLoad(..)));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

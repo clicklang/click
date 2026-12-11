@@ -296,10 +296,7 @@ impl Comparison {
                     }
                 }
             }
-            let registered_read = |operand: Operand<'_>| {
-                matches!(operand, Operand::Shared(root)
-                    if matches!(root.integer_read_form(), Some(crate::kernel::IntegerReadForm::Slot(..))))
-            };
+            let registered_read = |operand: Operand<'_>| matches!(operand, Operand::Shared(root) if root.owned_integer_read().is_some());
             if registered_read(left) || registered_read(right) {
                 let (Some(a), Some(b)) = (left.written_read_point(), right.written_read_point())
                 else {
