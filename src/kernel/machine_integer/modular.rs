@@ -11,7 +11,7 @@ use super::{Operation, comparison, representation};
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerTerm, KernelTerm,
     MachineIntegerConstant, MachineIntegerType, MachineOperandView, OldMachineTerm,
-    SharedIntegerTerm, StoredConditionTerm,
+    SharedIntegerTerm, SharedMachineIntegerTerm, StoredConditionTerm,
 };
 use num_bigint::BigInt;
 
@@ -35,12 +35,19 @@ impl Residue {
         op: Operation,
         left: Self,
         right: Self,
+        preserve_observation: bool,
     ) -> Option<Self> {
         if let (Self::Native(a), Self::Native(b)) = (&left, &right) {
             return representation::folded_operation_word(modulus, op, a.clone(), b.clone())
                 .map(Self::Native);
         }
-        let format = representation::operator_format(modulus)?;
+        let format = if preserve_observation {
+            // The proof spells the residue as unsigned arithmetic. The
+            // comparison's bit-pattern carrier uses signed 32-bit nodes.
+            modulus
+        } else {
+            representation::operator_format(modulus)?
+        };
         let retain = |value: Self| match value {
             Self::Shared(value) => value,
             Self::Native(value) => {
@@ -60,7 +67,7 @@ impl Residue {
         }
         // Narrow native constructors fold literals only, unlike the word
         // comparison constructor (which also cancels x - x).
-        let root = if format.format().bits() < 32 {
+        let root = if preserve_observation || format.format().bits() < 32 {
             KernelTerm::machine_binary_shared(format, operator, [left, right])
         } else if format == MachineIntegerType::UInt64 && op == Operation::Subtract && left == right
         {
@@ -117,67 +124,113 @@ pub(crate) fn wrapped_equality_at(
     if representation::word_bits(modulus) != Some(width) {
         return None;
     }
-    let reduce = |constant: &BigInt| -> Option<Residue> {
-        let modulo = BigInt::from(1) << width;
-        let residue = ((constant % &modulo) + &modulo) % &modulo;
-        let constant = MachineIntegerConstant::from_integer(modulus.format(), &residue)?;
-        Some(Residue::Shared(KernelTerm::machine_word(
-            modulus,
-            constant.bits(),
-        )))
-    };
-    let word = |term: &IntegerTerm, nodes: &mut usize, observed: &mut bool| {
-        fn walk(
-            term: &IntegerTerm,
-            modulus: MachineIntegerType,
-            width: u32,
-            reduce: &dyn Fn(&BigInt) -> Option<Residue>,
-            nodes: &mut usize,
-            observed: &mut bool,
-        ) -> Option<Residue> {
-            crate::instrumentation::record_deterministic_work(1);
-            *nodes += 1;
-            if *nodes > 64 {
-                return None;
-            }
-            let mut walk = |term: &IntegerTerm| walk(term, modulus, width, reduce, nodes, observed);
-            Some(match term {
-                IntegerTerm::Machine(machine) if machine.ty().format().bits() == width => {
-                    *observed = true;
-                    match machine.shared_operand() {
-                        Some(root) => Residue::Shared(root.with_machine_observation_type(modulus)),
-                        None => Residue::Native(machine.value().clone()),
-                    }
-                }
-                IntegerTerm::Constant(constant) => reduce(constant)?,
-                IntegerTerm::Negate(inner) => {
-                    let inner = walk(inner)?;
-                    Residue::operation(
-                        modulus,
-                        Operation::Subtract,
-                        reduce(&BigInt::from(0))?,
-                        inner,
-                    )?
-                }
-                _ => {
-                    let (operation, left, right) = Operation::of_exact(term)?;
-                    let left = walk(left)?;
-                    let right = walk(right)?;
-                    Residue::operation(modulus, operation, left, right)?
-                }
-            })
-        }
-        walk(term, modulus, width, &reduce, nodes, observed)
-    };
-    let (mut nodes, mut observed) = (0, false);
-    let left = word(&left, &mut nodes, &mut observed)?;
-    let right = word(&right, &mut nodes, &mut observed)?;
+    let mut projection = ResidueProjection::new(modulus, false);
+    let left = projection.word(&left)?;
+    let right = projection.word(&right)?;
     let wrapped = comparison::condition_for_operand_views(
         modulus,
         CompareRelation::Equal,
         [left.view(), right.view()],
     );
-    (observed && wrapped.producer_view().constant().is_none()).then_some(wrapped)
+    (projection.observed && wrapped.producer_view().constant().is_none()).then_some(wrapped)
+}
+
+/// The written replacement for an admitted 32-bit residue equality. A
+/// machine observation keeps its original format. An Integer expression is
+/// computed modulo 2^32 by converting its leaves before unsigned arithmetic.
+pub(crate) fn word32_rewrite_replacement(
+    condition: BooleanOperandView<'_>,
+    value: bool,
+) -> Option<(MachineIntegerType, KernelTerm)> {
+    let [_, right] = equality_operands(condition, value)?;
+    let format = MachineIntegerType::UInt32;
+    if let IntegerTerm::Machine(machine) = right.as_ref() {
+        return Some((machine.ty(), written_machine_root(machine)));
+    }
+    let mut projection = ResidueProjection::new(format, true);
+    match projection.word(&right)? {
+        Residue::Shared(root) if projection.observed => Some((format, root)),
+        _ => None,
+    }
+}
+
+fn written_machine_root(machine: &SharedMachineIntegerTerm) -> KernelTerm {
+    machine.written_root().cloned().unwrap_or_else(|| {
+        KernelTerm::retained_machine_operand(machine.ty(), MachineOperandView::Old(machine.value()))
+    })
+}
+
+struct ResidueProjection {
+    modulus: MachineIntegerType,
+    nodes: usize,
+    observed: bool,
+    preserve_observation: bool,
+}
+
+impl ResidueProjection {
+    fn new(modulus: MachineIntegerType, preserve_observation: bool) -> Self {
+        Self {
+            modulus,
+            nodes: 0,
+            observed: false,
+            preserve_observation,
+        }
+    }
+
+    fn constant(&self, constant: &BigInt) -> Option<Residue> {
+        let modulo = BigInt::from(1) << self.modulus.format().bits();
+        let residue = ((constant % &modulo) + &modulo) % &modulo;
+        let constant = MachineIntegerConstant::from_integer(self.modulus.format(), &residue)?;
+        Some(Residue::Shared(KernelTerm::machine_word(
+            self.modulus,
+            constant.bits(),
+        )))
+    }
+
+    fn word(&mut self, term: &IntegerTerm) -> Option<Residue> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.nodes += 1;
+        if self.nodes > 64 {
+            return None;
+        }
+        let modulus = self.modulus;
+        Some(match term {
+            IntegerTerm::Machine(machine)
+                if machine.ty().format().bits() == modulus.format().bits() =>
+            {
+                self.observed = true;
+                if self.preserve_observation {
+                    let source = machine.ty();
+                    let root = written_machine_root(machine);
+                    Residue::Shared(
+                        root.checking_machine_cast_preserving_sign_pairs(source, modulus),
+                    )
+                } else {
+                    match machine.shared_operand() {
+                        Some(root) => Residue::Shared(root.with_machine_observation_type(modulus)),
+                        None => Residue::Native(machine.value().clone()),
+                    }
+                }
+            }
+            IntegerTerm::Constant(constant) => self.constant(constant)?,
+            IntegerTerm::Negate(inner) => {
+                let inner = self.word(inner)?;
+                Residue::operation(
+                    modulus,
+                    Operation::Subtract,
+                    self.constant(&BigInt::from(0))?,
+                    inner,
+                    self.preserve_observation,
+                )?
+            }
+            _ => {
+                let (operation, left, right) = Operation::of_exact(term)?;
+                let left = self.word(left)?;
+                let right = self.word(right)?;
+                Residue::operation(modulus, operation, left, right, self.preserve_observation)?
+            }
+        })
+    }
 }
 
 /// Whether the bounded 32-bit residue projection applies. Admission records

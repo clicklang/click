@@ -1156,18 +1156,17 @@ evidence. Written proofs also retain assertion truth, the common allocation
 required for pointer subtraction and ordering, and the in-bounds or one-past
 range for a displacement from the base of a directly held array. This
 includes `uint64` displacements into wide ranges and `&data[i]` for separately
-allocated local arrays. A signed subtraction from the start of an array
-keeps the bounds of its resulting displacement. Advancing a pointer whose
-address already contains one exact signed index also keeps the arithmetic
-condition for its accumulated index. A checked reference keeps the
+allocated local arrays. Pointer subtraction keeps the bounds of its
+resulting displacement. A wide unsigned index must fit the signed offset
+type before negation. A chain of signed indices keeps the arithmetic
+conditions that make its accumulated index exact. A heap allocation's
+written size determines its extent even when the exact size is known.
+A null pointer's displacement must be zero. A checked reference keeps the
 obligation that its entire referent is live when the memory layout alone
 does not establish it.
 A pointer into a recorded subobject uses that subobject's extent. Comparing
 pointers into distinct objects keeps the condition that excludes comparing
 one object's one-past pointer with the start of the other.
-Other operation checks can still decide safety before emitting an obligation.
-Adding a fact can discharge those checks inline and change which written
-`by` or `requires` proofs the step accepts.
 
 The body proves that obligation at the step's pre-state, as a `have` would, and
 the step then runs with it stated. The body is one tactic call, such as
