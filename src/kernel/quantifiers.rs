@@ -526,6 +526,18 @@ pub(crate) fn note_issued_witness(number: u64) {
     WITNESS_FLOOR.with(|floor| floor.set(floor.get().max(number.saturating_add(1))));
 }
 
+/// A universal witness no earlier one of this session shares, for a value a
+/// proof names before it has a state to reserve identities in: a theorem's
+/// contract `let`. The proof's facts reserve it from then on.
+pub(crate) fn issue_witness() -> Option<Variable> {
+    let next = witness_floor();
+    if next >= crate::kernel::ExecutionBudget::UNIVERSAL_WITNESS_LIMIT {
+        return None;
+    }
+    note_issued_witness(next);
+    Some(Variable::witness(next))
+}
+
 pub(crate) fn reset_witness_floor(floor: u64) {
     WITNESS_FLOOR.with(|witnesses| witnesses.set(floor));
 }

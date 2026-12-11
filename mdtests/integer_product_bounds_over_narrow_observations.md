@@ -27,7 +27,7 @@ theorem short_product_identity(a: int16, b: int16) {
             deduce(-32768 <= to_integer(a), to_integer(a) <= 32767, -32768 <= to_integer(b), to_integer(b) <= 32767);
         }
         have to_integer(r) == to_integer(a) * to_integer(b) by {
-            deduce(0 <= to_integer(a) * to_integer(b), to_integer(a) * to_integer(b) <= 32767);
+            deduce(r == (a * b) as int16, 0 <= to_integer(a) * to_integer(b), to_integer(a) * to_integer(b) <= 32767);
         }
         close();
     }

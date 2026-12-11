@@ -284,8 +284,20 @@ impl<'a> Proof<'a> {
             crate::kernel::collect_spec_integer_variables(value, &mut ambient_variables);
         }
         ambient_variables.extend(crate::kernel::proposition_variables(&goal));
-        let facts =
-            PureFactStore::from_ordered(requires).with_reserved_variables(ambient_variables);
+        // A contract `let`'s defining fact names a fresh value, so the
+        // proof may start from it though no caller establishes it.
+        let facts = if theorem_context.let_facts.is_empty() {
+            PureFactStore::from_ordered(requires)
+        } else {
+            PureFactStore::from_ordered(
+                &requires
+                    .iter()
+                    .chain(&theorem_context.let_facts)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+        }
+        .with_reserved_variables(ambient_variables);
         let mut proof = Self {
             site: ProofStepSite::default(),
             context: Arc::new(ProofContext::Pure(PureProofContext {

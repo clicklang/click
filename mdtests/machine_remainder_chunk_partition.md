@@ -107,7 +107,7 @@ theorem consume_chunk(n: int32) {
         have 0 <= to_integer(n) by {
             apply(integer::le_transitive(0, 4, to_integer(n)));
         }
-        have 0 <= shorter by { deduce(4 <= to_integer(n)); }
+        have 0 <= shorter by { deduce(shorter == to_integer(n) - 4, 4 <= to_integer(n)); }
         apply(integer::truncation_identity(shorter, 4));
         apply(integer::nonnegative_dividend_remainder(shorter, 4));
         apply(integer::positive_divisor_remainder_upper(shorter, 4));

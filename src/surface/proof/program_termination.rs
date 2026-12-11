@@ -239,6 +239,7 @@ pub(in crate::surface) fn prove(
     let context = pure_theorems::PureTheoremContext {
         diagnostic_names: Arc::from([]),
         declaration_bindings: BTreeMap::new(),
+        let_facts: Vec::new(),
         point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
         values: ProgramValueBindings::new(),
         integer_values: Default::default(),

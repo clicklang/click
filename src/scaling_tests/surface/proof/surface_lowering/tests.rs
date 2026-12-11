@@ -24,6 +24,7 @@ fn retained_pure_citations_use_singletons_without_scanning_related_or_unrelated_
     let context = super::super::pure_theorems::PureTheoremContext {
         diagnostic_names: Default::default(),
         declaration_bindings: BTreeMap::new(),
+        let_facts: Vec::new(),
         point: point.clone(),
         values,
         integer_values: Default::default(),

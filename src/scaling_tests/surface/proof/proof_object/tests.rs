@@ -1040,6 +1040,7 @@ fn integer_equality_rewrite_builds_names_only_on_refusal_and_scales() {
         let context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_facts: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             array_refs: BTreeMap::new(),
@@ -1252,6 +1253,7 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_facts: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: ProgramValueBindings::from([
@@ -2234,6 +2236,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
         let context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_facts: Vec::new(),
             integer_values: Default::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: words

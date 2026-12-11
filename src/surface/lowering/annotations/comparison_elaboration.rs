@@ -409,9 +409,8 @@ impl Elaborator<'_> {
         body: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<SurfaceProposition> {
-        if self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
-            == Some(ClickType::Proposition)
-        {
+        let kind = self.contract_let_kind(click_type, value, typing)?;
+        if kind == ContractLetKind::Proposition {
             let substituted = substitute_contract_expression(
                 body,
                 &BTreeMap::from([(name.clone(), value.clone())]),
@@ -419,16 +418,69 @@ impl Elaborator<'_> {
             .ok()?;
             return self.elaborate_proposition_value(&substituted, typing);
         }
-        let (bound, declared) = if click_type == Some(&ClickType::Integer)
-            || (click_type.is_none() && self.contract_expression_is_integer(value, typing))
-        {
-            (
+        let (bound, declared) = match kind {
+            ContractLetKind::Integer => (
                 crate::surface::SurfaceLetValue::Integer(
                     self.integer_surface_term(value.clone(), typing),
                 ),
                 ClickType::Integer,
-            )
-        } else if matches!(click_type, Some(ClickType::Algebraic(_)))
+            ),
+            ContractLetKind::Algebraic(declared) => (
+                crate::surface::SurfaceLetValue::Algebraic(
+                    self.algebraic_surface_term(value.clone(), typing),
+                ),
+                declared,
+            ),
+            ContractLetKind::Native(declared) => {
+                // Lowering lowers the value as a C value, which refuses a
+                // sequence value.
+                if let Some(message) = native_value_refusal(value) {
+                    return Some(SurfaceProposition::Refused {
+                        message: message.to_string(),
+                    });
+                }
+                let declared = declared?;
+                (
+                    crate::surface::SurfaceLetValue::Native {
+                        term: self.native_operand(value, typing)?,
+                        click_type: click_type.cloned(),
+                    },
+                    declared,
+                )
+            }
+            ContractLetKind::Proposition => unreachable!("handled above"),
+        };
+        let body =
+            self.elaborate_proposition_value(body, &typing.with_declared(name.clone(), declared))?;
+        Some(SurfaceProposition::Let {
+            name: name.clone(),
+            value: bound,
+            body: Box::new(body),
+        })
+    }
+
+    /// How a `let name = value` binds its value, as lowering reads it: a
+    /// `Prop` value is substituted; an Integer, algebraic or native value is
+    /// bound at its type. `None` for a non-native value whose type is not
+    /// known here.
+    pub(super) fn contract_let_kind(
+        &self,
+        click_type: Option<&ClickType>,
+        value: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ContractLetKind> {
+        if click_type == Some(&ClickType::Proposition)
+            || self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                == Some(ClickType::Proposition)
+        {
+            return Some(ContractLetKind::Proposition);
+        }
+        if click_type == Some(&ClickType::Integer)
+            || (click_type.is_none() && self.contract_expression_is_integer(value, typing))
+        {
+            return Some(ContractLetKind::Integer);
+        }
+        if matches!(click_type, Some(ClickType::Algebraic(_)))
             || contract_expression_is_algebraic(
                 value,
                 self.definitions.functions,
@@ -442,38 +494,11 @@ impl Elaborator<'_> {
                     .contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
                     .filter(|declared| matches!(declared, ClickType::Algebraic(_)))?,
             };
-            (
-                crate::surface::SurfaceLetValue::Algebraic(
-                    self.algebraic_surface_term(value.clone(), typing),
-                ),
-                declared,
-            )
-        } else {
-            // Lowering lowers the value as a C value, which refuses a
-            // sequence value.
-            if let Some(message) = native_value_refusal(value) {
-                return Some(SurfaceProposition::Refused {
-                    message: message.to_string(),
-                });
-            }
-            let declared = click_type.cloned().or_else(|| {
-                self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
-            })?;
-            (
-                crate::surface::SurfaceLetValue::Native {
-                    term: self.native_operand(value, typing)?,
-                    click_type: click_type.cloned(),
-                },
-                declared,
-            )
-        };
-        let body =
-            self.elaborate_proposition_value(body, &typing.with_declared(name.clone(), declared))?;
-        Some(SurfaceProposition::Let {
-            name: name.clone(),
-            value: bound,
-            body: Box::new(body),
-        })
+            return Some(ContractLetKind::Algebraic(declared));
+        }
+        Some(ContractLetKind::Native(click_type.cloned().or_else(|| {
+            self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+        })))
     }
 
     /// The slice type of a comparison operand that reads a program slice,
@@ -6760,4 +6785,14 @@ fn layout_result_read(layout: &SourceExecutionLayout, term: &SyntaxTerm) -> Opti
             Err(message) => SurfaceTerm::Refused { message },
         },
     )
+}
+
+/// How a contract `let` binds its value; see `Elaborator::contract_let_kind`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) enum ContractLetKind {
+    Proposition,
+    Integer,
+    Algebraic(ClickType),
+    /// A native value, at its declared or inferred type when known.
+    Native(Option<ClickType>),
 }
