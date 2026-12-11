@@ -1638,8 +1638,14 @@ fn synthesize_local_array_element_address(
         .array_objects_with_slot_in(&address.base)
         .try_into()
         .ok()?;
-    let index =
-        address.shared_element_index_from_base_with_width(slot, element_type.byte_width())?;
+    let width = element_type.byte_width();
+    let index = if address.base.is_static_storage_block() {
+        synthesis_element_index(address, slot, width)?
+    } else {
+        pointer_indices::SourceIndex::Shared(
+            address.shared_element_index_from_base_with_width(slot, width)?,
+        )
+    };
     let index = contract_expression_to_program_expression(&pointer_indices::raise(
         index.operand_view(),
         parameter_binding,
@@ -5304,6 +5310,20 @@ fn synthesize_surface_atomic_proposition(
             }
         }
     }
+    if wide_equality && !unsigned_equality {
+        // A signed conditional keeps its interpretation when its neighbor's
+        // declared type is unsigned. An explicit cast ties the spelling to
+        // the comparison's signed operands.
+        for (term, neighbor) in [(left, &mut surface_right), (right, &mut surface_left)] {
+            if matches!(term, OldMachineTerm::If { .. })
+                && wide_operand_sign(term, parameter_binding, state) == WideOperandSign::Signed
+                && spelled_declared_type(neighbor, parameter_binding, state)
+                    == Some(ProgramType::UInt64)
+            {
+                *neighbor = synthesize_observation_operand(neighbor.clone(), ProgramType::Int64)?;
+            }
+        }
+    }
     // A comparison with an arithmetic operand reads as exact Integer
     // arithmetic of its observations (`docs/reference/language/index.md`). A 64-bit
     // comparison raised without observation keeps its C meaning written with
@@ -6128,31 +6148,47 @@ fn synthesize_pointer_equality_proposition(
     }
 
     let [left, right] = match pair {
-        PointerEquality::Address(pair) => operands(pair, |address| {
-            if let Some(result) = function_result_pointer_name(|pointer| {
-                pointer.address().shared().syntax_equal(address)
-            }) {
-                return Some(result);
-            }
-            // A null test or reflexive address comparison can use the
-            // stored word even when no source name holds the pointer.
-            if let Some(word) = address.integer_address_operand()
-                && (pair.contains(Address::null().shared()) || pair[0].syntax_equal(&pair[1]))
-            {
-                return raise_integer_address_pointer(
-                    word,
+        PointerEquality::Address(pair) => {
+            let mut raised = operands(pair, |address| {
+                if let Some(result) = function_result_pointer_name(|pointer| {
+                    pointer.address().shared().syntax_equal(address)
+                }) {
+                    return Some(result);
+                }
+                // A null test or reflexive address comparison can use the
+                // stored word even when no source name holds the pointer.
+                if let Some(word) = address.integer_address_operand()
+                    && (pair.contains(Address::null().shared()) || pair[0].syntax_equal(&pair[1]))
+                {
+                    return raise_integer_address_pointer(
+                        word,
+                        parameter_binding,
+                        state,
+                        bound_variables,
+                    );
+                }
+                synthesize_surface_pointer_expression(
+                    &address.export().ok()?,
                     parameter_binding,
                     state,
                     bound_variables,
-                );
+                )
+            })?;
+            // A heterogeneous address comparison can use the character
+            // view already supplied by one of its operands.
+            if let [Some(left), Some(right)] = raised
+                .each_ref()
+                .map(|term| address_equality_operand_type(term, parameter_binding, state))
+                && left != right
+            {
+                if left.is_character_pointer() && right.pointee_type().is_some() {
+                    raised[1] = synthesize_observation_operand(raised[1].clone(), left)?;
+                } else if right.is_character_pointer() && left.pointee_type().is_some() {
+                    raised[0] = synthesize_observation_operand(raised[0].clone(), right)?;
+                }
             }
-            synthesize_surface_pointer_expression(
-                &address.export().ok()?,
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        }),
+            Some(raised)
+        }
         PointerEquality::Offset(pair) => {
             // Each scaled offset raises as its index, so the comparison of the
             // indices is the offsets' equality only at one common stride.
@@ -6200,6 +6236,34 @@ fn synthesize_pointer_equality_proposition(
         operator,
         right,
     })
+}
+
+fn address_equality_operand_type(
+    term: &SyntaxTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<ProgramType> {
+    match term {
+        SyntaxTerm::Add(base, _) => address_equality_operand_type(base, parameter_binding, state),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, _)) => {
+            address_equality_operand_type(
+                &program_operand(base.as_ref().clone()),
+                parameter_binding,
+                state,
+            )
+        }
+        SyntaxTerm::Old(expression) | SyntaxTerm::At { expression, .. } => {
+            address_equality_operand_type(expression, parameter_binding, state)
+        }
+        SyntaxTerm::CUnary {
+            op: CUnaryOp::Cast(shape),
+            ..
+        } => Some(shape.target_type),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Cast { target_type, .. }) => {
+            Some(*target_type)
+        }
+        term => spelled_declared_type(term, parameter_binding, state),
+    }
 }
 
 fn raise_pointer_comparison(
@@ -8078,6 +8142,12 @@ fn raise_kernel_term_dispatch(
                 return Some(named);
             }
             let mut expression = recurse(operand)?;
+            if *encoding == MachineCastSpelling::UInt64FromInt64
+                && spelled_declared_type(&expression, parameter_binding, state)
+                    == Some(ProgramType::UInt64)
+            {
+                expression = synthesize_observation_operand(expression, ProgramType::Int64)?;
+            }
             if *encoding == MachineCastSpelling::Generic
                 && crate::kernel::is_narrow_widening32(*source, *destination)
             {
@@ -12136,6 +12206,12 @@ fn synthesize_surface_bitvector_unaudited(
             // Widening interprets the source word's signedness. Its name
             // alone may have a different type (e.g. zero-extending int32 x
             // after `x as uint32`). Preserve that interpretation explicitly.
+            if matches!(term, cast_term!(UInt64FromInt64, _))
+                && spelled_declared_type(&operand, parameter_binding, state)
+                    == Some(ProgramType::UInt64)
+            {
+                operand = synthesize_observation_operand(operand, ProgramType::Int64)?;
+            }
             if !matches!(term, cast_term!(UInt64FromInt64, _)) {
                 let unsigned_source = matches!(
                     term,
@@ -13363,6 +13439,18 @@ fn synthesis_element_index(
     base: &Address,
     element_width: u32,
 ) -> Option<pointer_indices::SourceIndex> {
+    // A cursor that moved back from a displaced pointer keeps both
+    // operations. Let address synthesis spell the two additions together.
+    if element_width > 0
+        && let OffsetView::Add(inner, tail) = pointer.offset.view()
+        && inner != &base.offset
+        && let OffsetView::Constant(bytes) = tail.view()
+        && bytes < 0
+        && bytes % i64::from(element_width) == 0
+        && i32::try_from(bytes / i64::from(element_width)).is_ok()
+    {
+        return None;
+    }
     if let Some(index) = pointer.shared_element_index_from_base_with_width(base, element_width) {
         return Some(pointer_indices::SourceIndex::Shared(index));
     }
@@ -13611,6 +13699,25 @@ fn named_element_pointer(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    let raise_index = |index: &pointer_indices::SourceIndex, format| {
+        let operand = index.operand_view();
+        if format == Some(MachineIntegerType::UInt64)
+            && let Some(read) = pointer_indices::raise_unsigned_wide_read(
+                operand,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        {
+            return Some(read);
+        }
+        let mut expression =
+            pointer_indices::raise(operand, parameter_binding, state, bound_variables)?;
+        if format == Some(MachineIntegerType::Int32) {
+            spell_signed_low_word_operand(operand, &mut expression);
+        }
+        Some(expression)
+    };
     let sum = |base: SyntaxTerm, index: SyntaxTerm| match (base, index) {
         (SyntaxTerm::ProgramExpression(base), index)
             if let Some(index) = contract_expression_to_program_expression(&index) =>
@@ -13662,16 +13769,14 @@ fn named_element_pointer(
                         inner => synthesize_byte_offset(inner, bytes),
                     };
                 }
-                // A constant count of elements added to a pointer that
-                // already has an index, `(p + k) + 3`.
+                // A constant displacement applied to an indexed pointer.
                 OffsetView::Constant(bytes)
-                    if bytes > 0
+                    if bytes != 0
                         && bytes % i64::from(element_width) == 0
-                        && let Ok(count) = u32::try_from(bytes / i64::from(element_width))
-                        && count <= i32::MAX as u32 =>
+                        && let Ok(count) = i32::try_from(bytes / i64::from(element_width)) =>
                 {
                     let count = SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        crate::kernel::int32(count),
+                        crate::kernel::int32(count as u32),
                     ));
                     return Some(sum(inner_pointer()?, count));
                 }
@@ -13680,12 +13785,7 @@ fn named_element_pointer(
                     if byte_width == i64::from(element_width) =>
                 {
                     let index = pointer_indices::SourceIndex::Shared(index);
-                    let index = pointer_indices::raise(
-                        index.operand_view(),
-                        parameter_binding,
-                        state,
-                        bound_variables,
-                    )?;
+                    let index = raise_index(&index, Some(MachineIntegerType::Int32))?;
                     return Some(sum(inner_pointer()?, index));
                 }
                 OffsetView::Int64Scaled {
@@ -13696,12 +13796,8 @@ fn named_element_pointer(
                     let index = pointer_indices::SourceIndex::Shared(
                         pointer_indices::source_index(&index, unsigned),
                     );
-                    let index = pointer_indices::raise(
-                        index.operand_view(),
-                        parameter_binding,
-                        state,
-                        bound_variables,
-                    )?;
+                    let format = unsigned.then_some(MachineIntegerType::UInt64);
+                    let index = raise_index(&index, format)?;
                     return Some(sum(inner_pointer()?, index));
                 }
                 _ => {}
@@ -13712,12 +13808,12 @@ fn named_element_pointer(
     if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
         return Some(SyntaxTerm::ProgramExpression(name));
     }
-    let index = pointer_indices::raise(
-        index.operand_view(),
-        parameter_binding,
-        state,
-        bound_variables,
-    )?;
+    let format = match direct_element_displacement(pointer, base).map(AddressOffset::view) {
+        Some(OffsetView::Int32Scaled { .. }) => Some(MachineIntegerType::Int32),
+        Some(OffsetView::Int64Scaled { unsigned: true, .. }) => Some(MachineIntegerType::UInt64),
+        _ => None,
+    };
+    let index = raise_index(&index, format)?;
     Some(sum(SyntaxTerm::ProgramExpression(name), index))
 }
 
@@ -13897,7 +13993,10 @@ fn synthesize_surface_pointer_in_frame(
         .as_slice()
         && (in_declared_scalar_array(pointer, *element_type)
             || (pointer.base.is_static_storage_block()
-                && matches!(pointer.offset.view(), OffsetView::Int32Scaled { .. })
+                && matches!(
+                    pointer.offset.view(),
+                    OffsetView::Int32Scaled { .. } | OffsetView::Int64Scaled { .. }
+                )
                 && SYNTHESIS_STRUCT_OWNERS.with(|slot| {
                     slot.borrow().as_ref().is_some_and(|owners| {
                         owners
@@ -15064,6 +15163,22 @@ fn synthesize_surface_pointer_expression_routes(
     // lowers to the object's address as an aggregate local does.
     if let Some(object) = prepared_parameter_place(pointer) {
         return Some(object);
+    }
+    // The returned object names its own fields in byte coordinates even
+    // when the result's scalar carrier steps by more than a byte.
+    if matches!(pointer.base, AddressBase::ExternalObject(_))
+        && let Some(bytes) = SYNTHESIS_RESULT_POINTER.with(|slot| {
+            let slot = slot.borrow();
+            let result = slot.as_ref()?;
+            let displacement = pointer.offset_from_base(result.address())?;
+            let OffsetView::Constant(bytes) = displacement.view() else {
+                return None;
+            };
+            u32::try_from(bytes).ok().filter(|bytes| *bytes != 0)
+        })
+        && let Some(result) = function_result_pointer_name(|_| true)
+    {
+        return synthesize_byte_offset(result, bytes);
     }
     if let Some(witness) = synthesize_open_witness(pointer, None, state) {
         return Some(witness);
