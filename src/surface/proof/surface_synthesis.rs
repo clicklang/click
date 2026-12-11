@@ -7771,7 +7771,32 @@ fn raise_kernel_term_dispatch(
             }
         }
         Node::MachineObservation { format, operand } => {
-            let expression = recurse(operand)?;
+            let mut expression = recurse(operand)?;
+            // A signed address distance can retain an operand declared as
+            // uint64. Cast the operand before arithmetic selects its format.
+            if *format == MachineIntegerType::Int64
+                && matches!(
+                    operand.node(),
+                    Node::MachineBinary {
+                        format: MachineIntegerType::Int64,
+                        operator: MachineBinaryOp::Add | MachineBinaryOp::Subtract,
+                        ..
+                    }
+                )
+                && let SyntaxTerm::Add(left, right) | SyntaxTerm::Subtract(left, right) =
+                    &mut expression
+            {
+                for word in [left, right] {
+                    if spelled_declared_type(word, parameter_binding, state)
+                        == Some(ProgramType::UInt64)
+                    {
+                        **word = synthesize_observation_operand(
+                            word.as_ref().clone(),
+                            ProgramType::Int64,
+                        )?;
+                    }
+                }
+            }
             // A narrow arithmetic expression reparses with C's integer
             // promotions unless a typed binding supplies its result type.
             let expression = if let Node::MachineBinary { .. } = operand.node()
@@ -13306,10 +13331,13 @@ fn synthesize_owned_array_field_element(
         return None;
     };
     let array_type = field.program_type();
-    let Some(element_type) = array_type
-        .array_element_type()
-        .filter(|element| field.array_shape().is_none() && *element == value_type)
-    else {
+    let Some((element_type, pointer_slot)) = array_type.array_element_type().and_then(|element| {
+        let pointer_slot = element.is_pointer()
+            && field.array_shape().is_none_or(|shape| shape.len() == 1)
+            && place_names_read_at(value_type, element);
+        (pointer_slot || field.array_shape().is_none() && element == value_type)
+            .then_some((element, pointer_slot))
+    }) else {
         note_reason(|| {
             "owned member element: the member is not a scalar array of the read's type".into()
         });
@@ -13321,8 +13349,17 @@ fn synthesize_owned_array_field_element(
         note_reason(|| "owned member element: the read is not element-aligned".into());
         return None;
     }
-    let index = u32::try_from(into_field / width).ok()?;
     let base = ProgramExpression::Variable(surface_local_name(name));
+    // A pointer slot is a read from the aggregate's own storage.
+    if pointer_slot {
+        let base = ProgramExpression::AddressOf(Box::new(base));
+        let bytes = u32::try_from(into_object).ok()?;
+        return Some(synthesize_typed_load(
+            SyntaxTerm::ProgramExpression(owner_field_pointer(&base, bytes)),
+            element_type,
+        ));
+    }
+    let index = u32::try_from(into_field / width).ok()?;
     let member = SyntaxTerm::Field {
         pointee_struct: None,
         base: Box::new(SyntaxTerm::ProgramExpression(base.clone())),
@@ -15163,6 +15200,25 @@ fn synthesize_surface_pointer_expression_routes(
     // lowers to the object's address as an aggregate local does.
     if let Some(object) = prepared_parameter_place(pointer) {
         return Some(object);
+    }
+    // A construction return binds its destination before the constructor
+    // runs. Its address is already available as `&result`.
+    if matches!(pointer.base, AddressBase::ExternalObject(_))
+        && let Some(destination) = state
+            .locals()
+            .aggregate_object_pointer(crate::kernel::CONTRACT_RESULT)
+        && let Some(displacement) = pointer.offset_from_base(destination)
+        && let OffsetView::Constant(bytes) = displacement.view()
+        && let Ok(bytes) = u32::try_from(bytes)
+    {
+        let base = program_operand(ProgramExpression::AddressOf(Box::new(
+            ProgramExpression::Variable(crate::kernel::CONTRACT_RESULT),
+        )));
+        return if bytes == 0 {
+            Some(base)
+        } else {
+            synthesize_byte_offset(base, bytes)
+        };
     }
     // The returned object names its own fields in byte coordinates even
     // when the result's scalar carrier steps by more than a byte.
