@@ -4960,17 +4960,25 @@ fn synthesize_surface_atomic_proposition(
     // comparison; the narrow operand is written as the source had it and
     // lowering widens it again. Against a constant the cast stays: lowering
     // decides or narrows a widened word compared with a literal, so only the
-    // one-format comparison keeps it.
+    // one-format comparison keeps it. A match also needs its explicit
+    // widening so the comparison can use both operands at one format.
     fn widened(term: &OldMachineTerm) -> Option<(&OldMachineTerm, bool)> {
-        match term {
+        let (operand, unsigned) = match term {
             cast_term!(Int64From32, value) | cast_term!(UInt64FromInt32, value) => {
-                Some((value.as_ref(), false))
+                (value.as_ref(), false)
             }
             cast_term!(Int64FromUInt32, value) | cast_term!(UInt64From32, value) => {
-                Some((value.as_ref(), true))
+                (value.as_ref(), true)
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        let is_match = match MachineOperandView::from(operand) {
+            MachineOperandView::Shared(root) => {
+                matches!(root.node(), crate::kernel::KernelTermNode::Match(_))
+            }
+            MachineOperandView::Old(term) => matches!(term, OldMachineTerm::AlgebraicMatch { .. }),
+        };
+        (!is_match).then_some((operand, unsigned))
     }
     let wide_constant =
         |term: &OldMachineTerm| term.int64_as_const().is_some() || term.uint64_as_const().is_some();

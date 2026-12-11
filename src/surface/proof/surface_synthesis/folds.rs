@@ -193,8 +193,19 @@ fn raise_parts<T>(
 ) -> Option<SyntaxTerm> {
     scope(|| {
         let [start, end, initial, body] = arguments;
-        let start = recurse(start)?;
-        let end = recurse(end)?;
+        let bound = |term| {
+            let expression = recurse(term)?;
+            // Keep a computed machine endpoint at the index's type. The
+            // range needs its endpoints typed before elaborating the body.
+            if let KernelType::Program(ty) = index.ty()
+                && crate::surface::parser::has_arithmetic_spine(&expression)
+            {
+                return synthesize_observation_operand(expression, ty);
+            }
+            Some(expression)
+        };
+        let start = bound(start)?;
+        let end = bound(end)?;
         let initial = recurse(initial)?;
         let initial = if integer_result {
             integer_typed_expression(initial)

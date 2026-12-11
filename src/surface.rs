@@ -6201,13 +6201,14 @@ impl RecordedStates {
     fn name_region_points(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
         let ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(_),
-            kind: ProgramPointKind::Exit | ProgramPointKind::Effect,
+            kind: ProgramPointKind::Entry | ProgramPointKind::Exit | ProgramPointKind::Effect,
         }) = selector
         else {
             return;
         };
-        // A point already named, such as the statement's entry when the
-        // statement made no new point, ends at a transition recorded before.
+        // An entry can own previously unnamed setup points, such as a
+        // by-value parameter copy. A point already named ends at a
+        // transition recorded before.
         if state
             .program_point_id()
             .is_none_or(|id| self.point_names.contains_key(&id))
