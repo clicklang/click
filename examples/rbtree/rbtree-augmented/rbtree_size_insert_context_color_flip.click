@@ -198,7 +198,12 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 invariant state.grand_value == old(state.grand_value);
                 invariant node == sized_context_flip_focus(state.phase, old(node));
                 invariant parent == sized_context_flip_parent(state.phase, state.outer);
-                initialize by close();
+                initialize by {
+                    reveal(sized_context_flip_running(SizedContextFlipPhase::Before(g, p, u)));
+                    reveal(sized_context_flip_focus(SizedContextFlipPhase::Before(g, p, u), old(node)));
+                    reveal(sized_context_flip_parent(SizedContextFlipPhase::Before(g, p, u), state.outer));
+                    close();
+                }
                 maintain by {
                     let iteration = statement(1).statement(0).entry;
                     match state.phase {
