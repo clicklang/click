@@ -5753,14 +5753,22 @@ fn raise_array_argument_pointer(
     expression: SyntaxTerm,
     element_type: ProgramType,
 ) -> Option<SyntaxTerm> {
-    let mut value = &expression;
+    if is_raw_pointer_load_spelling(&expression)
+        && let Some(pointer_type) = element_type.pointer_to()
+    {
+        return synthesize_raw_pointer_view(expression, pointer_type);
+    }
+    Some(expression)
+}
+
+fn is_raw_pointer_load_spelling(mut value: &SyntaxTerm) -> bool {
     while let SyntaxTerm::At { expression, .. }
     | SyntaxTerm::Old(expression)
     | SyntaxTerm::Exact(expression) = value
     {
         value = expression;
     }
-    let raw_load = matches!(
+    matches!(
         value,
         SyntaxTerm::MemoryLoad {
             value_type: ProgramType::Pointer,
@@ -5770,11 +5778,7 @@ fn raise_array_argument_pointer(
             ..
         })
     ) || matches!(value, SyntaxTerm::CUnary { op: CUnaryOp::TypedLoad(shape), .. }
-        if shape.value_type == ProgramType::Pointer);
-    if raw_load && let Some(pointer_type) = element_type.pointer_to() {
-        return synthesize_raw_pointer_view(expression, pointer_type);
-    }
-    Some(expression)
+        if shape.value_type == ProgramType::Pointer)
 }
 
 fn raise_call(
@@ -6040,11 +6044,10 @@ fn synthesize_pointer_equality_proposition(
             }) {
                 return Some(result);
             }
-            // In a null test the other operand supplies only its address.
-            // A numeric pointer's stored word can spell that address even
-            // when no source name holds the pointer value.
+            // A null test or reflexive address comparison can use the
+            // stored word even when no source name holds the pointer.
             if let Some(word) = address.integer_address_operand()
-                && pair.contains(Address::null().shared())
+                && (pair.contains(Address::null().shared()) || pair[0].syntax_equal(&pair[1]))
             {
                 return raise_integer_address_pointer(
                     word,
@@ -6844,7 +6847,14 @@ fn raise_constructor_pointer(
 ) -> Option<SyntaxTerm> {
     raise_whole_pointer(pointer, parameter_binding, state, bound_variables)
         .or_else(|| synthesize_loaded_pointer_value(pointer, parameter_binding, state))
-        .map(|expression| {
+        .and_then(|expression| {
+            // Keep a historical load's decoding and restore its int32
+            // pointer type before passing it to the constructor.
+            if pointer.program_type() == ProgramType::Int32Pointer
+                && is_raw_pointer_load_spelling(&expression)
+            {
+                return synthesize_raw_pointer_view(expression, pointer.program_type());
+            }
             // Constructors implicitly retag object pointers
             // without widening their views. A checked root view
             // is the byte view a character conversion forms
@@ -6861,12 +6871,12 @@ fn raise_constructor_pointer(
                     )),
                     operand: Box::new(operand),
                 };
-                cast(
+                Some(cast(
                     cast(expression, ProgramType::UInt8Pointer),
                     ProgramType::VoidPointer,
-                )
+                ))
             } else {
-                expression
+                Some(expression)
             }
         })
 }

@@ -1499,33 +1499,35 @@ fn rewrite_term(
         return to.clone();
     }
     // Widening a literal folds away the cast node. Recover only a
-    // matching, checked 32-to-64-bit cast of the cited constant; the
-    // replacement keeps that cast, including its signedness. Never
-    // identify a full-width literal by truncating it to 32 bits.
+    // matching 32-to-64-bit cast of the cited constant. If both casts
+    // produce the same full-width literal, keep the replacement's format.
     if from.written_word32_bits().is_some() {
-        let casts: &[fn(OldMachineTerm) -> OldMachineTerm] = match term {
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::Int64, _)) =
-                    literal_word.written_literal_bits() =>
-            {
-                &[
-                    OldMachineTerm::int64_from_32,
-                    OldMachineTerm::int64_from_uint32,
-                ]
-            }
-            literal_word
-                if let Some((crate::kernel::MachineIntegerType::UInt64, _)) =
-                    literal_word.written_literal_bits() =>
-            {
-                &[
-                    OldMachineTerm::uint64_from_32,
-                    OldMachineTerm::uint64_from_int32,
-                ]
-            }
+        use MachineIntegerType as T;
+        let casts: &[(T, fn(OldMachineTerm) -> OldMachineTerm)] = match term.written_literal_bits()
+        {
+            Some((T::Int64, _)) => &[
+                (T::Int32, OldMachineTerm::int64_from_32),
+                (T::UInt32, OldMachineTerm::int64_from_uint32),
+            ],
+            Some((T::UInt64, _)) => &[
+                (T::UInt32, OldMachineTerm::uint64_from_32),
+                (T::Int32, OldMachineTerm::uint64_from_int32),
+            ],
             _ => &[],
         };
-        for cast in casts {
-            if cast(from.clone()) == *term {
+        if !casts.is_empty() {
+            let replacement_format = match to {
+                OldMachineTerm::ClickFunctionApplication { declared, .. } => match declared.get() {
+                    Some(KernelType::Program(ty)) => T::from_program_type(*ty),
+                    _ => None,
+                },
+                _ => MachineOperandView::from(to).word_argument().0,
+            };
+            if let Some((_, cast)) = casts
+                .iter()
+                .filter(|(_, cast)| cast(from.clone()) == *term)
+                .min_by_key(|(source, _)| Some(*source) != replacement_format)
+            {
                 return cast(to.clone());
             }
         }
@@ -1716,10 +1718,39 @@ fn rewrite_address_goal(
     polarity: bool,
     rewrite: impl Fn(&Address) -> Address,
 ) -> Result<Proposition, AtomicRewriteRefusal> {
-    let root = KernelTerm::address_equal([
-        rewrite(left.written()?).into_shared(),
-        rewrite(right.written()?).into_shared(),
-    ]);
+    let left_point = left.written()?;
+    let right_point = right.written()?;
+    let left = rewrite(left_point);
+    let right = rewrite(right_point);
+    // Once both operands are non-null object addresses, the written
+    // comparison lowers as a numeric pointer comparison. Preserve the
+    // address-only meaning of the original null test.
+    if (left_point == &Address::null() || right_point == &Address::null())
+        && [&left, &right].into_iter().all(|address| {
+            address != &Address::null()
+                && match &address.base {
+                    AddressBase::Load(load) => load
+                        .point()
+                        .seen_memory()
+                        .memory()
+                        .known_retained_value(load.cell())
+                        .is_some_and(|value| value.program_type().is_object_pointer()),
+                    AddressBase::Concrete(_)
+                    | AddressBase::ExternalArgument
+                    | AddressBase::ExternalObject(_)
+                    | AddressBase::Heap(_)
+                    | AddressBase::AutomaticLocal { .. }
+                    | AddressBase::StaticObject { .. } => true,
+                    _ => false,
+                }
+        })
+    {
+        return Ok(Proposition::condition_is(
+            StoredConditionTerm::numeric_pointer_address_equal(&left, &right),
+            polarity,
+        ));
+    }
+    let root = KernelTerm::address_equal([left.into_shared(), right.into_shared()]);
     Ok(Proposition::condition_is(
         StoredConditionTerm::from_root(root).expect("address equality is Boolean"),
         polarity,
