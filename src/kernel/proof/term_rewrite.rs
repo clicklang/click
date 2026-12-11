@@ -12624,7 +12624,14 @@ mod tests {
         });
         for (result, (name, ty)) in results.iter().zip(declarations) {
             assert!(!result.root().unwrap().has_cached_native_argument());
-            let [local, right] = result.operand_view().pointer_addresses().unwrap();
+            let (format, relation, words) = result
+                .producer_view()
+                .comparison()
+                .expect("numeric address comparison");
+            assert_eq!(format, MachineIntegerType::Int64);
+            assert_eq!(relation, CompareRelation::Equal);
+            let [local, right] =
+                words.map(|word| word.integer_address().expect("retained pointer address"));
             assert_eq!(right.export().unwrap(), *other.address());
             let written = local.export().unwrap();
             let AddressBase::AutomaticLocal { binding, .. } = &written.base else {
@@ -15301,22 +15308,6 @@ mod pointer_integer_rewrite_tests {
             ProgramValue::Pointer(displace(&middle, 7))
         );
         assert!(rewrite.replaced_anything());
-    }
-
-    #[test]
-    fn a_reduced_object_address_comparison_preserves_numeric_meaning() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let left = Pointer::new(
-            Address::symbolic(Variable(996_025)),
-            ProgramType::UInt8Pointer,
-        );
-        let right = left
-            .clone()
-            .with_address(Address::symbolic(Variable(996_026)));
-        let expected =
-            StoredConditionTerm::numeric_pointer_address_equal(left.address(), right.address());
-        let actual = TermRewrite::empty().reduced_pointer_comparison(left, right);
-        assert_eq!(actual, expected.kernel_operand());
     }
 
     #[test]
