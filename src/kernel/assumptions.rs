@@ -42,6 +42,25 @@ impl NumericWordKey {
             .unwrap_or_else(|| Self::Compound(Self::compound(term)))
     }
 
+    /// The key of an operand in either form: a written word's own key, a
+    /// typed leaf's atom, a typed read's read atom, or a typed root's
+    /// retained storage key.
+    pub(in crate::kernel) fn of_view(operand: MachineOperandView<'_>) -> Self {
+        match operand {
+            MachineOperandView::Old(term) => Self::written(term),
+            MachineOperandView::Shared(root) => {
+                if let Some(leaf) = operand.written_leaf() {
+                    return Self::Atom(ScalarAtom::written(leaf));
+                }
+                if let Some(read) = crate::kernel::eval::written_read_operand(operand) {
+                    let (load, kind) = read.borrowed_identity();
+                    return Self::Atom(ScalarAtom::Read(load.clone(), kind));
+                }
+                Self::Compound(root.scalar_storage_key())
+            }
+        }
+    }
+
     fn compound(term: &OldMachineTerm) -> ScalarStorageKey {
         let mut hash = crate::id_hash::FingerprintHasher::default();
         term.hash(&mut hash);

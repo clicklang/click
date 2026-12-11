@@ -773,8 +773,8 @@ impl PureFactContext {
                     }
                     let [left_view, right_view] = predicate_operand_views(operands, &held);
                     if self.int32_values_known_equal_views(left_view, right_view)
-                        || super::super::super::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
-                            left, right, self,
+                        || super::super::super::reasoning::bitvector_operands_proven_equal_for_memory_resolution(
+                            left_view, right_view, self,
                         )
                     {
                         return Some(true);

@@ -202,6 +202,29 @@ impl<'a> PredicateWord<'a> {
     }
 }
 
+impl PredicateWord<'_> {
+    /// Equality decided without export: words whose comparison would reach
+    /// the `Root` fallback, where neither exact keys nor promotion ranks
+    /// decide, are not identical here.
+    pub(in crate::kernel) fn same_without_export(self, other: Self) -> bool {
+        !self.compares_by_export(other) && self == other
+    }
+
+    /// Whether comparing these two words reaches the `Root` fallback that
+    /// exports a typed root.
+    fn compares_by_export(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Root(left), Self::Root(right)) if left == right => false,
+            (Self::Root(root), word) | (word, Self::Root(root)) => {
+                !(Self::Root(root).exact_written_key().is_some()
+                    && word.exact_written_key().is_some())
+                    && Self::promotion_rank_order(root, word).is_none()
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Ord for PredicateWord<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
         match (*self, *other) {

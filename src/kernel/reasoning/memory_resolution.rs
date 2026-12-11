@@ -2266,6 +2266,274 @@ pub(in crate::kernel) fn bitvector_terms_proven_equal_for_memory_resolution(
     })
 }
 
+/// [`bitvector_terms_proven_equal_for_memory_resolution`] over operands in
+/// either form. Two written words take that routine itself. Otherwise the
+/// same rules run, in the same order, on the operand views; a written
+/// sub-operand stays written. Identity is the predicate word's, which
+/// compares exact written keys first. Only the scaled offset rule exports,
+/// because address offsets are written-native.
+pub(in crate::kernel) fn bitvector_operands_proven_equal_for_memory_resolution(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> bool {
+    use crate::kernel::MachineOperandView as V;
+    if let (V::Old(left), V::Old(right)) = (left, right) {
+        return bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions);
+    }
+    if same_operand(left, right) {
+        return true;
+    }
+    let scope = resolution_query_memo_id(assumptions);
+    let operands = scope.map(|_| [left, right].map(NumericWordKey::of_view));
+    let key = scope
+        .zip(operands.as_ref())
+        .map(|((id, bridging), operands)| {
+            ResolutionQueryKey::BitvectorEqual(id, bridging, operands.clone())
+        });
+    memoized_resolution_query(key, || {
+        bitvector_operands_equal_for_memory_resolution_unmemoized(
+            left,
+            right,
+            assumptions,
+            operands,
+        )
+    })
+}
+
+/// Predicate-word identity: equal by exact written key where both have one.
+/// A comparison neither keys nor promotion ranks decide would export a typed
+/// root; it counts as not identical (none occur in the mdtest corpus).
+fn same_operand(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> bool {
+    crate::kernel::PredicateWord::from_operand(left)
+        .same_without_export(crate::kernel::PredicateWord::from_operand(right))
+}
+
+/// The view a rule passes on where the written routine converts `&term`
+/// with `into()`: a written leaf of a typed term is read as that term.
+fn converted(operand: MachineOperandView<'_>) -> MachineOperandView<'_> {
+    match operand {
+        MachineOperandView::Old(term) => term.into(),
+        shared => shared,
+    }
+}
+
+/// The point, address and kind of a load operand: a written `MemoryLoad`,
+/// or a typed read that is not a variable.
+fn load_operand(
+    operand: MachineOperandView<'_>,
+) -> Option<(crate::kernel::SharedMemory, &Address, LoadKind)> {
+    match operand {
+        MachineOperandView::Old(OldMachineTerm::MemoryLoad(memory, pointer, kind)) => {
+            Some((memory.seen_memory(), pointer, *kind))
+        }
+        MachineOperandView::Old(_) => None,
+        shared if shared.variable().is_some() => None,
+        shared => shared
+            .written_read_parts()
+            .map(|(point, pointer, kind)| (point.seen_memory(), pointer, kind)),
+    }
+}
+
+fn bitvector_operands_equal_for_memory_resolution_unmemoized(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+    operands: Option<[NumericWordKey; 2]>,
+) -> bool {
+    use crate::kernel::MachineOperandView as V;
+    let equal = |left: V<'_>, right: V<'_>| {
+        bitvector_operands_proven_equal_for_memory_resolution(left, right, assumptions)
+    };
+    if let (Some(left), Some(right)) = (
+        crate::kernel::assumptions::exact_signed_constant_view(left, assumptions),
+        crate::kernel::assumptions::exact_signed_constant_view(right, assumptions),
+    ) {
+        return left == right;
+    }
+    if resolution_interrupted() {
+        return false;
+    }
+    let operands = operands.unwrap_or_else(|| [left, right].map(NumericWordKey::of_view));
+    let Some(_query) = ResolutionQueryGuard::enter(ResolutionQuery::BitvectorEqual(operands))
+    else {
+        return false;
+    };
+    // A load variable is its load for equality reasoning, as in the
+    // written routine.
+    let canonical_view = |operand: V<'_>| {
+        crate::kernel::eval::registered_load_origin_term_for_variable(operand.variable()?)
+    };
+    let left_view = canonical_view(left);
+    let right_view = canonical_view(right);
+    if (left_view.is_some() || right_view.is_some())
+        && equal(
+            left_view.as_ref().map_or(left, V::Old),
+            right_view.as_ref().map_or(right, V::Old),
+        )
+    {
+        return true;
+    }
+    if assumptions.int32_values_known_equal_views(left, right) {
+        return true;
+    }
+    if crate::kernel::api::atomic_loads_equal_along_memory_derivations(
+        converted(left),
+        converted(right),
+    ) {
+        return true;
+    }
+    // Address offsets are written-native: this rule exports a typed operand.
+    if assumptions.has_recorded_address_offset_equalities() {
+        let [left_word, right_word] =
+            [left, right].map(MachineOperandView::written_predicate_operand);
+        if [1, 4].into_iter().any(|byte_width| {
+            assumptions.exact_address_offset_equality_value(
+                &AddressOffset::scale_int32(left_word.clone().into_owned(), byte_width),
+                &AddressOffset::scale_int32(right_word.clone().into_owned(), byte_width),
+            ) == Some(true)
+        }) {
+            return true;
+        }
+    }
+    for (load, other, load_left) in [(left, right, true), (right, left, false)] {
+        if let Some((memory, pointer, LoadKind::Int32)) = load_operand(load)
+            && let Some(ProgramValue::Int32(value)) =
+                stored_value_at_equal_pointer(memory.memory(), pointer, assumptions)
+            && let Some(value) = value.export_written_word()
+            && !same_operand(V::Old(&value), load)
+            && (if load_left {
+                equal(V::Old(&value), other)
+            } else {
+                equal(other, V::Old(&value))
+            })
+        {
+            return true;
+        }
+    }
+    if let Some((left, right)) = operand_equality_after_additive_cancellation(left, right) {
+        return equal(left.view(), right.view());
+    }
+    let zero = OldMachineTerm::constant(0);
+    let zero = V::Old(&zero);
+    if let Some((
+        crate::kernel::MachineIntegerType::Int32,
+        crate::kernel::MachineBinaryOp::Add,
+        [base, addend],
+    )) = left.binary()
+        && ((equal(base, right) && equal(addend, zero))
+            || (equal(addend, right) && equal(base, zero)))
+    {
+        return true;
+    }
+    if let Some((
+        crate::kernel::MachineIntegerType::Int32,
+        crate::kernel::MachineBinaryOp::Add,
+        [base, addend],
+    )) = right.binary()
+        && ((equal(left, base) && equal(addend, zero))
+            || (equal(left, addend) && equal(base, zero)))
+    {
+        return true;
+    }
+    match (left.binary(), right.binary()) {
+        (
+            Some((left_format, left_op, [left_a, left_b])),
+            Some((right_format, right_op, [right_a, right_b])),
+        ) if left_format == right_format
+            && left_op == right_op
+            && matches!(
+                left_format,
+                crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32
+            )
+            && matches!(
+                left_op,
+                crate::kernel::MachineBinaryOp::Add
+                    | crate::kernel::MachineBinaryOp::Subtract
+                    | crate::kernel::MachineBinaryOp::Multiply
+            ) =>
+        {
+            equal(left_a, right_a) && equal(left_b, right_b)
+        }
+        _ if load_operand(left).is_some() && load_operand(right).is_some() => {
+            selected_read_values_equal(converted(left), converted(right), assumptions)
+        }
+        _ => false,
+    }
+}
+
+/// A side of an additive cancellation: a sub-operand of an input, or the
+/// zero of the cancelled sum's format.
+enum CancelledSide<'a> {
+    Operand(MachineOperandView<'a>),
+    Zero(OldMachineTerm),
+}
+
+impl CancelledSide<'_> {
+    fn view(&self) -> MachineOperandView<'_> {
+        match self {
+            Self::Operand(operand) => *operand,
+            Self::Zero(zero) => MachineOperandView::Old(zero),
+        }
+    }
+}
+
+/// [`bitvector_equality_after_additive_cancellation`] over operand views.
+fn operand_equality_after_additive_cancellation<'a>(
+    left: MachineOperandView<'a>,
+    right: MachineOperandView<'a>,
+) -> Option<(CancelledSide<'a>, CancelledSide<'a>)> {
+    use CancelledSide::{Operand, Zero};
+    let sum = |operand: MachineOperandView<'a>| match operand.binary() {
+        Some((format, crate::kernel::MachineBinaryOp::Add, [base, addend]))
+            if matches!(
+                format,
+                crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32
+            ) =>
+        {
+            Some((format, base, addend))
+        }
+        _ => None,
+    };
+    let zero = |format| Zero(OldMachineTerm::constant_at32(format, 0));
+    if let (
+        Some((left_format, left_base, left_addend)),
+        Some((right_format, right_base, right_addend)),
+    ) = (sum(left), sum(right))
+        && left_format == right_format
+    {
+        for ((left_kept, left_other), (right_kept, right_other)) in [
+            ((left_base, left_addend), (right_base, right_addend)),
+            ((left_base, left_addend), (right_addend, right_base)),
+            ((left_addend, left_base), (right_base, right_addend)),
+            ((left_addend, left_base), (right_addend, right_base)),
+        ] {
+            if same_operand(left_kept, right_kept) {
+                return Some((Operand(left_other), Operand(right_other)));
+            }
+        }
+    }
+    if let Some((format, base, addend)) = sum(left) {
+        if same_operand(base, right) {
+            return Some((Operand(addend), zero(format)));
+        }
+        if same_operand(addend, right) {
+            return Some((Operand(base), zero(format)));
+        }
+    }
+    if let Some((format, base, addend)) = sum(right) {
+        if same_operand(left, base) {
+            return Some((zero(format), Operand(addend)));
+        }
+        if same_operand(left, addend) {
+            return Some((zero(format), Operand(base)));
+        }
+    }
+    None
+}
+
 /// The memory-resolution value rules over retained operands. Only selected
 /// read leaves enter the native state machinery; arithmetic stays shared.
 pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
@@ -5870,3 +6138,177 @@ mod retained_wide_offset_tests {
 #[cfg(test)]
 #[path = "memory_resolution/retained_index_checks.rs"]
 mod retained_index_checks;
+
+#[cfg(test)]
+mod operand_equality_view_tests {
+    use super::*;
+    use crate::kernel::assumptions::NumericWordKey;
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelTermImport, KernelType, MachineCastSpelling,
+        MachineIntegerType as Ty, MachineOperandView as V, ProgramPoint, StoredConditionTerm,
+        binary_node,
+    };
+
+    struct Shape {
+        name: &'static str,
+        word: OldMachineTerm,
+        root: KernelTerm,
+    }
+
+    fn shapes() -> Vec<Shape> {
+        let x = OldMachineTerm::var(Variable(1_045_001));
+        let y = OldMachineTerm::var(Variable(1_045_002));
+        let pointer = Address::new("cells".into(), AddressOffset::constant(0));
+        let stored =
+            crate::kernel::intern_memory(SymbolicMemory::new().with_block("cells", 64).store(
+                pointer.clone(),
+                crate::kernel::int32(OldMachineTerm::constant(7)),
+            ));
+        let read = OldMachineTerm::memory_read(stored, pointer, LoadKind::Int32);
+        let (name, _) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
+        let import = |word: &OldMachineTerm| KernelTermImport::default().machine(Ty::Int32, word);
+        let promotion = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
+            Ty::UInt32,
+            Ty::Int32,
+            KernelTerm::variable(
+                KernelType::Program(Ty::UInt32.program_type()),
+                Variable(1_045_003),
+            ),
+        );
+        let sum = binary_node!(Int32, Add, x.clone(), y.clone());
+        let swapped = binary_node!(Int32, Add, y.clone(), x.clone());
+        vec![
+            Shape {
+                name: "read",
+                root: import(&read),
+                word: read,
+            },
+            Shape {
+                name: "load variable",
+                root: KernelTerm::variable(KernelType::Program(Ty::Int32.program_type()), name),
+                word: OldMachineTerm::var(name),
+            },
+            Shape {
+                name: "promotion",
+                word: V::Shared(&promotion)
+                    .written_predicate_operand()
+                    .into_owned(),
+                root: promotion,
+            },
+            Shape {
+                name: "sum",
+                root: import(&sum),
+                word: sum,
+            },
+            Shape {
+                name: "swapped sum",
+                root: import(&swapped),
+                word: swapped,
+            },
+            Shape {
+                name: "x",
+                root: import(&x),
+                word: x,
+            },
+        ]
+    }
+
+    /// The views routine decides every pair as the written routine decides
+    /// the written words, with either or both operands typed, under no
+    /// facts, a constant fact and an equality between words.
+    #[test]
+    fn typed_operands_resolve_equality_as_their_written_words() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let shapes = shapes();
+        let partners = [
+            OldMachineTerm::constant(7),
+            OldMachineTerm::constant(8),
+            OldMachineTerm::var(Variable(1_045_001)),
+            OldMachineTerm::var(Variable(1_045_002)),
+        ];
+        let equal = |left: &OldMachineTerm, right: &OldMachineTerm| {
+            StoredConditionTerm::machine_compare(
+                Ty::Int32,
+                CompareRelation::Equal,
+                left.clone(),
+                right.clone(),
+            )
+        };
+        let contexts = [
+            PureFactContext::new(),
+            PureFactContext::new().assume_condition_field(equal(&partners[2], &partners[0]), true),
+            PureFactContext::new()
+                .assume_condition_field(equal(&shapes[2].word, &partners[3]), true),
+            PureFactContext::new()
+                .assume_condition_field(equal(&shapes[1].word, &partners[3]), true),
+        ];
+        let mut decided = 0;
+        for (index, context) in contexts.iter().enumerate() {
+            for shape in &shapes {
+                for partner in partners
+                    .iter()
+                    .chain(shapes.iter().map(|other| &other.word))
+                {
+                    let expected = bitvector_terms_proven_equal_for_memory_resolution(
+                        &shape.word,
+                        partner,
+                        context,
+                    );
+                    for (left, right) in [
+                        (V::Shared(&shape.root), V::Old(partner)),
+                        (V::Old(partner), V::Shared(&shape.root)),
+                    ] {
+                        assert_eq!(
+                            bitvector_operands_proven_equal_for_memory_resolution(
+                                left, right, context
+                            ),
+                            expected,
+                            "context {index}: {} against {partner:?}",
+                            shape.name
+                        );
+                    }
+                    decided += usize::from(expected);
+                }
+                for other in &shapes {
+                    let expected = bitvector_terms_proven_equal_for_memory_resolution(
+                        &shape.word,
+                        &other.word,
+                        context,
+                    );
+                    let exports = KernelTermExport::machine_export_count();
+                    assert_eq!(
+                        bitvector_operands_proven_equal_for_memory_resolution(
+                            V::Shared(&shape.root),
+                            V::Shared(&other.root),
+                            context
+                        ),
+                        expected,
+                        "context {index}: typed {} against typed {}",
+                        shape.name,
+                        other.name
+                    );
+                    if shape.name == "promotion" && other.name == "promotion" {
+                        assert_eq!(KernelTermExport::machine_export_count(), exports);
+                    }
+                }
+            }
+        }
+        assert!(decided > 0);
+    }
+
+    /// The memo key of a typed operand and of its written word.
+    #[test]
+    fn typed_operand_memo_keys_match_their_written_words() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let split: Vec<_> = shapes()
+            .iter()
+            .filter(|shape| {
+                NumericWordKey::of_view(V::Shared(&shape.root))
+                    != NumericWordKey::written(&shape.word)
+            })
+            .map(|shape| shape.name)
+            .collect();
+        assert_eq!(split, Vec::<&str>::new());
+    }
+}
