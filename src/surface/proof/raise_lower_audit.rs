@@ -1674,6 +1674,44 @@ pass
         );
     }
 
+    /// A wide read held by a recorded cell raises by the holding the kernel
+    /// term keys: the C local `old` that held it, whose name is a Click
+    /// keyword and so prints qualified by its function and slot. The point
+    /// read `owner->value` that base printed came from a holding miss.
+    #[test]
+    fn a_recorded_cell_read_raises_by_the_keyword_named_local_that_held_it() {
+        let name = "execute_order_reasoning_terminates.md";
+        let fixture = crate::cli::parse_mdtest(
+            std::path::Path::new(name),
+            include_str!("../../../mdtests/execute_order_reasoning_terminates.md"),
+        )
+        .unwrap();
+        let sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>();
+        let lines = capture(|| {
+            let _ = crate::surface::verify_c_sources(
+                fixture.click_source.as_deref().unwrap(),
+                &sources,
+            );
+        });
+        let rows = lines
+            .iter()
+            .map(|line| line.trim_end_matches('\n').split('\t').collect::<Vec<_>>())
+            .filter(|fields| fields[6].starts_with("to_integer(old(owner->value) + 1) =="))
+            .collect::<Vec<_>>();
+        assert!(!rows.is_empty(), "{lines:#?}");
+        assert!(
+            rows.iter().all(|fields| fields[0] == "same"
+                && fields[7].contains(
+                    "at(statement(1).exit, \"increment_bounded_counter.c\"::increment.local(0))"
+                )),
+            "{rows:#?}"
+        );
+    }
+
     /// A volatile read of an unchanged parameter returns the parameter's own
     /// value. That value is minted at function entry, so it raises by the
     /// parameter's name rather than by the read event that observed it.

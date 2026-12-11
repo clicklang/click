@@ -8853,7 +8853,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
         for (term, expected) in [(value(3), point(1)), (value(2 * size - 1), point(size - 1))] {
             let (named, work) = crate::instrumentation::measure_deterministic_work(|| {
                 retained_states
-                    .point_naming_integer(&term)
+                    .point_naming_integer(crate::kernel::MachineOperandView::Old(&term))
                     .map(|(selector, name, _)| (selector.clone(), name.to_string()))
             });
             assert_eq!(
@@ -8865,7 +8865,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
         // A value no recorded local held has no name.
         assert!(
             retained_states
-                .point_naming_integer(&value(10 * size))
+                .point_naming_integer(crate::kernel::MachineOperandView::Old(&value(10 * size)))
                 .is_none()
         );
         // The first pointer `p` held is found by its block at its point.
@@ -8881,8 +8881,10 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
         // The value the first point stored is found by its fingerprint.
         let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {
             retained_states
-                .newest_point_holding_cell_integer(&value(6 * size))
-                .map(|(selector, _, _)| selector.clone())
+                .newest_point_holding_cell_integer(crate::kernel::MachineOperandView::Old(&value(
+                    6 * size,
+                )))
+                .map(|(selector, _)| selector.clone())
         });
         assert_eq!(cell, Some(ProgramPointSelector::from(point(0))));
         assert!(

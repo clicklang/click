@@ -5014,7 +5014,7 @@ fn recorded_cells_name_a_value_at_the_newest_point_that_held_it() {
     }
     let selected = |term: &OldMachineTerm| {
         recorded_states
-            .newest_point_holding_cell_integer(term)
+            .newest_point_holding_cell_integer(MachineOperandView::Old(term))
             .map(|(selector, _)| selector.clone())
     };
     assert_eq!(selected(&value), Some(point(3)));
@@ -15321,7 +15321,7 @@ mod variable_provenance {
             .store(heap, crate::kernel::int32(of_heap.clone()));
         let state = state.with_memory(memory);
         let field = |term: &OldMachineTerm| {
-            synthesize_local_aggregate_field(term, &state)
+            synthesize_local_aggregate_field(MachineOperandView::Old(term), &state)
                 .map(|raised| diagnostics::describe_contract_expression(&raised))
         };
         assert_eq!(field(&of_b).as_deref(), Some("record->b"));
@@ -15370,5 +15370,168 @@ mod variable_provenance {
         let recorded = recorded_holding(variable);
         let _points = SynthesisRecordedPointsScope::enter(&recorded);
         assert_eq!(raise(&leaf(variable)), None);
+    }
+}
+
+/// A wide written read is named by the holding that holds it, each found
+/// from the kernel term's own key, before its structure is spelled.
+mod wide_written_holdings {
+    use super::*;
+    use crate::kernel::{KernelTerm, KernelTermNode, LoadKind, MachineOperandView};
+
+    fn heap_cell(name: &str) -> Address {
+        Address::new(
+            AddressBase::Concrete(name.into()),
+            AddressOffset::constant(0),
+        )
+    }
+
+    /// The written read of `cell` at `state`'s point, and its wide root.
+    fn wide_read(state: &ExecutionState, cell: &Address) -> (OldMachineTerm, KernelTerm) {
+        let point = state
+            .program_point()
+            .point_for_read(cell, LoadKind::Int32)
+            .expect("the cell's read");
+        let word = crate::kernel::canonical_read_at(&point, cell, LoadKind::Int32).into_word();
+        let root = KernelTerm::written_machine_operand_view(
+            MachineIntegerType::Int32,
+            MachineOperandView::Old(&word),
+        );
+        assert!(matches!(root.node(), KernelTermNode::WrittenMachine(_)));
+        (word, root)
+    }
+
+    fn raise_at(root: &KernelTerm, state: &ExecutionState) -> Option<String> {
+        raise_kernel_term(root, ParameterBinding::default(), state, &BTreeMap::new())
+            .map(|raised| diagnostics::describe_contract_expression(&raised))
+    }
+
+    /// Function entry with `value` pointing at the argument cell, whose read
+    /// spells as `load<int32>(value)` when no holding names it.
+    fn entry_with(_block: &str) -> ExecutionState {
+        ExecutionState::new()
+            .with_local(
+                "value",
+                ProgramValue::typed_pointer(argument_cell(), ProgramType::Int32Pointer),
+            )
+            .begin_function_entry_memory()
+    }
+
+    fn argument_cell() -> Address {
+        Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0))
+    }
+
+    fn region_exit(index: usize) -> ProgramPointSelector {
+        ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind: ProgramPointKind::Exit,
+        })
+    }
+
+    /// A live local holding the read names it.
+    #[test]
+    fn a_wide_read_held_by_a_live_local_is_named_by_it() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let cell = argument_cell();
+        let state = entry_with("wide-live");
+        let (word, root) = wide_read(&state, &cell);
+        let state = state.with_local("copy", crate::kernel::int32(word));
+        assert_eq!(raise_at(&root, &state).as_deref(), Some("copy"));
+    }
+
+    /// A recorded local is found by the read's recorded-local key: the
+    /// kernel term and the word it was written from query the index with
+    /// one key, the read's load, so both routes find the same local.
+    #[test]
+    fn a_wide_read_queries_the_recorded_locals_by_its_load() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = argument_cell();
+        let state = entry_with("wide-recorded-local");
+        let (word, root) = wide_read(&state, &cell);
+        let shared = crate::kernel::recorded_integer_of(MachineOperandView::Shared(&root));
+        assert!(matches!(
+            shared,
+            Some(crate::kernel::RecordedInteger::Read(_, LoadKind::Int32))
+        ));
+        assert!(shared == crate::kernel::recorded_integer_of(MachineOperandView::Old(&word)));
+    }
+
+    /// The reference state's local holding the read names it at that state.
+    #[test]
+    fn a_wide_read_held_by_a_reference_state_local_is_named_there() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let cell = argument_cell();
+        let state = entry_with("wide-reference");
+        let (word, root) = wide_read(&state, &cell);
+        let reference = state.clone().with_local("kept", crate::kernel::int32(word));
+        let _reference = SynthesisReferenceStateScope(
+            SYNTHESIS_REFERENCE_STATE.with(|slot| slot.replace(Some((reference, region_exit(2))))),
+        );
+        assert_eq!(
+            raise_at(&root, &state).as_deref(),
+            Some("at(region(2).exit, kept)")
+        );
+    }
+
+    /// A local aggregate's field that a recorded point's memory put the read
+    /// in names it at that point, at the cell the point recorded.
+    #[test]
+    fn a_wide_read_held_in_a_recorded_aggregate_field_is_named_at_its_cell() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let cell = heap_cell("wide-aggregate-source");
+        let slot = Address::new(
+            AddressBase::Concrete("local:wide-aggregate".into()),
+            AddressOffset::constant(0),
+        );
+        let layout = crate::kernel::AggregateLayout::new(
+            8,
+            4,
+            vec![
+                crate::kernel::AggregateField::new("a", 0, ProgramType::Int32),
+                crate::kernel::AggregateField::new("b", 4, ProgramType::Int32),
+            ],
+        );
+        let entry = ExecutionState::new()
+            .with_memory(
+                SymbolicMemory::new()
+                    .with_block("wide-aggregate-source", 4)
+                    .with_block("local:wide-aggregate", 8),
+            )
+            .begin_function_entry_memory();
+        let (word, root) = wide_read(&entry, &cell);
+        let with_record = |memory: SymbolicMemory| {
+            ExecutionState::new()
+                .with_memory(memory)
+                .with_aggregate_local("record", layout.clone(), slot.clone())
+        };
+        let held = entry.memory().clone().store(
+            slot.with_offset(AddressOffset::constant(4)),
+            crate::kernel::int32(word),
+        );
+        let mut recorded = RecordedStates::new();
+        recorded.insert(region_exit(0), with_record(entry.memory().clone()));
+        recorded.insert(region_exit(1), with_record(held));
+        let _points = SynthesisRecordedPointsScope::enter(&recorded);
+        assert_eq!(
+            raise_at(&root, &with_record(SymbolicMemory::new())).as_deref(),
+            Some("at(region(1).exit, record->b)")
+        );
+    }
+
+    /// With no holding, the read is spelled as the read it is.
+    #[test]
+    fn an_unheld_wide_read_is_spelled_at_its_version_point() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let cell = argument_cell();
+        let state = entry_with("wide-unheld");
+        let (_, root) = wide_read(&state, &cell);
+        assert_eq!(
+            raise_at(&root, &state).as_deref(),
+            Some("load<int32>(value)")
+        );
     }
 }

@@ -369,7 +369,8 @@ pub(crate) use memory_state::StepResults;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::placing_kept_range;
 pub(crate) use memory_state::{
-    held_read_fingerprint, held_term_fingerprint, held_term_read_identity,
+    held_operand_fingerprint, held_operand_read_identity, held_read_fingerprint,
+    held_term_fingerprint, recorded_integer_of, value_holds_operand,
 };
 mod statement_sequence;
 pub(in crate::kernel) use memory_state::CallKeptOwnership;

@@ -2715,10 +2715,66 @@ fn held_load_key_hash((load, kind): (&Load, LoadKind)) -> Option<u64> {
     held_read_key_hash(load.point(), load.cell().shared(), kind)
 }
 
-/// The read identity of a term being raised, when it is a read.
-pub(crate) fn held_term_read_identity(term: &OldMachineTerm) -> Option<u64> {
-    let (load, kind) = MachineOperandView::Old(term).held_read_identity()?;
+/// The holding fingerprint of a machine operand in either form: the key a
+/// local, a call step and a recorded cell holding it are indexed under. A
+/// shared root is keyed from its own node, without exporting it.
+pub(crate) fn held_operand_fingerprint(operand: MachineOperandView<'_>) -> Option<u64> {
+    match operand {
+        MachineOperandView::Old(term) => Some(held_term_fingerprint(term)),
+        MachineOperandView::Shared(root) => held_kernel_term_fingerprint(root),
+    }
+}
+
+/// The read identity of an operand being raised, when it is a read.
+pub(crate) fn held_operand_read_identity(operand: MachineOperandView<'_>) -> Option<u64> {
+    let (load, kind) = operand.held_read_identity()?;
     held_load_key_hash((&load, kind))
+}
+
+/// Whether `value`, read from a cell, is the machine integer `operand`: the
+/// exact match a holding passes after its fingerprint selected it.
+/// A read is the same read when its load and kind are: a cell holding a
+/// native read and a shared read slot of that load hold one value.
+pub(crate) fn value_holds_operand(value: &ExecutionValue, operand: MachineOperandView<'_>) -> bool {
+    match operand {
+        MachineOperandView::Old(term) => value.matches_written_integer(term),
+        MachineOperandView::Shared(root) => match recorded_integer_of(operand) {
+            Some(read @ RecordedInteger::Read(..)) => {
+                recorded_value_integer(value).is_some_and(|held| held == read)
+            }
+            _ => held_value_is_kernel_integer(&StoredExecutionValue::from(value.clone()), root),
+        },
+    }
+}
+
+/// The recorded-local key of a value, as [`recorded_integer`] keys a binding.
+fn recorded_value_integer(value: &ExecutionValue) -> Option<RecordedInteger<'_>> {
+    match value {
+        ExecutionValue::Shared(root) => recorded_integer_of(MachineOperandView::Shared(root)),
+        ExecutionValue::Native(value) => recorded_integer_of(recorded_integer_operand(value)?),
+    }
+}
+
+/// The recorded-local key of a stored local's value, as
+/// [`recorded_value_integer`] keys a live value.
+fn stored_value_integer(held: &StoredExecutionValue) -> Option<RecordedInteger<'_>> {
+    match held.shared() {
+        Some(root) => recorded_integer_of(MachineOperandView::Shared(root)),
+        None => recorded_integer_of(recorded_integer_operand(held.native_payload()?)?),
+    }
+}
+
+/// The recorded-local key of an operand being raised. A shared read is keyed
+/// by its load, as a recorded native read is; a shared compound has no
+/// recorded-local key.
+pub(crate) fn recorded_integer_of(operand: MachineOperandView<'_>) -> Option<RecordedInteger<'_>> {
+    match operand {
+        MachineOperandView::Old(term) => Some(RecordedInteger::from(term)),
+        MachineOperandView::Shared(_) => RecordedInteger::from_operand(operand).or_else(|| {
+            let (load, kind) = operand.held_read_identity()?;
+            Some(RecordedInteger::Read(load.id(), kind))
+        }),
+    }
 }
 
 /// A constant-time fingerprint of a term: its root's variant and, for a
@@ -3194,6 +3250,32 @@ impl LocalEnvironment {
                         .is_some_and(|format| KernelTermImport::default().machine(format, term) == *root))
             }
         })
+    }
+
+    /// The names holding an operand being raised, from its own key: a
+    /// written word by [`names_holding_integer`](Self::names_holding_integer),
+    /// a shared read by its load identity, as a cell holding it is matched,
+    /// and any other shared term by
+    /// [`names_holding_kernel_integer`](Self::names_holding_kernel_integer).
+    pub(crate) fn names_holding_operand<'a, 't>(
+        &'a self,
+        operand: MachineOperandView<'t>,
+    ) -> Box<dyn Iterator<Item = &'a BindingName> + 'a>
+    where
+        't: 'a,
+    {
+        match operand {
+            MachineOperandView::Old(term) => Box::new(self.names_holding_integer(term)),
+            MachineOperandView::Shared(root) => match recorded_integer_of(operand) {
+                Some(read @ RecordedInteger::Read(..)) => {
+                    Box::new(self.names_holding_integer_matching(
+                        held_kernel_term_fingerprint(root),
+                        move |held| stored_value_integer(held).is_some_and(|held| held == read),
+                    ))
+                }
+                _ => Box::new(self.names_holding_kernel_integer(root)),
+            },
+        }
     }
 
     /// Name a common arithmetic value using the same indexed candidates as
