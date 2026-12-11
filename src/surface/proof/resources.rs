@@ -3133,10 +3133,26 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         claim_label,
         tactic_index,
     )?);
+    let body_active = composite_resource_body_is_active_with_assumptions(
+        definition,
+        &substitutions,
+        parameter_binding,
+        &state,
+        &state,
+        FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
+        available_pure_facts.assumptions(),
+        spec_definitions,
+    )
+    .map_err(|message| {
+        ClickError::new(format!(
+            "`{claim_label}` tactic {tactic_index}: could not select `unfold({})` body: {message}",
+            describe_resource_clause(resource)
+        ))
+    })?;
     // A witness the proof names here, `let { w: name } = unfold(...)`, is
     // written by that name in the body facts this unfold publishes.
     let mut witnesses = Vec::new();
-    if !witness_names.is_empty() {
+    if body_active || !witness_names.is_empty() {
         for witness in composite_body.witnesses() {
             let slot = witness.name();
             let Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))) =
@@ -3155,22 +3171,6 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             }
         }
     }
-    let body_active = composite_resource_body_is_active_with_assumptions(
-        definition,
-        &substitutions,
-        parameter_binding,
-        &state,
-        &state,
-        FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
-        available_pure_facts.assumptions(),
-        spec_definitions,
-    )
-    .map_err(|message| {
-        ClickError::new(format!(
-            "`{claim_label}` tactic {tactic_index}: could not select `unfold({})` body: {message}",
-            describe_resource_clause(resource)
-        ))
-    })?;
     let contained_clauses = if body_active {
         composite_body.contains()
     } else {

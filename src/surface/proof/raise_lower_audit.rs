@@ -919,6 +919,45 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    #[test]
+    fn a_call_reads_through_a_forward_declared_record_pointer() {
+        let records = round_trip_records(
+            "forward_declared_record_pointer.md",
+            r#"
+```c filename=flag.c
+struct node { int value; unsigned long word; };
+unsigned long flag(struct node *node) { return node->word & 1; }
+```
+```c filename=inspect.c
+struct node;
+unsigned long flag(struct node *node);
+unsigned long inspect(struct node *node) { return flag(node); }
+```
+```click
+verifying "flag.c";
+verifying "inspect.c";
+uint64 flag(struct node* node) {
+    views node->word;
+    ensures result == (node->word & 1u64);
+}
+uint64 inspect(struct node* node) {
+    views node->word;
+    ensures result == (node->word & 1u64);
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        let fact = records
+            .iter()
+            .find(|row| row[4] == "step" && row[6].contains("call(flag, 0).result"));
+        let fact = fact.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(fact[0], "same", "{fact:#?}");
+        assert!(fact[7].contains("byte_offset(node, 8)"), "{fact:#?}");
+    }
+
     /// A checked read of a caller's struct field the path leaves unchanged
     /// reads the cell at its function-entry version; it raises as the field
     /// read at entry.
@@ -2551,6 +2590,40 @@ struct node* list_next(struct node* node) {
                 .all(|fields| fields[0] == "same" && fields[7].contains("as Pointer")),
             "{addresses:#?}"
         );
+    }
+
+    #[test]
+    fn a_bare_unfold_names_its_selected_witness() {
+        let c = "struct node { unsigned long word; };\nvoid inspect(struct node *p) { return; }";
+        let source = r#"verifying "inspect.c";
+resource chain(p: struct node*) {
+    if p != 0 {
+        owns *p;
+        let next: struct node* where aligned(next, 8)
+            and p->word == address(next) + (p->word & 1u64)
+            and ((p->word & ~1u64) as (struct node*)) == next;
+        owns chain(next);
+    }
+}
+void inspect(struct node* p) {
+    requires p != 0;
+    owns chain(p);
+} by {
+    unfold(chain(p));
+    have contains(chain(p), chain(chain(p).next)) by close();
+    fold(chain(p));
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("inspect.c", c)]).unwrap();
+        });
+        let containment = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|fields| fields[2] == "ResourceContains");
+        let containment = containment.unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(containment[0], "same", "{containment:#?}");
+        assert_eq!(containment[7], "contains(chain(p), chain(chain(p).next))");
     }
 
     #[test]
