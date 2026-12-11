@@ -122,4 +122,21 @@ storage representation.
   This contract uses a `uint64` byte range and covers negative lengths whose
   magnitude fits in `ssize_t`.
 
+## Public string getter
+
+```sh
+integrations/json-c/verify.sh json-c string-getter
+```
+
+For a nonnull object tagged `json_type_string`, the two proofs check
+`json_object_get_string` against the original source. Given a readable
+payload, the getter returns its starting address and preserves a view of
+all payload bytes. The [inline case](string-getter-inline.click) covers
+`len >= 0`, including empty strings. The [heap case](string-getter-heap.click)
+covers negative lengths whose magnitude fits in `ssize_t`.
+
+The non-string fallback uses `printbuf_new` and `printbuf_reset`. Both
+external contracts require `false`, so any path reaching either call would
+fail verification.
+
 [release]: https://github.com/json-c/json-c/tree/05180c1fa385eb39274cf0a17223da1b82832773
