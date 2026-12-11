@@ -7048,6 +7048,7 @@ impl AnnotationLowerer<'_> {
                 value_type:
                     ProgramType::Int32Array(_)
                     | ProgramType::UInt32Array(_)
+                    | ProgramType::Int8Array(_)
                     | ProgramType::UInt8Array(_)
                     | ProgramType::Int128Array(_)
                     | ProgramType::Int64Array(_)
@@ -8374,6 +8375,7 @@ impl AnnotationLowerer<'_> {
                 ProgramExpression::TypedLoad {
                     value_type: ProgramType::Int32Array(_)
                         | ProgramType::UInt32Array(_)
+                        | ProgramType::Int8Array(_)
                         | ProgramType::UInt8Array(_)
                         | ProgramType::Int128Array(_)
                         | ProgramType::Int64Array(_)
@@ -8659,6 +8661,7 @@ impl AnnotationLowerer<'_> {
                 value_type:
                     ProgramType::Int32Array(_)
                     | ProgramType::UInt32Array(_)
+                    | ProgramType::Int8Array(_)
                     | ProgramType::UInt8Array(_)
                     | ProgramType::Int128Array(_)
                     | ProgramType::Int64Array(_)
@@ -9060,6 +9063,7 @@ pub(super) fn aggregate_projection_root(
             value_type:
                 ProgramType::Int32Array(_)
                 | ProgramType::UInt32Array(_)
+                | ProgramType::Int8Array(_)
                 | ProgramType::UInt8Array(_)
                 | ProgramType::Int128Array(_)
                 | ProgramType::Int64Array(_)
