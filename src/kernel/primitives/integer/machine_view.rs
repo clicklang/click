@@ -1076,7 +1076,11 @@ impl<'a> MachineOperandView<'a> {
                 node => {
                     match node.written_word_slot() {
                         Some(WrittenWordSlot::Count(application, _)) => return Some(application),
-                        Some(WrittenWordSlot::Read(..)) => return None,
+                        // Neither a read nor a written cast is a count, and
+                        // neither exports its word to say so.
+                        Some(WrittenWordSlot::Read(..) | WrittenWordSlot::BoolCast(..)) => {
+                            return None;
+                        }
                         _ => {}
                     }
                     root.written_machine_input()

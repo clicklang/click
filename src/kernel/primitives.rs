@@ -12960,6 +12960,17 @@ impl ExecutionState {
         self.step_results = Some(Arc::new(results));
     }
 
+    /// This state with `value` as the running statement's call `call` result.
+    #[cfg(test)]
+    pub(crate) fn with_step_result(
+        mut self,
+        call: u32,
+        value: crate::kernel::ExecutionValue,
+    ) -> Self {
+        self.set_retained_step_result(call, value);
+        self
+    }
+
     /// The term call `call` of the running statement returned, once its call
     /// step has run.
     pub(crate) fn step_result(&self, call: u32) -> Option<&StoredExecutionValue> {

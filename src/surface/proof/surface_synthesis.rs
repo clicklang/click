@@ -5918,10 +5918,11 @@ fn raise_kernel_term_unaudited(
             | Node::MachineUnary { .. }
             | Node::MachineCast { .. }
             | Node::MachineIf { .. }
-    ) && let Some(named) =
-        synthesize_named_integer_local(state, state.locals().names_holding_kernel_integer(term))
+            | Node::WrittenMachine(_)
+            | Node::MachineObservationInput { .. }
+    ) && let Some(named) = raise_named_machine_value(term, state)
     {
-        return Some(named);
+        return named;
     }
     if let Node::MachineBinary {
         format,
@@ -5944,6 +5945,48 @@ fn raise_kernel_term_unaudited(
         });
     }
     raise_kernel_term_dispatch(term, parameter_binding, state, bound_variables)
+}
+
+/// The naming prologue every machine-integer operation and leaf passes
+/// through before its own route. `Some(raised)` means a name was selected,
+/// and `raised` is then final: `None` inside it is a refusal, never a cue to
+/// try a later route. `None` means no name applies, and the term's own
+/// provenance selects its route in `raise_kernel_term_dispatch`.
+///
+/// The order is fixed and is not a fallback chain. Each step is one keyed
+/// lookup of the current state, never a trial among candidate spellings:
+///
+/// 1. A local holding the value, from the fingerprint-indexed local table.
+///    A C name that holds the value now is how the source refers to it.
+/// 2. A call step of the running statement whose result is the value, from
+///    the fingerprint-indexed step results. Such a value names as
+///    `<call>.result`. A value in that index that cannot be spelled that way
+///    is a defect and is refused here, not handed to a later route.
+/// 3. Otherwise the leaf's own provenance selects its kind in the dispatch:
+///    a bound variable, a parameter (at function entry if reassigned), a
+///    recorded read event's region result, or the retained producer itself
+///    (a pure application raises as `f(args)`, which lowers back to it).
+fn raise_named_machine_value(
+    term: &crate::kernel::KernelTerm,
+    state: &ExecutionState,
+) -> Option<Option<SyntaxTerm>> {
+    if let Some(named) =
+        synthesize_named_integer_local(state, state.locals().names_holding_kernel_integer(term))
+    {
+        return Some(Some(named));
+    }
+    let step = state
+        .step_results
+        .as_ref()?
+        .step_holding_kernel_integer(term)?;
+    Some(call_step_result(step))
+}
+
+/// `<call>.result` for a selected call step, or a refusal: a step result has
+/// no other name.
+fn call_step_result(step: u32) -> Option<SyntaxTerm> {
+    crate::surface::diagnostics::step_result_expression(step)
+        .or_declined(|| format!("call step {step} result: no `.result` spelling"))
 }
 
 // Pointer-value equality can name full pointers even when their addresses
@@ -11109,7 +11152,7 @@ fn synthesize_surface_bitvector_unaudited(
             value.matches_written_integer(term)
         })
     {
-        return Some(result);
+        return result;
     }
     if let Some(region) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         slot.borrow()
@@ -12616,7 +12659,7 @@ fn call_result_pointer_expression(
                 .is_some_and(|held| held.address() == pointer && !held.is_wide())
         })
     {
-        return Some(expression);
+        return expression;
     }
     if let Some(expression) = SYNTHESIS_RECORDED_POINTS.with(|points| {
         points
@@ -13649,12 +13692,16 @@ fn synthesize_surface_pointer_in_frame(
 /// steps that `matches`: the state holds only that statement's calls.
 /// The call step whose result `matches` accepts, among the candidates an
 /// index bucket of the running statement's step results selected.
+///
+/// The outer `None` means no step holds the value. Once a step does, its
+/// spelling is final: a step with none is refused, not left to a later
+/// naming route.
 fn state_call_result<'s>(
     mut candidates: impl Iterator<Item = (u32, &'s crate::kernel::StoredExecutionValue)>,
     matches: impl Fn(&crate::kernel::ExecutionValue) -> bool,
-) -> Option<SyntaxTerm> {
+) -> Option<Option<SyntaxTerm>> {
     let (step, _) = candidates.find(|(_, value)| matches(value))?;
-    crate::surface::diagnostics::step_result_expression(step)
+    Some(call_step_result(step))
 }
 
 /// A pointer equality already fixes its operands' types. Preserve that type
@@ -15506,7 +15553,7 @@ fn synthesize_surface_algebraic_unaudited(
                     matches_variable,
                 )
             {
-                return Some(result);
+                return result;
             }
             if let Some(region) = SYNTHESIS_RECORDED_POINTS
                 .with(|slot| slot.borrow().as_ref()?.call_result_naming_algebraic(term))
