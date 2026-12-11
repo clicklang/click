@@ -1311,6 +1311,13 @@ Without the feature the counters compile to nothing. Counts drift by a few
 hundredths of a percent between runs, because fixtures in one harness process
 share caches that fill in thread order.
 
+The same run counts every call of a retiring route that calls
+`omt_census::count_call`, by call site, nesting included, and reports those
+calls apart from the conversion total. The report then lists the route's
+written call sites, so the callers it still has and how often the corpus
+reaches each are one report. `synthesize_surface_bitvector` is such a route
+until it is retired.
+
 ### Adding a fixture harness
 
 Every integration test file that reaches verification or expansion — the
