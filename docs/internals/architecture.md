@@ -168,7 +168,8 @@ determine the obligations. With those inputs fixed, adding known facts
 preserves the number and meaning of the obligations and how written proofs
 address them. Known facts can discharge an obligation, including by an
 inline check for a tactic with an omitted proof. An author can still
-supply a proof of that same obligation explicitly.
+supply a proof of that same obligation explicitly. When a bare step needs
+an expanded proof, its certificate uses the written obligation interface.
 
 Preparing a step can use its recorded entry conditions to construct a candidate
 successor. The verifier proves each condition at the original frontier before

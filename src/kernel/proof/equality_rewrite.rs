@@ -2562,17 +2562,18 @@ fn rewrite_atomic_proposition_by_exact_equality(
             right.with_offset(offset)
         };
         let read_rewrites = PointerReadRewrites::default();
-        let rewrite_pointer = |pointer: &Address| {
+        let rewrite_pointer_with_read_origin = |pointer: &Address| {
             if pointer == left {
-                return right.clone();
+                return (right.clone(), false);
             }
             let rewritten = rewrite_pointer_directly(pointer);
             if &rewritten != pointer {
-                return rewritten;
+                return (rewritten, false);
             }
             rewrite_through_loaded_address_base(pointer, &rewrite_pointer_directly, &read_rewrites)
-                .unwrap_or(rewritten)
+                .map_or((rewritten, false), |read| (read, true))
         };
+        let rewrite_pointer = |pointer: &Address| rewrite_pointer_with_read_origin(pointer).0;
         // A pointer equality also rewrites the subject of a load: replacing
         // the loaded pointer with its proven-equal form is exact term
         // congruence, with work bounded by the goal's size.
@@ -2645,9 +2646,29 @@ fn rewrite_atomic_proposition_by_exact_equality(
             {
                 let (left, right) = (left.export()?, right.export()?);
                 let map = |pointer: &Pointer| {
-                    pointer.map_addresses(&rewrite_pointer, |term| {
-                        rewrite_load_pointers(term, &rewrite_pointer)
-                    })
+                    // An address equality can substitute inside a read's cell.
+                    // The complete value of that read carries the same origin
+                    // in its address, provenance, and opaque bounds owner.
+                    let own_read_domain = pointer.address() == pointer.provenance()
+                        && pointer.complete_word_read_origin().is_some();
+                    let mut moved_domain = None;
+                    let mapped = pointer.map_addresses(
+                        |address| {
+                            let (replacement, moved_read) =
+                                rewrite_pointer_with_read_origin(address);
+                            if own_read_domain && moved_read && address == pointer.address() {
+                                moved_domain = Some(replacement.clone());
+                            }
+                            replacement
+                        },
+                        |term| rewrite_load_pointers(term, &rewrite_pointer),
+                    );
+                    match moved_domain {
+                        Some(domain) => mapped
+                            .with_provenance(domain.clone())
+                            .with_bounds_owner(Some(domain)),
+                        None => mapped,
+                    }
                 };
                 let (new_left, new_right) = (map(&left), map(&right));
                 if left != new_left || right != new_right {
@@ -3135,8 +3156,49 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 condition.written_machine_predicate_operands().ok_or(
                     "`rewrite` cannot substitute this native equality in the selected condition",
                 )?;
-            let rewritten_left = rewrite_term(goal_left, left, right);
-            let rewritten_right = rewrite_term(goal_right, left, right);
+            let wide_equality = matches!(
+                operator,
+                BitvectorComparisonOp::Compare(format, CompareRelation::Equal)
+                    if format.format().bits() == 64
+            );
+            let rewrite_operand = |operand: &OldMachineTerm| {
+                let rewritten = rewrite_term(operand, left, right);
+                // An unsigned widening of a substituted signed word still
+                // needs the written conversion to uint32 before it widens.
+                if wide_equality
+                    && format == MachineIntegerType::Int32
+                    && let OldMachineTerm::Cast {
+                        spelling,
+                        from: MachineIntegerType::UInt32,
+                        to: destination,
+                        value,
+                    } = &rewritten
+                    && matches!(
+                        destination,
+                        MachineIntegerType::Int64 | MachineIntegerType::UInt64
+                    )
+                    && value.as_ref() == right
+                    && &rewritten != operand
+                    && value.sign_cast32_operand().is_none()
+                    && value.written_literal_bits().is_none()
+                {
+                    OldMachineTerm::Cast {
+                        spelling: *spelling,
+                        from: MachineIntegerType::UInt32,
+                        to: *destination,
+                        value: Box::new(OldMachineTerm::Cast {
+                            spelling: MachineCastSpelling::Generic,
+                            from: MachineIntegerType::Int32,
+                            to: MachineIntegerType::UInt32,
+                            value: value.clone(),
+                        }),
+                    }
+                } else {
+                    rewritten
+                }
+            };
+            let rewritten_left = rewrite_operand(goal_left);
+            let rewritten_right = rewrite_operand(goal_right);
             let condition = if let BitvectorComparisonOp::Compare(
                 format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
                 CompareRelation::Equal,

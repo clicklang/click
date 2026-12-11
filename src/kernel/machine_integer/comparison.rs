@@ -1431,12 +1431,17 @@ impl NativeComparisonView<'_> {
 
     pub(crate) fn canonical_condition(&self) -> Option<(StoredConditionTerm, bool)> {
         self.canonical_atom_condition().or_else(|| {
-            representation::comparison(
-                self.format,
-                self.relation,
-                self.operands[0].boxed_value().clone(),
-                self.operands[1].boxed_value().clone(),
-            )
+            Some((
+                StoredConditionTerm::machine_compare_views(
+                    self.format,
+                    self.machine_relation(),
+                    [
+                        self.operands[0].operand_view(),
+                        self.operands[1].operand_view(),
+                    ],
+                ),
+                self.relation != Relation::NotEqual,
+            ))
         })
     }
 }
@@ -3217,6 +3222,73 @@ mod scalar_atom_comparison_tests {
                 assert_eq!(
                     logical,
                     stored_logical_comparison(format, relation, written, false),
+                    "{format:?} {relation:?}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod canonical_condition_tests {
+    use super::*;
+    use crate::kernel::{
+        KernelTermExport, KernelTermImport, MachineBinaryOp, Variable, VerificationSession,
+    };
+
+    /// A native comparison of a typed operation builds the condition its
+    /// written word builds, from the roots, without exporting the word.
+    #[test]
+    fn a_typed_operation_builds_its_written_native_comparison() {
+        let _session = VerificationSession::enter();
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let one = KernelTerm::written_machine_literal(format, 1)
+                .retained_machine_leaf()
+                .expect("literal word");
+            let sum = OldMachineTerm::written_binary(
+                format,
+                MachineBinaryOp::Add,
+                OldMachineTerm::var(Variable(1_033_001)),
+                one,
+            );
+            let root = KernelTermImport::for_exact_field_inputs().machine(format, &sum);
+            let observation =
+                SharedMachineIntegerTerm::arithmetic_observation(format, root).expect("typed sum");
+            for relation in [
+                Relation::Less,
+                Relation::LessEqual,
+                Relation::Equal,
+                Relation::NotEqual,
+            ] {
+                let seven = || {
+                    ComparisonOperand::literal_at(format, &num_bigint::BigInt::from(7))
+                        .expect("literal")
+                };
+                let typed = NativeComparisonView {
+                    format,
+                    relation,
+                    operands: [ComparisonOperand::Observation(observation.clone()), seven()],
+                };
+                let written = NativeComparisonView {
+                    format,
+                    relation,
+                    operands: [ComparisonOperand::Owned(sum.clone()), seven()],
+                };
+                let exports = KernelTermExport::machine_export_count();
+                let condition = typed.canonical_condition();
+                assert_eq!(
+                    KernelTermExport::machine_export_count(),
+                    exports,
+                    "{format:?} {relation:?}"
+                );
+                assert_eq!(
+                    condition,
+                    written.canonical_condition(),
                     "{format:?} {relation:?}"
                 );
             }

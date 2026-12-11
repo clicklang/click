@@ -363,6 +363,7 @@ pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
 pub(crate) use memory_state::RecordedInteger;
+pub(crate) use memory_state::StepResults;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::placing_kept_range;
 pub(crate) use memory_state::{held_read_fingerprint, held_term_fingerprint};
@@ -12328,7 +12329,7 @@ pub struct ExecutionState {
     /// call step sets one, the rest of the statement reads it, and the
     /// statement's end drops what it read. `None` is the canonical state at
     /// every statement boundary.
-    pub(crate) step_results: Option<Arc<PersistentMap<u32, StoredExecutionValue>>>,
+    pub(crate) step_results: Option<Arc<StepResults>>,
     /// Anonymous aggregate storage created by expression steps, keyed by producer.
     pub(crate) aggregate_step_objects: crate::persistent::PersistentMap<u32, Address>,
     /// Literal values of this frame. Objects themselves have static storage duration.
@@ -12882,7 +12883,7 @@ impl ExecutionState {
         self.mint_log.origins.insert(variable, Arc::new(moved));
     }
 
-    /// Records the field a fold built from this constructor. This is
+    /// Records the field a fold built or a loop binder rebound. This is
     /// spelling provenance and never contributes ownership or facts.
     pub(crate) fn record_folded_constructor(
         &mut self,

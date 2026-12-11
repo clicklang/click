@@ -89,8 +89,8 @@ pub(in crate::surface) struct OpenObligationProbe {
     pub(in crate::surface) refusals: Vec<ClickError>,
     /// A lowering refusal which has no requirement for the planner to prove.
     pub(in crate::surface) terminal_lowering_refusal: Option<ClickError>,
-    /// A recorded call proof must use the written bounds of its write effects.
-    pub(in crate::surface::proof) call_needs_written_separation: bool,
+    /// A recorded prerequisite needs the written step's proof interface.
+    pub(in crate::surface::proof) needs_written_step_proof: bool,
     collect_step_requirements: bool,
     collect_written_statement_domains: bool,
 }
@@ -652,13 +652,13 @@ pub(in crate::surface) fn certified_statement_transitions(
             && probe.collect_step_requirements
             && !probe.collect_written_statement_domains
             && !probe.recorded.is_empty()
-            && !probe.call_needs_written_separation
+            && !probe.needs_written_step_proof
             && state
                 .borrow_ledger()
                 .is_some_and(|ledger| ledger.has_active_memory_borrows())
             && statement_contains_call(statement)
         {
-            probe.call_needs_written_separation = true;
+            probe.needs_written_step_proof = true;
         }
     });
     Ok((transitions, loop_rule))
@@ -815,6 +815,7 @@ fn certified_transitions_from_execution(
             limit.describe()
         )));
     }
+    let conditional_divisor = std::cell::OnceCell::new();
     // `exact_facts_directly_conflict` against every listed fact, decided
     // through the list's conjunct index.
     let feasible = |path: &&crate::kernel::SymbolicExecutionPath| {
@@ -919,6 +920,16 @@ fn certified_transitions_from_execution(
                     && !obligation.is_assumable()
                     && !established_temporary_separation
                 {
+                    if obligation.is_unsigned_divisor()
+                        && *conditional_divisor
+                            .get_or_init(|| crate::kernel::statement_has_conditional_divisor(statement))
+                    {
+                        OPEN_OBLIGATION_PROBE.with(|probe| {
+                            if let Some(probe) = probe.borrow_mut().as_mut() {
+                                probe.needs_written_step_proof = true;
+                            }
+                        });
+                    }
                     let description = crate::surface::diagnostics::describe_proof_obligation_context(obligation);
                     let message = match description {
                         Some(description) if live_view_write == Some(true) => {

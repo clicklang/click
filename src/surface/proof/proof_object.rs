@@ -3534,6 +3534,10 @@ impl<'a> Proof<'a> {
                 // The proof's own binders (a `match` arm's payloads, an
                 // `intro`'s or `obtain`'s binder) are named as in a program
                 // proof: an `intro` binder shadows a theorem parameter.
+                let _layouts = context
+                    .struct_owners
+                    .clone()
+                    .map(synthesis::LocalStructLayoutScope::enter_owners);
                 let (intro, binder_names) = self.binder_variable_names();
                 let names = if intro.is_empty() {
                     std::borrow::Cow::Borrowed(&context.source_names)
@@ -3555,6 +3559,12 @@ impl<'a> Proof<'a> {
                 let _points = synthesis::SynthesisRecordedPointsScope::enter(
                     context.fixed_state.recorded_states,
                 );
+                let _result_pointer = synthesis::SynthesisResultPointerScope::enter(
+                    context
+                        .fixed_state
+                        .result
+                        .and_then(crate::surface::FixedStateResult::pointer),
+                );
                 let (bound_variable_names, binder_names) = self.binder_variable_names();
                 synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
                     synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
@@ -3570,6 +3580,11 @@ impl<'a> Proof<'a> {
                 let view = self.premise_fixed_state_view()?;
                 let _points = synthesis::SynthesisRecordedPointsScope::enter(
                     view.fixed_state.recorded_states,
+                );
+                let _result_pointer = synthesis::SynthesisResultPointerScope::enter(
+                    view.fixed_state
+                        .result
+                        .and_then(crate::surface::FixedStateResult::pointer),
                 );
                 let (mut bound_variable_names, binder_names) = self.binder_variable_names();
                 // Once the callback returns, its retained result value is
