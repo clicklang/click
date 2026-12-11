@@ -9527,8 +9527,8 @@ pub(super) fn synthesize_surface_resource_subject(
     }))
 }
 
-/// Spells a field slot, including its padding, in the coordinates of the
-/// struct that owns it. A byte view of the struct can select another carrier.
+/// Spells a field slot that includes padding before the next member in the
+/// coordinates of its struct. A byte view can select another carrier.
 fn synthesize_record_field_slot(
     range: &crate::kernel::MemoryRange,
     parameter_binding: ParameterBinding<'_>,
@@ -9598,28 +9598,29 @@ fn synthesize_record_field_slot(
         .values()
         .filter_map(|other| other.offset().bytes())
         .filter(|at| *at > first)
-        .min()
-        .unwrap_or_else(|| layout.size_bytes());
+        .min()?;
     let element_width = match field.interface_type() {
         InterfaceType::Char(_) | InterfaceType::UInt8 | InterfaceType::Int8 => 1,
         InterfaceType::Int16 | InterfaceType::UInt16 => 2,
         InterfaceType::Int64(_) | InterfaceType::UInt64(_) | InterfaceType::Float64 => 8,
         _ => 4,
     };
-    (slot_end == last && width == element_width).then(|| ContractSegment {
-        element_type: None,
-        uninitialized: false,
-        state: ContractSegmentState::Current,
-        base,
-        start: ProgramExpression::value(int32(first / width)),
-        end: ProgramExpression::value(int32(last / width)),
-        surface: ContractSegmentSurface::Field {
-            base: None,
-            name: name.clone(),
-            element_type: Some(field.interface_type().to_kernel_type()),
-            element_width: Some(width),
-            value_bytes: Some(width),
-        },
+    (slot_end == last && last - first > field.byte_width() && width == element_width).then(|| {
+        ContractSegment {
+            element_type: None,
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base,
+            start: ProgramExpression::value(int32(first / width)),
+            end: ProgramExpression::value(int32(last / width)),
+            surface: ContractSegmentSurface::Field {
+                base: None,
+                name: name.clone(),
+                element_type: Some(field.interface_type().to_kernel_type()),
+                element_width: Some(width),
+                value_bytes: Some(width),
+            },
+        }
     })
 }
 

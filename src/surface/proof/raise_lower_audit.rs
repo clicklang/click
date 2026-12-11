@@ -2140,32 +2140,28 @@ void caller(struct node* child, int32* slot) {
 
     #[test]
     fn void_pointer_arithmetic_raises_as_a_pointer_sum() {
-        let records = round_trip_records(
-            "void_pointer_spec_subtraction_steps_one_byte.md",
-            include_str!("../../../mdtests/void_pointer_spec_subtraction_steps_one_byte.md"),
-        );
+        let source = r#"verifying "prev.c";
+void *prev(void *q) {
+    ensures result == q - 1;
+} by {
+    have q - 1 == q - 1 by close();
+    step();
+    close();
+}
+"#;
+        let c = [("prev.c", "void *prev(void *q) { return q - 1; }")];
+        let lines = capture(|| crate::surface::verify_c_sources(source, &c).unwrap());
+        let records = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .collect::<Vec<_>>();
         let raised = records
             .iter()
             .find(|row| row[2] == "condition:AddressEqual" && row[7].contains("q + -1"))
             .unwrap_or_else(|| panic!("{records:#?}"));
         assert_eq!(raised[0], "same", "{raised:?}");
-        let source = format!(
-            r#"verifying "prev.c";
-void *prev(void *q) {{
-    ensures result == q - 1;
-}} by {{
-    step_until(function.exit);
-    have {} by close();
-    close();
-}}
-"#,
-            raised[7],
-        );
-        crate::surface::verify_c_sources(
-            &source,
-            &[("prev.c", "void *prev(void *q) { return q - 1; }")],
-        )
-        .unwrap();
+        let replay = source.replace("q - 1 == q - 1", raised[7]);
+        crate::surface::verify_c_sources(&replay, &c).unwrap();
     }
 
     #[test]
