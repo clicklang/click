@@ -2233,6 +2233,40 @@ void by_call(int32* p) {
     }
 
     #[test]
+    fn a_disjoint_address_or_uses_the_base_as_written() {
+        let records = round_trip_records(
+            "disjoint_address.md",
+            r#"
+```c filename=tag.c
+struct node { unsigned long word; };
+void mark(struct node *node, struct node *child) { node->word |= 1; }
+```
+```click
+verifying "tag.c";
+void mark(struct node* node, struct node* child) {
+    owns node->word;
+    requires (address(child) & 1u64) == 0u64;
+    requires node->word == (address(child) | (node->word & 1u64));
+    ensures true;
+} by {
+    step_until(function.exit);
+    have node->word == (at(function.entry, node->word) | 1u64) by close();
+    have node->word == (address(child) | 1u64) by {
+        rewrite(node->word, at(function.entry, node->word) | 1u64);
+        deduce(
+            (address(child) & 1u64) == 0u64,
+            at(function.entry, node->word) == (address(child) | (at(function.entry, node->word) & 1u64))
+        );
+    }
+}
+```
+"#,
+        );
+        assert!(records.iter().any(|row| row[4] == "apply"), "{records:#?}");
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_numeric_pointer_address_raises_from_the_masked_word() {
         let c = include_str!("../../../examples/marked-linked-list/list_next.c");
         let source = r#"
