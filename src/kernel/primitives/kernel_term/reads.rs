@@ -244,8 +244,7 @@ impl KernelTerm {
                     return None;
                 }
                 let read = WrittenMachineRead::from_descriptor(point, address, kind)?;
-                read.is_registered()
-                    .then_some(std::borrow::Cow::Owned(read))
+                read.is_read_site().then_some(std::borrow::Cow::Owned(read))
             }
         }
     }
@@ -348,11 +347,12 @@ impl KernelTerm {
             return None;
         };
         Some(self.0.machine_leaf.get_or_init(|| {
-            crate::kernel::OldMachineTerm::read_named(
+            WrittenMachineRead::exported(
                 point.clone(),
                 address.export().expect("retained read address"),
                 kind,
             )
+            .into_word()
         }))
     }
 

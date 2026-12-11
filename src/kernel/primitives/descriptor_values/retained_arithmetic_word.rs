@@ -499,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_operator_admission_refuses_unregistered_reads_and_preserves_numeric_addresses() {
+    fn retained_operator_admission_refuses_unowned_reads_and_preserves_numeric_addresses() {
         let _session = VerificationSession::enter();
         let state = ExecutionState::new().begin_function_entry_memory();
         let point = state.program_point().for_indexed_cell_read();
@@ -519,11 +519,11 @@ mod tests {
         assert_eq!(operand.integer_address(), Some(cell.shared()));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        // Exporting the descriptor registers its load; the descriptor then
-        // names that registered read and is admitted.
+        // Exporting the descriptor interns its load, but no read site built
+        // it: the read stays unowned.
         let exported = KernelTermExport::machine(&unowned).unwrap();
         let exports = KernelTermExport::machine_export_count();
-        assert!(RetainedUInt64::from_written_operator(operation(unowned)).is_ok());
+        assert!(RetainedUInt64::from_written_operator(operation(unowned)).is_err());
         assert!(matches!(exported, OldMachineTerm::MemoryLoad(..)));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
