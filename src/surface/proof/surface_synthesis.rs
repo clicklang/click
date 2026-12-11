@@ -6162,11 +6162,13 @@ fn parameter_value_spelling(name: String, state: &ExecutionState) -> SyntaxTerm 
 ///    a population entry count is minted kernel-fresh, not ordinary, and a
 ///    slice's element count can be the result a recorded call returned;
 ///    both are named by those keyed kinds today;
-/// 5. only for an ordinary variable with no minting provenance, a holding:
-///    a local aggregate field, a reference-state local, a recorded local,
-///    the newest recorded cell, or (in smart search) a memory-resident
-///    local. This step is selected by the absence of provenance, so it is
-///    a dispatch, not a fallback from a route that failed.
+/// 5. only for an ordinary variable with no minting provenance, a holding,
+///    each found through a keyed index: a local aggregate field (the local
+///    cells' index by held value), a reference-state local, a recorded
+///    local, the newest recorded cell, or (in smart search) a
+///    memory-resident local. This step is selected by the absence of
+///    provenance, so it is a dispatch, not a fallback from a route that
+///    failed.
 fn raise_machine_variable(
     term: &crate::kernel::KernelTerm,
     variable: Variable,
@@ -12856,105 +12858,86 @@ fn synthesize_parameter_field_indexed_int32_load(
     })
 }
 
+/// A local aggregate's field or element that holds `term`, spelled as that
+/// field. The local cells are indexed by the held-integer fingerprint of
+/// their value at each store, so this reads that fingerprint's bucket in
+/// address order and places each cell by one slot lookup and one search of
+/// its aggregate's fields; no aggregate local or field is walked. Among
+/// several holding fields the lowest address is chosen.
 fn synthesize_local_aggregate_field(
     term: &OldMachineTerm,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    state
-        .locals()
-        .aggregate_object_values()
-        .find_map(|(name, layout, slot)| {
-            layout.fields().iter().find_map(|field| {
-                let (element_type, element_count) = match field.program_type() {
-                    ProgramType::Int32 => (ProgramType::Int32, 1),
-                    ProgramType::UInt8 => (ProgramType::UInt8, 1),
-                    ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-                    ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-                    _ => return None,
-                };
-                (0..element_count).find_map(|index| {
-                    let element_offset = field
-                        .offset_bytes()
-                        .checked_add(index.checked_mul(element_type.byte_width())?)?;
-                    let pointer = if element_offset == 0 {
-                        slot.clone()
-                    } else {
-                        slot.with_offset(crate::kernel::AddressOffset::add(
-                            slot.offset.clone(),
-                            crate::kernel::AddressOffset::constant(i64::from(element_offset)),
-                        ))
-                    };
-                    let ExpressionOutcome::Value(value) = state.memory().load(&pointer) else {
-                        return None;
-                    };
-                    if !crate::kernel::ExecutionValue::Native(value).matches_written_integer(term) {
-                        return None;
-                    }
-                    let base = ProgramExpression::Variable(surface_local_name(name));
-                    let lowered_pointer = if field.offset_bytes() == 0 {
-                        base.clone()
-                    } else {
-                        ProgramExpression::PointerOffsetBytes {
-                            pointer: Box::new(base.clone()),
-                            bytes: field.offset_bytes().into(),
-                        }
-                    };
-                    let field_expression = SyntaxTerm::Field {
-                        pointee_struct: None,
-                        base: Box::new(SyntaxTerm::ProgramExpression(base)),
-                        field: field.name().to_string(),
-                        field_type: None,
-                        lowered: ProgramExpression::TypedLoad {
-                            pointer: Box::new(lowered_pointer),
-                            value_type: field.program_type(),
-                            volatile: false,
-                            pointee_constant: false,
-                            access_class: None,
-                            source: Default::default(),
-                        },
-                        offset_bytes: field.offset_bytes().into(),
-                    };
-                    if element_count == 1 {
-                        Some(field_expression)
-                    } else if let Some(shape) = field.array_shape() {
-                        // Spell the element with one subscript per declared
-                        // dimension, as the parser reads it back.
-                        let mut remaining = index;
-                        let mut indexes = vec![ProgramExpression::value(int32(0)); shape.len()];
-                        for (slot, dimension) in indexes.iter_mut().zip(shape).rev() {
-                            *slot = ProgramExpression::value(int32(remaining % dimension));
-                            remaining /= dimension;
-                        }
-                        let SyntaxTerm::Field { lowered, .. } = &field_expression else {
-                            unreachable!()
-                        };
-                        let lowered = ProgramExpression::Index(
-                            Box::new(lowered.clone()),
-                            Box::new(crate::surface::parser::flatten_array_indices(
-                                indexes.clone(),
-                                shape,
-                            )),
-                        );
-                        Some(SyntaxTerm::ArrayIndex {
-                            base: Box::new(field_expression),
-                            indexes: indexes
-                                .into_iter()
-                                .map(SyntaxTerm::ProgramExpression)
-                                .collect(),
-                            dimensions: shape.to_vec(),
-                            lowered,
-                        })
-                    } else {
-                        Some(SyntaxTerm::Index(
-                            Box::new(field_expression),
-                            Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                int32(index),
-                            ))),
-                        ))
-                    }
-                })
-            })
+    let (name, field, index) = state
+        .local_aggregate_element_holding(crate::kernel::held_term_fingerprint(term), |value| {
+            crate::kernel::ExecutionValue::Native(value.clone()).matches_written_integer(term)
+        })?;
+    let element_count = match field.program_type() {
+        ProgramType::Int32Array(length) | ProgramType::UInt8Array(length) => length,
+        _ => 1,
+    };
+    let base = ProgramExpression::Variable(surface_local_name(name));
+    let lowered_pointer = if field.offset_bytes() == 0 {
+        base.clone()
+    } else {
+        ProgramExpression::PointerOffsetBytes {
+            pointer: Box::new(base.clone()),
+            bytes: field.offset_bytes().into(),
+        }
+    };
+    let field_expression = SyntaxTerm::Field {
+        pointee_struct: None,
+        base: Box::new(SyntaxTerm::ProgramExpression(base)),
+        field: field.name().to_string(),
+        field_type: None,
+        lowered: ProgramExpression::TypedLoad {
+            pointer: Box::new(lowered_pointer),
+            value_type: field.program_type(),
+            volatile: false,
+            pointee_constant: false,
+            access_class: None,
+            source: Default::default(),
+        },
+        offset_bytes: field.offset_bytes().into(),
+    };
+    if element_count == 1 {
+        Some(field_expression)
+    } else if let Some(shape) = field.array_shape() {
+        // Spell the element with one subscript per declared
+        // dimension, as the parser reads it back.
+        let mut remaining = index;
+        let mut indexes = vec![ProgramExpression::value(int32(0)); shape.len()];
+        for (slot, dimension) in indexes.iter_mut().zip(shape).rev() {
+            *slot = ProgramExpression::value(int32(remaining % dimension));
+            remaining /= dimension;
+        }
+        let SyntaxTerm::Field { lowered, .. } = &field_expression else {
+            unreachable!()
+        };
+        let lowered = ProgramExpression::Index(
+            Box::new(lowered.clone()),
+            Box::new(crate::surface::parser::flatten_array_indices(
+                indexes.clone(),
+                shape,
+            )),
+        );
+        Some(SyntaxTerm::ArrayIndex {
+            base: Box::new(field_expression),
+            indexes: indexes
+                .into_iter()
+                .map(SyntaxTerm::ProgramExpression)
+                .collect(),
+            dimensions: shape.to_vec(),
+            lowered,
         })
+    } else {
+        Some(SyntaxTerm::Index(
+            Box::new(field_expression),
+            Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                int32(index),
+            ))),
+        ))
+    }
 }
 
 #[cfg(test)]

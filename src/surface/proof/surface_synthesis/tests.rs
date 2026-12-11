@@ -15038,6 +15038,43 @@ mod variable_provenance {
         .map(|raised| diagnostics::describe_contract_expression(&raised))
     }
 
+    /// An ordinary variable held only in a local aggregate's field is named
+    /// by that field, found through the local cells' index by held value.
+    #[test]
+    fn a_variable_held_only_in_a_local_aggregate_field_is_named_by_it() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let variable = Variable(1_056_102);
+        let slot = Address::new(
+            AddressBase::Concrete("local:aggregate-holding".into()),
+            AddressOffset::constant(0),
+        );
+        let layout = crate::kernel::AggregateLayout::new(
+            8,
+            4,
+            vec![
+                crate::kernel::AggregateField::new("a", 0, ProgramType::Int32),
+                crate::kernel::AggregateField::new("b", 4, ProgramType::Int32),
+            ],
+        );
+        let field = slot.with_offset(AddressOffset::constant(4));
+        let state = ExecutionState::new()
+            .with_memory(
+                SymbolicMemory::new()
+                    .with_block("local:aggregate-holding", 8)
+                    .store(field, crate::kernel::int32(OldMachineTerm::var(variable))),
+            )
+            .with_aggregate_local("record", layout, slot);
+        let raised = raise_kernel_term(
+            &leaf(variable),
+            ParameterBinding::default(),
+            &state,
+            &BTreeMap::new(),
+        )
+        .map(|raised| diagnostics::describe_contract_expression(&raised));
+        assert_eq!(raised.as_deref(), Some("record->b"));
+    }
+
     /// An ordinary variable with no minting provenance is named by the
     /// recorded local that held it.
     #[test]

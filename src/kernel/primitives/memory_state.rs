@@ -2896,6 +2896,36 @@ pub(in crate::kernel) fn held_kernel_term_fingerprint(term: &KernelTerm) -> Opti
     Some(hash.finish())
 }
 
+/// The held-integer fingerprint of a concrete cell's value, as the
+/// recorded-cell and local-holding indexes key it.
+pub(super) fn cell_integer_fingerprint(value: &StoredMemoryValue) -> Option<u64> {
+    if value.program_type() == ProgramType::UInt64 && value.written_machine_read().is_some() {
+        return value.exact_written_read().map(|_| held_read_fingerprint());
+    }
+    if let Some(root) = value.value().shared()
+        && MachineIntegerType::from_program_type(value.program_type()).is_some()
+    {
+        let producer = root.retained_observation_producer();
+        if (matches!(
+            producer.node(),
+            KernelTermNode::MemoryLoad { .. }
+                | KernelTermNode::IntegerAddress { .. }
+                | KernelTermNode::ApplicationCount(_)
+                | KernelTermNode::Fold(_)
+        ) || (matches!(
+            value.program_type(),
+            ProgramType::Int64 | ProgramType::UInt64
+        ) && matches!(producer.node(), KernelTermNode::MachineBinary { .. }))
+            || (value.program_type() == ProgramType::Int64
+                && matches!(producer.node(), KernelTermNode::MachineCast { .. })))
+            && let Some(fingerprint) = held_kernel_term_fingerprint(producer)
+        {
+            return Some(fingerprint);
+        }
+    }
+    recorded_integer_operand(value.native()).and_then(recorded_operand_fingerprint)
+}
+
 fn can_designate_automatic_storage(slot: &Address) -> bool {
     slot.base.is_local_block() && !slot.base.starts_with("local:value-parameter:")
 }
@@ -2994,6 +3024,61 @@ impl LocalEnvironment {
         let name = self.resolve_binding(&name.into());
         unindex_name(&mut self.pointer_objects_by_block, &address.base, &name);
         unindex_name(&mut self.pointer_objects_by_address, address, &name);
+    }
+
+    /// The local aggregate whose field or element `cell` is, with the field
+    /// and the element's index in it. `cell`'s block is placed by one lookup
+    /// of the slot at or before it, and its field by a binary search of that
+    /// one layout's fields by offset; no other local is visited. Only `int32`
+    /// and `uint8` fields, and arrays of them, are elements here.
+    pub(crate) fn aggregate_element_at(
+        &self,
+        cell: &Address,
+    ) -> Option<(&BindingName, &AggregateField, u32)> {
+        let OffsetView::Constant(cell_offset) = cell.offset.view() else {
+            return None;
+        };
+        let (slot, name) = self
+            .slots
+            .get_key_value(cell)
+            .or_else(|| self.slots.get_less_than(cell))?;
+        if slot.base != cell.base {
+            return None;
+        }
+        let OffsetView::Constant(slot_offset) = slot.offset.view() else {
+            return None;
+        };
+        let LocalBinding::AggregateObject {
+            layout,
+            slot: bound,
+            ..
+        } = self.bindings.get(name)?
+        else {
+            return None;
+        };
+        if bound != slot {
+            return None;
+        }
+        let offset = u32::try_from(cell_offset.checked_sub(slot_offset)?).ok()?;
+        let fields = layout.fields();
+        let field = fields.get(
+            fields
+                .partition_point(|field| field.offset_bytes() <= offset)
+                .checked_sub(1)?,
+        )?;
+        let (element_type, count) = match field.program_type() {
+            ProgramType::Int32 => (ProgramType::Int32, 1),
+            ProgramType::UInt8 => (ProgramType::UInt8, 1),
+            ProgramType::Int32Array(length) => (ProgramType::Int32, length),
+            ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
+            _ => return None,
+        };
+        let within = offset - field.offset_bytes();
+        let width = element_type.byte_width();
+        if within % width != 0 || within / width >= count {
+            return None;
+        }
+        Some((name, field, within / width))
     }
 
     /// Pointer-valued locals in name order whose held pointers have `block`.
@@ -8058,35 +8143,7 @@ impl SymbolicMemory {
         self.cells
             .changed_concrete_values(earlier.map(|earlier| earlier.cells.as_ref()))
             .into_iter()
-            .filter_map(|value| {
-                if value.program_type() == ProgramType::UInt64
-                    && value.written_machine_read().is_some()
-                {
-                    return value.exact_written_read().map(|_| held_read_fingerprint());
-                }
-                if let Some(root) = value.value().shared()
-                    && MachineIntegerType::from_program_type(value.program_type()).is_some()
-                {
-                    let producer = root.retained_observation_producer();
-                    if (matches!(
-                        producer.node(),
-                        KernelTermNode::MemoryLoad { .. }
-                            | KernelTermNode::IntegerAddress { .. }
-                            | KernelTermNode::ApplicationCount(_)
-                            | KernelTermNode::Fold(_)
-                    ) || (matches!(
-                        value.program_type(),
-                        ProgramType::Int64 | ProgramType::UInt64
-                    ) && matches!(producer.node(), KernelTermNode::MachineBinary { .. }))
-                        || (value.program_type() == ProgramType::Int64
-                            && matches!(producer.node(), KernelTermNode::MachineCast { .. })))
-                        && let Some(fingerprint) = held_kernel_term_fingerprint(producer)
-                    {
-                        return Some(fingerprint);
-                    }
-                }
-                recorded_integer_operand(value.native()).and_then(recorded_operand_fingerprint)
-            })
+            .filter_map(cell_integer_fingerprint)
             .collect()
     }
 
@@ -11708,6 +11765,43 @@ impl ExecutionState {
         self
     }
 
+    /// The local aggregate field element that holds an integer of
+    /// held-term fingerprint `fingerprint` and that `holds` accepts: its
+    /// object's name, the field and the element index. Reads the
+    /// fingerprint's bucket of local cells, kept at each store, in address
+    /// order, so the first match is chosen by address, never by insertion
+    /// order or cache state; no local or field is walked.
+    pub(crate) fn local_aggregate_element_holding(
+        &self,
+        fingerprint: u64,
+        holds: impl Fn(&ProgramValue) -> bool,
+    ) -> Option<(&BindingName, &AggregateField, u32)> {
+        let memory = self.memory();
+        memory
+            .cells
+            .local_cells_holding(fingerprint)
+            .find_map(|cell| {
+                let placed = self.locals.aggregate_element_at(cell)?;
+                let ExpressionOutcome::Value(value) = memory.load(cell) else {
+                    return None;
+                };
+                holds(&value).then_some(placed)
+            })
+    }
+
+    /// Binds `name` to a local aggregate object of `layout` at `slot`, for
+    /// tests that need one without running its declaration.
+    #[cfg(test)]
+    pub(crate) fn with_aggregate_local(
+        mut self,
+        name: impl Into<BindingName>,
+        layout: AggregateLayout,
+        slot: Address,
+    ) -> Self {
+        self.locals.set_aggregate_object_at(name, layout, slot);
+        self
+    }
+
     /// Bind `name` to `value` as model data that hides any same-named
     /// automatic object, rather than assigning the object the name resolves
     /// to: a theorem's parameter names its argument, even where the program
@@ -14521,6 +14615,127 @@ fn step_result_algebraic_variable(value: &StoredExecutionValue) -> Option<&Varia
     match value.native_payload()? {
         ProgramValue::Parameter(term) => variable(term),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod aggregate_element_tests {
+    use super::*;
+
+    // A cell of a local aggregate is placed by its own address: the field,
+    // and the element of an array field, at its offset. A misaligned cell,
+    // one past the aggregate's elements, or a cell of another block, names
+    // nothing.
+    #[test]
+    fn a_local_aggregate_cell_is_placed_by_its_address() {
+        let block = |name: &str| AddressBase::Concrete(format!("local:{name}").into());
+        let at =
+            |name: &str, offset: i64| Address::new(block(name), AddressOffset::constant(offset));
+        let layout = AggregateLayout::new(
+            16,
+            4,
+            vec![
+                AggregateField::new("count", 0, ProgramType::Int32),
+                AggregateField::new("values", 4, ProgramType::Int32Array(3)),
+            ],
+        );
+        let state = ExecutionState::new()
+            .with_aggregate_local("first", layout.clone(), at("first", 0))
+            .with_aggregate_local("second", layout, at("second", 0));
+        let place = |cell: Address| {
+            state
+                .locals()
+                .aggregate_element_at(&cell)
+                .map(|(name, field, index)| (name.to_string(), field.name().to_string(), index))
+        };
+        assert_eq!(
+            place(at("second", 0)),
+            Some(("second".into(), "count".into(), 0))
+        );
+        assert_eq!(
+            place(at("first", 12)),
+            Some(("first".into(), "values".into(), 2))
+        );
+        assert_eq!(place(at("first", 6)), None);
+        assert_eq!(place(at("first", 16)), None);
+        assert_eq!(place(at("third", 0)), None);
+    }
+
+    fn holding_layout() -> AggregateLayout {
+        AggregateLayout::new(
+            8,
+            4,
+            vec![
+                AggregateField::new("a", 0, ProgramType::Int32),
+                AggregateField::new("b", 4, ProgramType::Int32),
+            ],
+        )
+    }
+
+    fn holder(state: &ExecutionState, variable: Variable) -> Option<(String, String, u32)> {
+        let term = OldMachineTerm::var(variable);
+        state
+            .local_aggregate_element_holding(held_term_fingerprint(&term), |value| {
+                crate::kernel::ExecutionValue::Native(value.clone()).matches_written_integer(&term)
+            })
+            .map(|(name, field, index)| (name.to_string(), field.name().to_string(), index))
+    }
+
+    // Several fields holding one value: the lowest address names it, in
+    // whatever order the cells were stored, whichever is asked first, and
+    // in a clone; overwriting that field moves the name to the other, and
+    // overwriting both leaves none.
+    #[test]
+    fn a_held_value_is_named_by_its_lowest_holding_cell_and_leaves_on_overwrite() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let at = |name: &str, offset: i64| {
+            Address::new(
+                AddressBase::Concrete(format!("local:{name}").into()),
+                AddressOffset::constant(offset),
+            )
+        };
+        let held = Variable(9_310_001);
+        let other = Variable(9_310_002);
+        let state_with = |memory: SymbolicMemory| {
+            ExecutionState::new()
+                .with_memory(memory)
+                .with_aggregate_local("first", holding_layout(), at("first", 0))
+                .with_aggregate_local("second", holding_layout(), at("second", 0))
+        };
+        let blocks = || {
+            SymbolicMemory::new()
+                .with_block("local:first", 8)
+                .with_block("local:second", 8)
+        };
+        let forward = blocks()
+            .store(at("first", 4), int32(OldMachineTerm::var(held)))
+            .store(at("second", 0), int32(OldMachineTerm::var(held)));
+        let backward = blocks()
+            .store(at("second", 0), int32(OldMachineTerm::var(held)))
+            .store(at("first", 4), int32(OldMachineTerm::var(held)));
+        let expected = Some(("first".to_string(), "b".to_string(), 0));
+        for memory in [forward.clone(), backward] {
+            let state = state_with(memory);
+            assert_eq!(holder(&state, other), None);
+            assert_eq!(holder(&state, held), expected);
+            assert_eq!(holder(&state.clone(), held), expected);
+        }
+        let moved = forward.store(at("first", 4), int32(OldMachineTerm::var(other)));
+        assert_eq!(
+            holder(&state_with(moved.clone()), held),
+            Some(("second".to_string(), "a".to_string(), 0))
+        );
+        assert_eq!(
+            holder(&state_with(moved.clone()), other),
+            Some(("first".to_string(), "b".to_string(), 0))
+        );
+        let gone = moved.store(at("second", 0), int32(7));
+        assert_eq!(holder(&state_with(gone), held), None);
+    }
+
+    #[cfg(test)]
+    mod scaling_tests {
+        include!("../../scaling_tests/kernel/primitives/memory_state/local_holding_index_tests.rs");
     }
 }
 

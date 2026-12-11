@@ -1572,3 +1572,61 @@ fn a_loop_head_value_is_spelled_at_its_introduction_not_by_a_holding_field() {
         "spelling a loop-head value searched the struct owners: {samples:?}"
     );
 }
+
+// A variable that no keyed holding names is refused without walking the
+// aggregate locals' fields: raising it costs the same however many aggregate
+// locals, holding other values, the state has.
+#[test]
+fn an_unheld_variable_is_refused_without_walking_aggregate_locals() {
+    use crate::kernel::{AggregateField, AggregateLayout, MachineOperandView};
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(7_650_000);
+    let root = KernelTerm::written_machine_operand_view(
+        MachineIntegerType::Int32,
+        MachineOperandView::Old(&OldMachineTerm::var(variable)),
+    );
+    let layout = AggregateLayout::new(
+        16,
+        4,
+        (0..4)
+            .map(|field| AggregateField::new(format!("f{field}"), 4 * field, ProgramType::Int32))
+            .collect(),
+    );
+    let mut costs = Vec::new();
+    for size in [4u64, 64, 512] {
+        let mut memory = SymbolicMemory::new();
+        let mut state = ExecutionState::new();
+        for owner in 0..size {
+            let block = format!("local:aggregate-owner-{owner}");
+            memory = memory.with_block(block.as_str(), 16);
+            for field in 0..4 {
+                memory = memory.store(
+                    Address::new(
+                        AddressBase::Concrete(block.clone().into()),
+                        AddressOffset::constant(4 * field),
+                    ),
+                    int32((1000 * owner) as u32 + field as u32),
+                );
+            }
+            state = state.with_aggregate_local(
+                format!("owner{owner}"),
+                layout.clone(),
+                Address::new(
+                    AddressBase::Concrete(block.into()),
+                    AddressOffset::constant(0),
+                ),
+            );
+        }
+        let state = state.with_memory(memory);
+        let _scope = SurfaceSynthesisScope::enter();
+        let (raised, work) = crate::instrumentation::measure_deterministic_work(|| {
+            raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
+        });
+        assert_eq!(raised, None);
+        costs.push((size, work));
+    }
+    assert!(
+        costs.iter().all(|(_, work)| *work == costs[0].1),
+        "refusing an unheld variable must not walk the aggregate locals: {costs:?}"
+    );
+}
