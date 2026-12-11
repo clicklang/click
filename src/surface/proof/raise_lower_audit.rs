@@ -2272,6 +2272,51 @@ void *prev(void *q) {
     }
 
     #[test]
+    fn an_opened_pointer_model_field_names_its_published_facts() {
+        let records = round_trip_records(
+            "opened_pointer_model_field.md",
+            r#"
+```c filename=opened_pointer_model_field.c
+struct node { unsigned long parent_word; };
+int f(struct node *p) { return 1; }
+```
+
+```click
+verifying "opened_pointer_model_field.c";
+function certified(p: struct node*) -> int32 { 1 }
+resource link(p: struct node*) {
+    field up: int32*;
+    owns p->parent_word;
+    fact certified(up) == 1;
+}
+int32 f(struct node* p) {
+    consumes held: link(p);
+    ensures result == 1;
+} by {
+    unfold(held);
+    have certified(held.up) == 1 by close();
+    have is_a<struct node>(held.up) by close();
+    step();
+    close();
+}
+```
+
+```expect
+pass
+```
+"#,
+        );
+        for expected in ["certified(held.up) == 1", "is_a<struct node>(held.up)"] {
+            assert!(
+                records
+                    .iter()
+                    .any(|row| row[0] == "same" && row[4] == "unfold" && row[7] == expected),
+                "{records:#?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_field_slot_keeps_its_carrier_when_the_slot_includes_padding() {
         let records = round_trip_records(
             "preserve_reads_a_field_whose_slot_ends_in_padding.md",
@@ -2292,6 +2337,23 @@ void *prev(void *q) {
             .collect::<Vec<_>>();
         assert!(!written.is_empty(), "{records:#?}");
         assert!(written.iter().all(|row| row[0] == "same"), "{written:#?}");
+    }
+
+    #[test]
+    fn rewriting_an_index_to_a_literal_keeps_its_address_comparison() {
+        let records = round_trip_records(
+            "normalize_using_reads_a_narrow_stored_value.md",
+            include_str!("../../../mdtests/normalize_using_reads_a_narrow_stored_value.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[2] == "condition:AddressEqual"
+                    && row[4] == "rewrite"
+                    && row[7] == "&t[3] == &t[3]"
+            }),
+            "{records:#?}"
+        );
     }
 
     #[test]
