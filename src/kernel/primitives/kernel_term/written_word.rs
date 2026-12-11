@@ -551,6 +551,14 @@ impl KernelTermNode {
         Some((*destination, guard))
     }
 
+    /// The retained mixed library call a written word slot holds.
+    pub(crate) fn written_word_mixed_call(&self) -> Option<&WrittenMixedCall> {
+        let WrittenWordSlot::MixedCall(call) = self.written_word_slot()? else {
+            return None;
+        };
+        Some(call)
+    }
+
     #[cfg(test)]
     pub(crate) fn written_boolean_cast_has_native_output(&self) -> bool {
         matches!(self.written_word_slot(), Some(WrittenWordSlot::BoolCast(_, _, native)) if native.get().is_some())

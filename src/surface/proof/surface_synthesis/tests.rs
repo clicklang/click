@@ -14998,3 +14998,119 @@ mod naming_prologue {
         assert_eq!(raise(&root, &state).as_deref(), Some("r"));
     }
 }
+
+/// A 32-bit or wider written word raises by its retained slot: a mixed
+/// library call as that call, a read as the read at its version point, and
+/// a cast of a condition as that cast of its guard.
+mod wide_written_slots {
+    use super::*;
+    use crate::kernel::{
+        IntegerTerm, KernelTerm, KernelTermExport, KernelTermNode, MachineOperandView,
+        PureFunctionArgument,
+    };
+
+    fn written(format: MachineIntegerType, word: &OldMachineTerm) -> KernelTerm {
+        let root = KernelTerm::written_machine_operand_view(format, MachineOperandView::Old(word));
+        assert!(
+            matches!(root.node(), KernelTermNode::WrittenMachine(_)),
+            "{word:?}"
+        );
+        root
+    }
+
+    fn describe(
+        root: &KernelTerm,
+        state: &ExecutionState,
+        bound: &BTreeMap<Variable, SurfaceBinder>,
+    ) -> Option<String> {
+        raise_kernel_term(root, ParameterBinding::default(), state, bound)
+            .map(|raised| diagnostics::describe_contract_expression(&raised))
+    }
+
+    #[test]
+    fn a_wide_mixed_call_slot_raises_as_its_call_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let x = Variable(1_056_001);
+        let word = OldMachineTerm::ClickFunctionApplication {
+            name: "mixed".into(),
+            arguments: vec![
+                PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
+                PureFunctionArgument::Value(int32(OldMachineTerm::var(x))),
+            ],
+            declared: crate::kernel::DeclaredResultType::int32(),
+        };
+        let root = written(MachineIntegerType::UInt32, &word);
+        assert!(root.node().written_word_mixed_call().is_some());
+        let bound = BTreeMap::from([(x, SurfaceBinder::from("x"))]);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            describe(&root, &ExecutionState::new(), &bound).as_deref(),
+            Some("mixed(17, x)")
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn a_wide_read_slot_raises_as_its_read_without_export() {
+        use crate::kernel::StoredMachineTerm;
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        for (format, pointer_type) in [
+            (MachineIntegerType::Int32, ProgramType::Int32Pointer),
+            (MachineIntegerType::UInt32, ProgramType::UInt32Pointer),
+        ] {
+            let entry = ExecutionState::new()
+                .with_local("p", ProgramValue::typed_pointer(cell.clone(), pointer_type))
+                .begin_function_entry_memory();
+            let state = local_read_test_store(&entry, &cell, format.program_type(), 9);
+            let read = StoredMachineTerm::read_at(&state, &cell, format);
+            let root = read.root().expect("retained scalar read");
+            if !matches!(root.node(), KernelTermNode::WrittenMachine(_)) {
+                continue;
+            }
+            let (point, address, _) = MachineOperandView::Shared(root)
+                .written_read_point()
+                .unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let raised =
+                raise_kernel_term(root, ParameterBinding::default(), &state, &BTreeMap::new());
+            assert_eq!(
+                raised,
+                synthesize_typed_word_read(
+                    point,
+                    &address,
+                    format.program_type(),
+                    ParameterBinding::default(),
+                    &state,
+                    &BTreeMap::new(),
+                )
+            );
+            assert!(raised.is_some());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_machine_leaf());
+        }
+    }
+
+    #[test]
+    fn a_wide_cast_of_a_condition_raises_as_that_cast_of_its_guard() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let guard = Variable(1_056_002);
+        let word = OldMachineTerm::bool_cast_stored(
+            MachineIntegerType::UInt32,
+            StoredConditionTerm::variable(guard),
+        );
+        let root = written(MachineIntegerType::UInt32, &word);
+        assert!(root.node().written_word_boolean_cast().is_some());
+        let bound = BTreeMap::from([(guard, SurfaceBinder::from("g"))]);
+        let raised =
+            describe(&root, &ExecutionState::new(), &bound).expect("the cast of its guard");
+        assert!(
+            raised.contains('g') && raised.contains("uint32"),
+            "{raised}"
+        );
+        assert!(!root.node().written_boolean_cast_has_native_output());
+    }
+}

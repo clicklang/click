@@ -7813,6 +7813,41 @@ fn raise_kernel_term_dispatch(
                 }
             } else if let Some(address) = input.written_address() {
                 raise_integer_address(address, parameter_binding, state, bound_variables)?
+            } else if let Some((destination, guard)) = term.node().written_word_boolean_cast() {
+                // A written cast of a condition is that cast of its guard.
+                synthesize_observation_operand(recurse(guard.root()?)?, destination.program_type())?
+            } else if let Some(call) = term.node().written_word_mixed_call() {
+                // A retained library call raises as that call, as an
+                // observed one does: its result type is the word's format.
+                synthesize_surface_call_with_inputs(
+                    call.name(),
+                    0..call.arity(),
+                    |import, index| call.argument(index, import),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            } else if let Some((point, cell, kind)) =
+                MachineOperandView::Shared(term).written_read_point()
+            {
+                // A retained read raises as the read it is, at its version
+                // point, typed as the read was.
+                let &KernelType::Program(value_type) = term.ty() else {
+                    return None;
+                };
+                if crate::kernel::LoadKind::of_type(value_type) != Some(kind) {
+                    return None.or_declined(|| {
+                        format!("written {value_type:?} read: its load kind is {kind:?}")
+                    });
+                }
+                synthesize_typed_word_read(
+                    point,
+                    &cell,
+                    value_type,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
             } else {
                 synthesize_surface_bitvector(
                     input.value(),
