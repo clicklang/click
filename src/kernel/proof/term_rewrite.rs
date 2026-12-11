@@ -920,10 +920,13 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                 continue;
             }
             if FloatOperandView::from_shared(term).is_none() {
-                let argument = KernelTermExport::default()
-                    .argument(term)
-                    .expect("float call argument");
-                collect_argument_carriers(&argument, variables, seen);
+                // Walk a non-float argument root in place, as a Click call's
+                // arguments are walked, sharing the call's Integer set.
+                collect_algebraic_operand_carriers_seen(
+                    std::slice::from_ref(term),
+                    variables,
+                    seen,
+                );
                 continue;
             }
         }
@@ -12795,6 +12798,54 @@ mod tests {
             [a.clone(), b, a.clone(), a]
         );
         assert_eq!(KernelTermExport::float_export_count(), exports);
+    }
+
+    #[test]
+    fn float_call_non_float_arguments_walk_their_roots_like_the_call_arguments() {
+        let _session = VerificationSession::enter();
+        let format = KernelFloatType::Float64;
+        let integer = Variable(1_007_420);
+        let word = Variable(1_007_421);
+        let block = Address::symbolic(Variable(1_007_422));
+        let condition = Variable(1_007_423);
+        let arguments = vec![
+            PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
+            PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(word.0)),
+            PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
+                block.clone(),
+                ProgramType::Int32Pointer,
+            ))),
+            PureFunctionArgument::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    StoredConditionTerm::variable(condition),
+                ),
+            )),
+            PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
+        ];
+        let mut import = KernelTermImport::default();
+        let root = KernelTerm::float_call(
+            format,
+            "mixed".into(),
+            arguments
+                .iter()
+                .map(|argument| (import.argument(argument), None))
+                .collect(),
+        );
+        for pointer_terms in [None, Some(Vec::new())] {
+            let mut expected = CarrierVariables::for_rewrite(false);
+            expected.pointer_terms = pointer_terms.clone();
+            collect_argument_list_carriers(&arguments, &mut expected);
+            let mut carriers = CarrierVariables::for_rewrite(false);
+            carriers.pointer_terms = pointer_terms;
+            collect_numeric_carriers(std::slice::from_ref(&root), &mut carriers);
+            assert!(carriers.integer.contains(&integer));
+            assert!(carriers.program_values.contains(&word));
+            assert_eq!(carriers.program_values, expected.program_values);
+            assert_eq!(carriers.integer, expected.integer);
+            assert_eq!(carriers.algebraic, expected.algebraic);
+            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+        }
     }
 
     #[test]
