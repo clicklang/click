@@ -7504,6 +7504,8 @@ fn raise_kernel_term_dispatch(
                         bound_variables,
                     )?
                 }
+            } else if let Some(address) = input.written_address() {
+                raise_integer_address(address, parameter_binding, state, bound_variables)?
             } else {
                 synthesize_surface_bitvector(
                     input.value(),
@@ -7534,13 +7536,10 @@ fn raise_kernel_term_dispatch(
                     state,
                     bound_variables,
                 )?
-            } else if format.format().bits() < 32 {
-                // A narrow retained library call raises as that call, as a
-                // captured application does: its result type is the
-                // observation's format. Other narrow observations are refused.
-                let call = observation.written_mixed_call().or_declined(|| {
-                    format!("observation {format:?}: narrow and not a retained call")
-                })?;
+            } else if let Some(call) = observation.written_mixed_call() {
+                // A retained library call raises as that call at any width,
+                // as a captured application does: its result type is the
+                // observation's format.
                 synthesize_surface_call_with_inputs(
                     call.name(),
                     0..call.arity(),
@@ -7549,6 +7548,10 @@ fn raise_kernel_term_dispatch(
                     state,
                     bound_variables,
                 )?
+            } else if format.format().bits() < 32 {
+                return None.or_declined(|| {
+                    format!("observation {format:?}: narrow and not a retained call")
+                });
             } else if observation.written_call_parts().is_some() {
                 raise_machine_word_call(
                     MachineOperandView::Shared(term),
@@ -7556,13 +7559,12 @@ fn raise_kernel_term_dispatch(
                     state,
                     bound_variables,
                 )?
+            } else if let Some(address) = observation.written_address() {
+                raise_integer_address(&address, parameter_binding, state, bound_variables)?
             } else {
-                synthesize_surface_bitvector(
-                    observation.value(),
-                    parameter_binding,
-                    state,
-                    bound_variables,
-                )?
+                return None.or_declined(|| {
+                    format!("observation {format:?}: not a retained call or address")
+                });
             }
         }
         Node::ImportedScalar(input) => match term.ty() {

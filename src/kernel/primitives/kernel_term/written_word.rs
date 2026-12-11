@@ -267,6 +267,14 @@ impl From<OldMachineTerm> for WrittenWordSlot {
 }
 
 impl WrittenWordSlot {
+    /// The address this slot retains for a written `p as uint64`.
+    pub(crate) fn written_address(&self) -> Option<&Address> {
+        match self {
+            Self::Address(address, ..) => Some(address),
+            _ => None,
+        }
+    }
+
     pub(crate) fn match_scrutinee(&self) -> Option<&StoredAlgebraicTerm> {
         let Self::Compound(word) = self else {
             return None;
@@ -372,6 +380,19 @@ impl WrittenWordSlot {
                 to: *to,
                 value: value.clone(),
             }),
+        }
+    }
+}
+
+impl KernelWrittenMachine {
+    /// The address this written word retains for a written `p as uint64`.
+    pub(crate) fn written_address(&self) -> Option<&Address> {
+        let WrittenMachineSource::Expression(input) = &self.source else {
+            return None;
+        };
+        match input.as_ref() {
+            WrittenWordInput::Word(slot) => slot.written_address(),
+            WrittenWordInput::Call(_) => None,
         }
     }
 }
