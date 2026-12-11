@@ -1959,6 +1959,54 @@ void increment(uint32* p, int32 done, int32 slack) {
     }
 
     #[test]
+    fn rewriting_a_literal_to_an_integer_sum_keeps_unsigned_word_arithmetic() {
+        let records = round_trip_records(
+            "integer_sum_rewrite.md",
+            r#"
+# Unsigned arithmetic observed after replacing an equal signed value
+
+```c filename=increment.c
+void increment(uint32 *p, int32 done, int32 slack) { *p = *p + 2u; }
+```
+
+```click
+verifying "increment.c";
+
+void increment(uint32* p, int32 done, int32 slack) {
+    owns *p;
+    requires to_integer(*p) == to_integer(done);
+    requires to_integer(done) + to_integer(slack) == 2;
+    requires 0 <= done;
+    requires done <= 1;
+    requires 1 <= slack;
+    requires slack <= 2;
+    ensures to_integer(*p) == to_integer(done + 1);
+} by {
+    step_until(function.exit);
+    have to_integer(old(*p) + 2u32) == to_integer(done + 1) by {
+        rewrite(2, to_integer(done) + to_integer(slack));
+        close();
+    }
+}
+```
+
+```expect
+fail: could not establish
+```
+"#,
+        );
+        let sum_rewrites = records
+            .iter()
+            .filter(|row| row[4] == "rewrite" && row[7].contains("slack as uint32"))
+            .collect::<Vec<_>>();
+        assert!(!sum_rewrites.is_empty(), "{records:#?}");
+        assert!(
+            sum_rewrites.iter().all(|row| row[0] == "same"),
+            "{sum_rewrites:#?}"
+        );
+    }
+
+    #[test]
     fn an_algebraic_rewrite_raises_the_arm_selected_by_its_constructor() {
         let records = round_trip_records(
             "an_application_over_an_arm_binding_outside_its_arm_is_unbound.md",

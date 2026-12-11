@@ -527,12 +527,21 @@ fn rewrite_with_admitted_equality(
                 condition.producer_view(),
                 *truth,
             ) {
-                let replacement_format = mixed_word_replacement_format(equality, width);
+                let replacement = (width == MachineIntegerType::UInt32)
+                    .then(|| {
+                        crate::kernel::machine_integer::modular::word32_rewrite_replacement(
+                            condition.producer_view(),
+                            *truth,
+                        )
+                    })
+                    .flatten();
                 if let Ok(rewritten) = rewrite_with_admitted_equality_reading(
                     goal,
                     &Proposition::condition_is(wrapped, true),
-                    true,
-                    replacement_format,
+                    Some(ProjectedEquality {
+                        original: equality,
+                        replacement: replacement.as_ref(),
+                    }),
                 ) {
                     return Ok(rewritten);
                 }
@@ -561,29 +570,6 @@ fn rewrite_with_admitted_equality(
         }
     }
     exact
-}
-
-/// A residue equality has one comparison format. When one side was a
-/// literal or a differently interpreted word, keep the replacement's
-/// original format so it can be converted at the destination expression.
-fn mixed_word_replacement_format(
-    equality: &Proposition,
-    modulus: MachineIntegerType,
-) -> Option<MachineIntegerType> {
-    if modulus != MachineIntegerType::UInt32 {
-        return None;
-    }
-    let (_, [left, right], _) = equality.written_integer_comparison()?;
-    let IntegerTerm::Machine(right) = right.as_ref() else {
-        return None;
-    };
-    match left.as_ref() {
-        IntegerTerm::Constant(_) if right.ty() == MachineIntegerType::Int32 => Some(right.ty()),
-        IntegerTerm::Machine(left) if crate::kernel::is_sign_cast32(left.ty(), right.ty()) => {
-            Some(right.ty())
-        }
-        _ => None,
-    }
 }
 
 /// The native comparison an Integer comparison of two computed observations
@@ -668,7 +654,7 @@ fn rewrite_with_admitted_equality_as_written(
     goal: &Proposition,
     equality: &Proposition,
 ) -> Result<Proposition, String> {
-    rewrite_with_admitted_equality_reading(goal, equality, false, None)
+    rewrite_with_admitted_equality_reading(goal, equality, None)
 }
 
 /// Cheap O(1) filter for whether either operand of a native machine comparison
@@ -717,19 +703,25 @@ fn native_comparison_may_observe_as(atomic: &Proposition, source: &IntegerTerm) 
     })
 }
 
+#[derive(Clone, Copy)]
+struct ProjectedEquality<'a> {
+    original: &'a Proposition,
+    replacement: Option<&'a (MachineIntegerType, KernelTerm)>,
+}
+
 // A projected residue equality substitutes words inside machine expressions,
 // even when its comparison is stored as exact Integer observations.
 fn rewrite_with_admitted_equality_reading(
     goal: &Proposition,
     equality: &Proposition,
-    machine_equality: bool,
-    replacement_format: Option<MachineIntegerType>,
+    projected: Option<ProjectedEquality<'_>>,
 ) -> Result<Proposition, String> {
     if equality_is_vacuous(equality) {
         return Ok(goal.clone());
     }
     let byte_equality = signed_byte_equality_as_byte_equality(equality);
     let equality = byte_equality.as_ref().unwrap_or(equality);
+    let binding_equality = projected.map_or(equality, |projection| projection.original);
     enum RewriteTask<'a> {
         Visit(&'a Proposition),
         BuildAnd,
@@ -798,7 +790,7 @@ fn rewrite_with_admitted_equality_reading(
                     name,
                 } => {
                     if equality_variables
-                        .get_or_init(|| rewrite_equality_variables(equality))
+                        .get_or_init(|| rewrite_equality_variables(binding_equality))
                         .as_ref()
                         .map_err(Clone::clone)?
                         .contains(var)
@@ -823,7 +815,7 @@ fn rewrite_with_admitted_equality_reading(
                     body,
                 } => {
                     if equality_variables
-                        .get_or_init(|| rewrite_equality_variables(equality))
+                        .get_or_init(|| rewrite_equality_variables(binding_equality))
                         .as_ref()
                         .map_err(Clone::clone)?
                         .contains(var)
@@ -846,7 +838,7 @@ fn rewrite_with_admitted_equality_reading(
                     // selects its carrier and proves a root occurrence.
                     let reading = integer_source
                         .as_ref()
-                        .filter(|_| !machine_equality)
+                        .filter(|_| projected.is_none())
                         .filter(|source| native_comparison_may_observe_as(atomic, source))
                         .and_then(|source| {
                             crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(
@@ -860,8 +852,8 @@ fn rewrite_with_admitted_equality_reading(
                             })
                         });
                     let selected = reading.as_ref().unwrap_or(atomic);
-                    let rewritten = if machine_equality {
-                        rewrite_atomic_by_word_equality(selected, equality, replacement_format)
+                    let rewritten = if let Some(projection) = projected {
+                        rewrite_atomic_by_word_equality(selected, equality, projection.replacement)
                     } else {
                         rewrite_atomic_proposition_by_exact_equality(selected, equality)
                     };
@@ -1624,7 +1616,7 @@ pub(super) fn literal_binary(
 fn rewrite_atomic_by_word_equality(
     goal: &Proposition,
     equality: &Proposition,
-    replacement_format: Option<MachineIntegerType>,
+    replacement: Option<&(MachineIntegerType, KernelTerm)>,
 ) -> Result<Proposition, AtomicRewriteRefusal> {
     let Proposition::ConditionIs(condition, true) = equality else {
         unreachable!("projected equality");
@@ -1635,9 +1627,12 @@ fn rewrite_atomic_by_word_equality(
     .expect("projected word comparison");
     let mut rewrite = super::term_rewrite::TermRewrite::for_bits_checked(
         view.operands[0].operand_view(),
-        view.operands[1].operand_view(),
+        replacement.map_or_else(
+            || view.operands[1].operand_view(),
+            |(_, written)| MachineOperandView::Shared(written),
+        ),
     );
-    rewrite.preserve_bit_replacement_format(replacement_format);
+    rewrite.preserve_written_bit_replacement(replacement);
     rewrite.enable_registered_load_resolution();
     let result = rewrite.proposition(goal);
     if rewrite.refusal().is_some() {
