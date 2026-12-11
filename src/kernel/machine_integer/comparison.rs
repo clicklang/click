@@ -791,7 +791,7 @@ fn condition_for_operand_views_in(
             return StoredConditionTerm::constant(result);
         }
     }
-    let (operands, atoms) = comparison_atoms(operands, false);
+    let (operands, atoms) = comparison_atoms(operands, false, true);
     let operands: [V<'_>; 2] =
         std::array::from_fn(|index| atoms[index].as_ref().map(V::Old).unwrap_or(operands[index]));
     let choices = operands.map(|operand| match operand {
@@ -824,6 +824,32 @@ fn condition_for_operand_views_in(
             return retained_compare(format, relation, arguments);
         }
         return StoredConditionTerm::from_root(comparison).expect("conditional comparison");
+    }
+    // Variables and literals are compared natively whatever their
+    // representation, so a typed pair builds the comparison a written pair
+    // builds, from its roots.
+    if operands.iter().all(|operand| scalar_operand(*operand))
+        && operands
+            .iter()
+            .any(|operand| matches!(operand, V::Shared(_)))
+    {
+        let condition = StoredConditionTerm::machine_compare_views(format, relation, operands);
+        // As for written operands below: a decided comparison of identical
+        // or literal operands stays retained.
+        if structural
+            && condition.producer_view().constant().is_some()
+            && matches!(format.format().bits(), 32 | 64)
+            && (crate::kernel::machine_operand_syntax_cmp(operands[0], operands[1]).is_eq()
+                || operands
+                    .iter()
+                    .all(|operand| operand.written_literal_bits().is_some()))
+            && let [Some(left), Some(right)] = operands.map(|operand| {
+                comparison_leaf_root(comparison_observation(format, relation), operand)
+            })
+        {
+            return retained_compare(format, relation, [left, right]);
+        }
+        return condition;
     }
     if let [V::Old(left), V::Old(right)] = operands {
         let condition =
@@ -878,7 +904,7 @@ pub(in crate::kernel) fn observation_reading(
         return None;
     }
     use crate::kernel::MachineOperandView as V;
-    let (operands, atoms) = comparison_atoms(operands, true);
+    let (operands, atoms) = comparison_atoms(operands, true, false);
     let operands: [V<'_>; 2] =
         std::array::from_fn(|index| atoms[index].as_ref().map(V::Old).unwrap_or(operands[index]));
     if operands.iter().all(|operand| match operand {
@@ -890,11 +916,26 @@ pub(in crate::kernel) fn observation_reading(
     observation_comparison(format, relation, operands)
 }
 
+/// A variable or literal, typed or written.
+fn scalar_operand(operand: crate::kernel::MachineOperandView<'_>) -> bool {
+    match operand {
+        crate::kernel::MachineOperandView::Shared(root)
+            if matches!(root.node(), KernelTermNode::MachineLiteral(_)) =>
+        {
+            true
+        }
+        _ => operand.variable().is_some() || operand.written_literal_bits().is_some(),
+    }
+}
+
 /// Comparison operands with each atom (a variable, read, literal, call,
-/// address, or promoted variable) as its retained machine word.
+/// address, or promoted variable) as its retained machine word. With
+/// `typed_scalars`, a pair of variables and literals keeps its typed
+/// operands: their native comparison is built from the roots.
 fn comparison_atoms(
     operands: [crate::kernel::MachineOperandView<'_>; 2],
     retain_literals: bool,
+    typed_scalars: bool,
 ) -> (
     [crate::kernel::MachineOperandView<'_>; 2],
     [Option<OldMachineTerm>; 2],
@@ -930,16 +971,20 @@ fn comparison_atoms(
         }
         operand => operand,
     });
+    let typed_scalars = typed_scalars && operands.iter().all(|operand| scalar_operand(*operand));
     let atoms = operands.map(|operand| match operand {
         V::Shared(root) if matches!(root.node(), KernelTermNode::MachineLiteral(_)) => {
-            (!retain_literals)
+            (!retain_literals && !typed_scalars)
                 .then(|| root.retained_machine_leaf())
                 .flatten()
         }
-        V::Shared(root) => root
-            .machine_constant_reading()
-            .map(|literal| literal.old_term())
-            .or_else(|| operand.variable().copied().map(OldMachineTerm::var))
+        V::Shared(root) => (!typed_scalars)
+            .then(|| {
+                root.machine_constant_reading()
+                    .map(|literal| literal.old_term())
+                    .or_else(|| operand.variable().copied().map(OldMachineTerm::var))
+            })
+            .flatten()
             .or_else(|| root.machine_read_leaf().cloned())
             .or_else(|| {
                 // C promotions of narrow variables and signedness casts of
@@ -3102,5 +3147,88 @@ mod stored_spelling_tests {
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
         );
+    }
+}
+
+#[cfg(test)]
+mod scalar_atom_comparison_tests {
+    use super::*;
+    use crate::kernel::{
+        KernelTermExport, KernelTermImport, KernelType, Variable, VerificationSession,
+    };
+
+    /// A typed variable and literal build the comparison their written words
+    /// build, at every 32- and 64-bit format, without exporting a word.
+    #[test]
+    fn typed_scalar_operands_build_the_written_comparison() {
+        use CompareRelation as R;
+        let _session = VerificationSession::enter();
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let variable = Variable(1_032_001);
+            let typed_variable =
+                KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+            let typed_literal = KernelTerm::written_machine_literal(format, 3);
+            let written_variable = OldMachineTerm::var(variable);
+            let written_literal = typed_literal.retained_machine_leaf().expect("literal word");
+            for relation in [R::LessThan, R::LessEqual, R::Equal] {
+                let typed = [&typed_variable, &typed_literal].map(MachineOperandView::Shared);
+                let written = [&written_variable, &written_literal].map(MachineOperandView::Old);
+                let mixed = [
+                    MachineOperandView::Shared(&typed_variable),
+                    MachineOperandView::Old(&written_literal),
+                ];
+                let exports = KernelTermExport::machine_export_count();
+                let native = condition_for_operand_views(format, relation, typed);
+                let logical = stored_logical_comparison(format, relation, typed, false);
+                assert_eq!(
+                    KernelTermExport::machine_export_count(),
+                    exports,
+                    "{format:?} {relation:?}"
+                );
+                assert_eq!(
+                    native,
+                    condition_for_operand_views(format, relation, written),
+                    "{format:?} {relation:?}"
+                );
+                assert_eq!(
+                    native,
+                    condition_for_operand_views(format, relation, mixed),
+                    "{format:?} {relation:?}"
+                );
+                // A written compound beside a typed literal keeps its
+                // written comparison.
+                let compound = OldMachineTerm::written_binary(
+                    format,
+                    crate::kernel::MachineBinaryOp::Add,
+                    written_variable.clone(),
+                    written_literal.clone(),
+                );
+                let beside = [
+                    MachineOperandView::Old(&compound),
+                    MachineOperandView::Shared(&typed_literal),
+                ];
+                let written_beside = [&compound, &written_literal].map(MachineOperandView::Old);
+                assert_eq!(
+                    condition_for_operand_views(format, relation, beside),
+                    condition_for_operand_views(format, relation, written_beside),
+                    "{format:?} {relation:?}"
+                );
+                assert_eq!(
+                    stored_logical_comparison(format, relation, beside, false),
+                    stored_logical_comparison(format, relation, written_beside, false),
+                    "{format:?} {relation:?}"
+                );
+                assert_eq!(
+                    logical,
+                    stored_logical_comparison(format, relation, written, false),
+                    "{format:?} {relation:?}"
+                );
+            }
+        }
     }
 }
