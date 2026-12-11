@@ -2302,15 +2302,11 @@ pub(in crate::kernel) fn bitvector_operands_proven_equal_for_memory_resolution(
 }
 
 /// Predicate-word identity: equal by exact written key where both have one.
-/// Where neither decides, the comparison exports a typed root; the census
-/// counts those calls under `resolution_identity_export`.
+/// A comparison neither keys nor promotion ranks decide would export a typed
+/// root; it counts as not identical (none occur in the mdtest corpus).
 fn same_operand(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> bool {
-    let [left, right] = [left, right].map(crate::kernel::PredicateWord::from_operand);
-    #[cfg(feature = "omt-census")]
-    if left.compares_by_export(right) {
-        crate::omt_census::count_call("resolution_identity_export");
-    }
-    left == right
+    crate::kernel::PredicateWord::from_operand(left)
+        .same_without_export(crate::kernel::PredicateWord::from_operand(right))
 }
 
 /// The view a rule passes on where the written routine converts `&term`
