@@ -2643,6 +2643,23 @@ pass
     }
 
     #[test]
+    fn a_rewritten_predicate_argument_keeps_its_declared_signedness() {
+        let records = round_trip_records(
+            "c_named_contract_refinement_unfolds_old_current_predicate.md",
+            include_str!(
+                "../../../mdtests/c_named_contract_refinement_unfolds_old_current_predicate.md"
+            ),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[2] == "predicate" && row[4] == "rewrite"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn an_address_comparison_keeps_the_stride_of_a_member_array() {
         let records = round_trip_records(
             "a_loop_walking_a_member_array_stays_in_it.md",

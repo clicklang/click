@@ -1721,7 +1721,7 @@ fn rewrite_address_goal(
     let right_point = right.written()?;
     let left = rewrite(left_point);
     let right = rewrite(right_point);
-    // Once both operands are non-null object addresses, the written
+    // Once both operands are written as ordinary object pointers, the
     // comparison lowers as a numeric pointer comparison. Preserve the
     // address-only meaning of the original null test.
     if (left_point == &Address::null() || right_point == &Address::null())
@@ -1734,6 +1734,12 @@ fn rewrite_address_goal(
                         .memory()
                         .known_retained_value(load.cell())
                         .is_some_and(|value| value.program_type().is_object_pointer()),
+                    AddressBase::PureFunctionApplication(application) => {
+                        // A source-level pointer-returning call is an ordinary
+                        // pointer operand. Internal address encodings have
+                        // their own comparison forms.
+                        !application.name().starts_with('$')
+                    }
                     AddressBase::Concrete(_)
                     | AddressBase::ExternalArgument
                     | AddressBase::ExternalObject(_)
@@ -3350,6 +3356,38 @@ fn absent_unless_changed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rewritten_null_comparison_keeps_the_numeric_address_of_a_pure_call() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Address::new("p".into(), AddressOffset::constant(0));
+        let null = Address::null();
+        let call = Address::new(
+            AddressBase::PureFunctionApplication(SharedPureApplication::intern(
+                "tree_parent".into(),
+                vec![],
+            )),
+            AddressOffset::constant(0),
+        );
+        let rewritten = rewrite_address_goal(
+            [pointer.shared().clone(), null.shared().clone()],
+            false,
+            |address| {
+                if address == &null {
+                    call.clone()
+                } else {
+                    address.clone()
+                }
+            },
+        );
+        assert_eq!(
+            rewritten.ok(),
+            Some(Proposition::condition_is(
+                StoredConditionTerm::numeric_pointer_address_equal(&pointer, &call),
+                false,
+            )),
+        );
+    }
 
     #[test]
     fn a_rewrite_source_is_null_only_for_a_null_pointer_source() {
