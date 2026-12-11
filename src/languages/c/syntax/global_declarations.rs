@@ -8,7 +8,7 @@ impl Parser {
         if self.peek_ident() == Some("extern") {
             self.position += 1;
         }
-        if !self.is_type_start() {
+        if !self.is_type_start() || self.function_alias_prototype(0).is_some() {
             self.position = saved_position;
             return Ok(false);
         }

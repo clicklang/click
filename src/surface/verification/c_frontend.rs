@@ -623,6 +623,12 @@ pub(super) fn link_c_units(
             }
         }
     }
+    // A linked pointer can reach a literal in another translation unit,
+    // including a data-only file. Keep its defining source and ordinal.
+    let file_literals = units
+        .values()
+        .flat_map(|unit| unit.file_literals.iter().cloned())
+        .collect::<std::sync::Arc<[_]>>();
     // Each function receives its own view of the linked objects; persistent
     // maps make that view O(1) to take and O(log n) per private object.
     parsed = parsed
@@ -677,6 +683,7 @@ pub(super) fn link_c_units(
                 (
                     source_path,
                     function
+                        .with_file_literals(file_literals.clone())
                         .with_globals(visible_globals)
                         .with_global_arrays(visible_global_arrays)
                         .with_global_aggregates(visible_global_aggregates)
@@ -931,6 +938,7 @@ pub(super) fn c_layouts(
             }
         }
         tables.register_file_static_bindings(&unit);
+        tables.register_string_literals(&unit.file_literals);
         record_declaration_tables(&mut tables, &unit);
         let execution_names = unit
             .functions
@@ -957,7 +965,7 @@ pub(super) fn c_layouts(
         }
         for function in unit.functions {
             tables.register_local_bindings(&function);
-            tables.register_string_literals(&function);
+            tables.register_string_literals(function.string_literals());
             tables.qualified_functions.insert(
                 (source_path.clone(), function.source_name().to_string()),
                 function.name().to_string(),
