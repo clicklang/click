@@ -3279,6 +3279,27 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
     spec_definitions: SpecDefinitions<'_>,
     global_declarations: crate::languages::interface::GlobalDeclarations,
 ) -> Result<SpecProposition, ClickError> {
+    elaborate_contract_proposition(
+        parameter_binding,
+        entry_state,
+        proposition,
+        spec_definitions,
+        global_declarations,
+        None,
+    )
+}
+
+/// [`elaborate_requirement_proposition`], for a clause read at the
+/// function's exit when `result_type` is given: bare `result` names the
+/// contract result, of that type, as in a postcondition.
+pub(in crate::surface) fn elaborate_contract_proposition(
+    parameter_binding: ParameterBinding<'_>,
+    entry_state: &ExecutionState,
+    proposition: &SyntaxProposition,
+    spec_definitions: SpecDefinitions<'_>,
+    global_declarations: crate::languages::interface::GlobalDeclarations,
+    result_type: Option<ProgramType>,
+) -> Result<SpecProposition, ClickError> {
     // A requirement reads only the parameters it names: with the binding's
     // index, the parameter tables hold those alone.
     let parameters: Vec<&crate::languages::interface::ImportedParameter> =
@@ -3308,7 +3329,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         inherits_resource_derived_frame: false,
         spec_definitions,
         entry_state,
-        result_type: ProgramType::Int32,
+        result_type: result_type.unwrap_or(ProgramType::Int32),
         entry_values: Default::default(),
         aggregate_parameters: Default::default(),
         program_parameter_types: parameters
@@ -3360,7 +3381,8 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
     // it is lowered, from the function's declarations alone, as its
     // contract is: its parameters and its global declarations, with no
     // state.
-    let context = SpecElaborationContext::for_function_contract();
+    let mut context = SpecElaborationContext::for_function_contract();
+    context.contract_result_in_scope = result_type.is_some();
     let declared = Elaborator {
         declarations: Declarations {
             entry_state: None,

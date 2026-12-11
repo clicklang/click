@@ -6360,8 +6360,8 @@ pub(super) fn function_resource_summary_with_entry_ranges(
     // A guard elaborates over the function's file-scope bindings, as the
     // contract summary's clauses do; built only when some guard needs it.
     let guard_entry_state = std::cell::OnceCell::new();
-    let elaborate_guard = |condition: &SyntaxProposition| {
-        crate::surface::lowering::elaborate_requirement_proposition(
+    let elaborate_guard = |condition: &SyntaxProposition, result_type: Option<ProgramType>| {
+        crate::surface::lowering::elaborate_contract_proposition(
             ParameterBinding::new(parsed_function.parameters(), &[]),
             guard_entry_state.get_or_init(|| {
                 crate::kernel::initialize_program_function_globals(
@@ -6372,6 +6372,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             condition,
             spec_definitions,
             parsed_function.global_declarations(),
+            result_type,
         )
     };
     for (index, requirement) in function_block.requires().iter().enumerate() {
@@ -6390,7 +6391,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             ResourceClause::Conditional {
                 condition,
                 resource,
-            } => (resource.as_ref(), Some(elaborate_guard(condition)?)),
+            } => (resource.as_ref(), Some(elaborate_guard(condition, None)?)),
             resource => (resource, None),
         };
         append_entry_resource_specs(
@@ -6523,13 +6524,12 @@ pub(super) fn function_resource_summary_with_entry_ranges(
         )?;
         let guard = ensure
             .condition()
+            // A postcondition's guard names the contract result as `result`.
             .map(|condition| {
-                let condition = crate::surface::lowering::substitute_click_proposition_in(
+                elaborate_guard(
                     condition,
-                    &result_substitutions,
+                    Some(parsed_function.return_type().to_kernel_type()),
                 )
-                .map_err(ClickError::new)?;
-                elaborate_guard(&condition)
             })
             .transpose()?;
         for mut spec in specs {
