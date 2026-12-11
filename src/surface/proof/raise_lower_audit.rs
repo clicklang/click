@@ -2230,6 +2230,62 @@ void *prev(void *q) {
             .collect::<Vec<_>>();
         assert!(!widened.is_empty(), "{records:#?}");
         assert!(widened.iter().all(|row| row[0] == "same"), "{widened:#?}");
+
+        let constructor_reads = records
+            .iter()
+            .filter(|row| row[4] == "rewrite" && row[7].contains("Pair::At((let saved_pointer:"))
+            .collect::<Vec<_>>();
+        assert!(!constructor_reads.is_empty(), "{records:#?}");
+        assert!(
+            constructor_reads.iter().all(|row| row[0] == "same"),
+            "{constructor_reads:#?}"
+        );
+    }
+
+    #[test]
+    fn rewriting_a_folded_widening_uses_the_replacements_declared_type() {
+        let records = round_trip_records(
+            "rb_first_rejects_wrong_frame_parent.md",
+            include_str!("../../../mdtests/rb_first_rejects_wrong_frame_parent.md"),
+        );
+        assert!(
+            records.iter().any(|row| row[4] == "rewrite"
+                && row[7].contains("(color_bit(color) as int32) as uint64")),
+            "{records:#?}"
+        );
+        let failures = records
+            .iter()
+            .filter(|row| row[0] != "same")
+            .collect::<Vec<_>>();
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn object_address_comparisons_from_pointer_rewrites_round_trip() {
+        for (name, text, expected) in [
+            (
+                "a_rewrite_passes_over_a_disjunct_that_folded_to_true.md",
+                include_str!(
+                    "../../../mdtests/a_rewrite_passes_over_a_disjunct_that_folded_to_true.md"
+                ),
+                "(address(n) as int64) != (address(n->next) as int64)",
+            ),
+            (
+                "a_parent_cast_restated_after_a_store_lets_the_parent_be_dereferenced.md",
+                include_str!(
+                    "../../../mdtests/a_parent_cast_restated_after_a_store_lets_the_parent_be_dereferenced.md"
+                ),
+                "__rb_parent_color & 18446744073709551612u64) as Pointer)",
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            assert!(
+                records.iter().any(|row| {
+                    row[0] == "same" && row[4] == "rewrite" && row[7].contains(expected)
+                }),
+                "{records:#?}"
+            );
+        }
     }
 
     #[test]
