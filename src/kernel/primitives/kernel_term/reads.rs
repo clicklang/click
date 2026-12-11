@@ -349,7 +349,7 @@ impl KernelTerm {
         Some(self.0.machine_leaf.get_or_init(|| {
             WrittenMachineRead::exported(
                 point.clone(),
-                address.export().expect("retained read address"),
+                Box::new(address.export().expect("retained read address")),
                 kind,
             )
             .into_word()
