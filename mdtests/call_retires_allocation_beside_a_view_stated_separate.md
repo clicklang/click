@@ -64,7 +64,7 @@ void box_release(struct box* box, struct box* other, int32* q, int32 n) {
     have separate(memory((box as (int32 *))[0..2]), memory(q[0..1])) by { close(); }
     fold(boxed(box));
     step() {
-        requires separate(memory((box as (int32 *))[0..2]), memory(q[0..1])) by { close(); }
+        requires separate(boxed(box), memory(q[0..1])) by { close(); }
         requires separate(memory(((box->data as (void *)) as (uint8 *))[0..4]), memory(q[0..1])) by { close(); }
     }
 }

@@ -46,12 +46,10 @@ int32 keep(int32* flags, int32* data, int32 n, struct box* b) {
     ensures result == old(b->v);
 } by {
     step() {
-        requires separate(memory(flags[0..n]), memory(b->v)) by close();
-        requires separate(memory(data[0..n]), memory(b->v)) by close();
+        requires separate(cells(flags, data, n), memory(b->v)) by close();
     }
     step() {
-        requires separate(memory(flags[0..n]), memory(b->v)) by close();
-        requires separate(memory(data[0..n]), memory(b->v)) by close();
+        requires separate(cells(flags, data, n), memory(b->v)) by close();
     }
     have b->v == old(b->v) by {
         have b->v == old(b->v) by {

@@ -29,7 +29,7 @@ int32 caller(struct node* p, const int32* slot) {
     ensures result == old(*slot);
 } by {
     step() {
-        requires separate(list(p), memory(*slot)) by close();
+        requires p != 0 implies separate(list(p), memory(*slot)) by close();
     }
     have contains(list(p), statement(0).footprint) by close();
     apply(separation::contains_refl(memory(*slot)));
