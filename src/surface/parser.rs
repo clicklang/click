@@ -5137,12 +5137,12 @@ impl Parser {
                         )));
                     }
                     self.bind_contract_let_operand(&binding);
-                    let substitutions = contract_let_substitutions(&contract_lets);
+                    // A let's value keeps the earlier lets it names as
+                    // bindings; each is lowered once where it is bound.
                     let kind = match binding.kind {
-                        ContractLetBindingKind::Value(value) => ContractLetBindingKind::Value(
-                            substitute_contract_expression(&value, &substitutions)
-                                .map_err(|message| self.error(message))?,
-                        ),
+                        ContractLetBindingKind::Value(value) => {
+                            ContractLetBindingKind::Value(value)
+                        }
                         ContractLetBindingKind::Where(condition) => {
                             ContractLetBindingKind::Where(condition)
                         }
@@ -5840,12 +5840,12 @@ impl Parser {
                         }
                         continue;
                     }
-                    let substitutions = contract_let_substitutions(&contract_lets);
+                    // A let's value keeps the earlier lets it names as
+                    // bindings; each is lowered once where it is bound.
                     let kind = match binding.kind {
-                        ContractLetBindingKind::Value(value) => ContractLetBindingKind::Value(
-                            substitute_contract_expression(&value, &substitutions)
-                                .map_err(|message| self.error(message))?,
-                        ),
+                        ContractLetBindingKind::Value(value) => {
+                            ContractLetBindingKind::Value(value)
+                        }
                         ContractLetBindingKind::Where(condition) => {
                             ContractLetBindingKind::Where(condition)
                         }
@@ -5998,7 +5998,8 @@ impl Parser {
                     // A parenthesized list of two or more components is a
                     // lexicographic tuple, the loop slot's syntax; a single
                     // parenthesized expression stays one expression.
-                    let substitutions = contract_let_substitutions(&contract_lets);
+                    let substitutions = contract_let_substitutions(&contract_lets)
+                        .map_err(|message| self.error(message))?;
                     let mut components = Vec::new();
                     if self.peek() == Some(&Token::LParen) {
                         let start = self.position;

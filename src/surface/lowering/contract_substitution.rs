@@ -1854,6 +1854,20 @@ pub(in crate::surface) fn apply_contract_lets_to_ensure_clause(
         view_source,
         condition,
     } = clause;
+    // The proof reads each alias with the machine lets it names resolved.
+    let resolved = contract_let_substitutions(bindings)?;
+    let proof_bindings = bindings
+        .iter()
+        .filter_map(|binding| {
+            binding.value().map(|value| {
+                Ok((
+                    binding.name.clone(),
+                    binding.click_type.clone(),
+                    substitute_contract_expression(value, &resolved)?,
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let ensure = match ensure {
         Ensure::Proposition(proposition) => {
             Ensure::Proposition(apply_contract_lets_to_proposition(proposition, bindings)?)
@@ -1864,18 +1878,7 @@ pub(in crate::surface) fn apply_contract_lets_to_ensure_clause(
     };
     Ok(EnsureClause {
         refinement,
-        proof_bindings: bindings
-            .iter()
-            .filter_map(|binding| {
-                binding.value().map(|value| {
-                    (
-                        binding.name.clone(),
-                        binding.click_type.clone(),
-                        value.clone(),
-                    )
-                })
-            })
-            .collect(),
+        proof_bindings,
         name,
         ensure,
         proof,
@@ -2008,7 +2011,7 @@ pub(in crate::surface) fn apply_contract_lets_to_segment(
     segment: ContractSegment,
     bindings: &[ContractLetBinding],
 ) -> Result<ContractSegment, String> {
-    let substitutions = contract_let_substitutions(bindings);
+    let substitutions = contract_let_substitutions(bindings)?;
     let surface = match segment.surface {
         ContractSegmentSurface::Range { base, start, end } => ContractSegmentSurface::Range {
             base: substitute_contract_expression(&base, &substitutions)?,
@@ -2413,10 +2416,11 @@ pub(in crate::surface) fn apply_contract_lets_to_expression(
     // with an indexed worklist: the old fixed-point loop rescanned every
     // binding once per dependency depth, which made a linear alias chain
     // quadratic before lowering even had a chance to preserve sharing.
+    // Every value let stays a binding: the expression is wrapped in the
+    // lets it names, transitively, so each is lowered once where it is
+    // bound and read by name.
     let referenced_names = contract_expression_referenced_lexical_names(&expression);
     let referenced_bindings = referenced_contract_let_bindings(bindings, referenced_names);
-    let substitutions = contract_let_substitutions(bindings);
-    let expression = substitute_contract_expression(&expression, &substitutions)?;
     Ok(wrap_contract_lets_expression(
         expression,
         &referenced_bindings,
@@ -3015,28 +3019,32 @@ fn collect_click_proposition_referenced_bindings_one<N: ReferencedBinding>(
     }
 }
 
+/// Each machine value `let` as the expression it stands for, with the
+/// earlier lets it names resolved: what a position that takes a C
+/// expression, such as a resource segment's bounds or a declared resource
+/// argument, reads in its place. Clause expressions keep their lets as
+/// bindings instead (`apply_contract_lets_to_expression`).
 pub(in crate::surface) fn contract_let_substitutions(
     bindings: &[ContractLetBinding],
-) -> BTreeMap<String, SyntaxTerm> {
-    bindings
-        .iter()
-        .filter_map(|binding| {
-            // Mathematical lets remain abbreviations until Integer lowering.
-            // Substituting them here duplicates every referenced tree and
-            // makes repeated binary let chains exponential in source size.
-            // A machine `let` at an 8- or 16-bit type whose value does
-            // arithmetic stays a binding too: its value's operators are that
-            // type's (G2), which only the typed binding records.
-            (binding.click_type != Some(ClickType::Integer)
-                && !narrow_typed_arithmetic_let(binding))
-            .then(|| {
-                binding
-                    .value()
-                    .map(|value| (binding.name.clone(), value.clone()))
-            })
-            .flatten()
-        })
-        .collect()
+) -> Result<BTreeMap<String, SyntaxTerm>, String> {
+    let mut resolved = BTreeMap::new();
+    for binding in bindings {
+        // Mathematical lets remain abbreviations until Integer lowering.
+        // A machine `let` at an 8- or 16-bit type whose value does
+        // arithmetic stays a binding too: its value's operators are that
+        // type's (G2), which only the typed binding records.
+        if binding.click_type == Some(ClickType::Integer) || narrow_typed_arithmetic_let(binding) {
+            continue;
+        }
+        let Some(value) = binding.value() else {
+            continue;
+        };
+        // A let names only earlier lets, so one pass in declaration order
+        // resolves every chain.
+        let value = substitute_contract_expression(value, &resolved)?;
+        resolved.insert(binding.name.clone(), value);
+    }
+    Ok(resolved)
 }
 
 /// Whether `binding` is `let name: T = value;` at an 8- or 16-bit `T` with
