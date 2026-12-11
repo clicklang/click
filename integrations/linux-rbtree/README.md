@@ -4,8 +4,9 @@ This directory pins the inputs of one real compilation: `lib/rbtree.c` from
 Linux v6.8.12, `x86_64_defconfig`, GCC 13.3.0, and the compiler-import lock
 for it. The lock and artifact load offline. Verified contracts against the
 pinned translation unit live beside `rbtree.click` (`rbtree_helpers.click`,
-`rbtree_postorder.click`, and `rbtree_replace.click`); the gate pins both the
-import frontier and those proofs.
+`rbtree_postorder.click`, `rbtree_replace.click`, `rbtree_rotate.click`, and
+`rbtree_traversal.click`); the gate pins both the import frontier and those
+proofs.
 
 It is sized for this one translation unit. It is not a strategy for importing
 a whole kernel tree.
@@ -24,7 +25,8 @@ a whole kernel tree.
   the base sidecar and the project, whose `linux` C unit is the recorded
   invocation with `inputs/` as its root.
 - [`rbtree_base.click`](rbtree_base.click), [`rbtree_helpers.click`](rbtree_helpers.click),
-  [`rbtree_postorder.click`](rbtree_postorder.click), and [`rbtree_replace.click`](rbtree_replace.click):
+  [`rbtree_postorder.click`](rbtree_postorder.click), [`rbtree_replace.click`](rbtree_replace.click),
+  [`rbtree_rotate.click`](rbtree_rotate.click), and [`rbtree_traversal.click`](rbtree_traversal.click):
   shared models/resources and verified Click contracts directly against the
   pinned `inputs/lib/rbtree.c` translation unit:
   - `rbtree_helpers.click`: `rb_red_parent`, `rb_set_black`, `rb_set_parent`,
@@ -33,6 +35,8 @@ a whole kernel tree.
   - `rbtree_postorder.click`: `rb_left_deepest_node`, `rb_first_postorder`,
     and `rb_next_postorder`.
   - `rbtree_replace.click`: `rb_replace_node` and `rb_replace_node_rcu`.
+  - `rbtree_rotate.click`: `__rb_rotate_set_parents`.
+  - `rbtree_traversal.click`: `rb_first`, `rb_last`, `rb_next`, and `rb_prev`.
 - [`.click/captures/manifest.json`](.click/captures/manifest.json) and
   [`.click/captures/linux/lib/rbtree.c.i`](.click/captures/linux/lib/rbtree.c.i): the lock and
   the preprocessed artifact that `click capture` produced. The artifact is
