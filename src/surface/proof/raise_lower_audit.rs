@@ -1138,6 +1138,26 @@ pass
         }
     }
 
+    #[test]
+    fn a_rewritten_word_through_a_loaded_address_keeps_its_version() {
+        let records = round_trip_records(
+            "a_parent_word_frames_across_a_child_store_in_a_loop.md",
+            include_str!("../../../mdtests/a_parent_word_frames_across_a_child_store_in_a_loop.md"),
+        );
+        let comparison = records.iter().find(|row| {
+            row[1] == "goal"
+                && row[2] == "condition:Compare(int64 ==)"
+                && row[4] == "rewrite"
+                && row[6].starts_with("gparent->rb_left->__rb_parent_color == ")
+        });
+        let comparison = comparison.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(comparison[0], "same", "{comparison:#?}");
+        assert!(
+            comparison[7].starts_with("exact(load<int64>(gparent->rb_left)) == "),
+            "{comparison:#?}"
+        );
+    }
+
     /// An instance a tactic call made is named at the author's mark after
     /// the call, so facts about it after a step consumes it raise as
     /// `at(before, b)`.
