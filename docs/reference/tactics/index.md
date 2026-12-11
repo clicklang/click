@@ -495,14 +495,11 @@ An exact known precondition normally expands to `step() by { close(); }`.
 This solving is smart and may miss; for example, it can prove a callee's
 `requires a > 0` from `requires x == 5 or x == 7`.
 
-Arithmetic evaluation still decides some safety conditions before generating
-an obligation; migrating those decisions is separate remaining work. Pointer
-subtraction and relational pointer comparison owe C's same-object
-precondition this way: when the context does not decide it, the step emits
-`same_allocation(left, right)` as an obligation at the operation, named by its
-C rule, rather than a path of undefined behavior
-(`mdtests/an_undecided_pointer_subtraction_owes_same_allocation.md`). An emitted
-definedness requirement states the defined path's condition, such as
+Pointer subtraction and relational pointer comparison require their operands to
+belong to the same object. A written step can prove
+`same_allocation(left, right)` at the operation even when it is already known.
+A bare step can discharge a decided check inline. An emitted definedness
+requirement states the defined path's condition, such as
 `s >= 0 and s < 32` for `x << s`. Unsigned divisor and float-to-integer
 requirements in an operand of `&&`, `||`, or `?:` are conditional on the
 facts from the condition that selects that operand.
@@ -1144,11 +1141,13 @@ bounds also remain available to a written proof. Ternary and short-circuit
 expressions over initialized, nonvolatile scalar bindings retain their
 arithmetic checks under the source guard, including nested conditions.
 A directly indexed read of a held range or a local array keeps its strict
-access bounds. A wide held range uses its original `uint64` index and bounds.
-A computed subscript retains both its own arithmetic conditions and the
-access bounds on its resulting machine value. A compound update keeps one
-access condition and the domain of its arithmetic. A conditional pointer
-formation keeps its bounds under the arm's written guard.
+access bounds. A wide held range or a live heap array with a recorded wide
+element count keeps that unsigned extent. A signed index into a zero-based
+wide extent must be nonnegative. A computed subscript retains both its
+arithmetic conditions and the access bounds on its resulting machine value,
+including when the read itself is an arithmetic operand. A compound update
+keeps one access condition and the domain of its arithmetic. A conditional
+pointer formation keeps its bounds under the arm's written guard.
 When a conditional arm directly reads an indexed element, the written guard
 covers the subscript's arithmetic, its access bounds, and any initialization
 condition. Those conditions are available when the arm is skipped. Recorded allocations and uninitialized input

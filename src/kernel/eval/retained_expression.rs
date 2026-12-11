@@ -1585,28 +1585,36 @@ fn written_pointer_index_domain(
     } else {
         return None;
     };
+    let negated;
+    let index = if operation == Op::Subtract {
+        negated = OldMachineTerm::subtract(
+            OldMachineTerm::constant(0),
+            index.try_written_predicate_operand().ok()?.into_owned(),
+        );
+        MachineOperandView::Old(&negated)
+    } else {
+        index
+    };
     let mut accumulated_offset = None;
+    let accumulated;
+    let index = if let Some(previous) = previous {
+        let next = index.try_written_predicate_operand().ok()?.into_owned();
+        let guard = StoredConditionTerm::signed_add_overflows(previous.clone(), next.clone());
+        if PureFactContext::decide_intrinsic_operand(guard.producer_view()) != Some(false) {
+            let requirement = super::operators::signed_arithmetic_requirement(
+                MachineIntegerType::Int32,
+                Op::Add,
+                [&previous, &next].map(MachineOperandView::Old),
+            );
+            accumulated_offset = Some((Proposition::condition_is(guard, false), requirement));
+        }
+        accumulated = OldMachineTerm::add(previous, next);
+        MachineOperandView::Old(&accumulated)
+    } else {
+        index
+    };
     let signed_bounds = |start, end| {
         let index = index.try_written_predicate_operand().ok()?.into_owned();
-        let index = if operation == Op::Subtract {
-            OldMachineTerm::subtract(OldMachineTerm::constant(0), index)
-        } else {
-            index
-        };
-        let index = if let Some(previous) = previous {
-            let guard = StoredConditionTerm::signed_add_overflows(previous.clone(), index.clone());
-            if PureFactContext::decide_intrinsic_operand(guard.producer_view()) != Some(false) {
-                let requirement = super::operators::signed_arithmetic_requirement(
-                    MachineIntegerType::Int32,
-                    Op::Add,
-                    [&previous, &index].map(MachineOperandView::Old),
-                );
-                accumulated_offset = Some((Proposition::condition_is(guard, false), requirement));
-            }
-            OldMachineTerm::add(previous, index)
-        } else {
-            index
-        };
         let upper = if inclusive {
             StoredConditionTerm::signed_less_equal(index.clone(), end)
         } else {
@@ -1614,7 +1622,8 @@ fn written_pointer_index_domain(
         };
         Some((StoredConditionTerm::signed_less_equal(start, index), upper))
     };
-    let (lower, upper) = if address.base.is_local_block() {
+    let (lower, upper) = if address.base.is_local_block() || address.base.is_static_storage_block()
+    {
         let bytes = state.memory().block_size(&address.base)?.as_const()?;
         let elements = bytes.checked_div(byte_width)?;
         if bytes % byte_width != 0 || elements > i32::MAX as u32 {
