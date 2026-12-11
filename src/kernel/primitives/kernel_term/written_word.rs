@@ -560,18 +560,6 @@ impl KernelTermNode {
         Some((*destination, guard))
     }
 
-    /// Whether a written word slot has built its native word.
-    #[cfg(test)]
-    pub(crate) fn written_word_has_native_output(&self) -> bool {
-        match self.written_word_slot() {
-            Some(WrittenWordSlot::MixedCall(call)) => call.has_native_output(),
-            Some(WrittenWordSlot::Read(_, native) | WrittenWordSlot::BoolCast(_, _, native)) => {
-                native.get().is_some()
-            }
-            _ => false,
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn written_boolean_cast_has_native_output(&self) -> bool {
         matches!(self.written_word_slot(), Some(WrittenWordSlot::BoolCast(_, _, native)) if native.get().is_some())

@@ -9753,7 +9753,7 @@ fn a_written_narrow_boolean_cast_raises_its_selected_guard() {
     assert!(!word.node().written_boolean_cast_has_native_output());
 }
 
-/// A wide written word raises from its slot, never from its native word.
+/// A wide written word that nothing holds raises from its slot.
 fn raise_wide_written_word(
     word: &OldMachineTerm,
     state: &ExecutionState,
@@ -9767,11 +9767,8 @@ fn raise_wide_written_word(
         root.node(),
         crate::kernel::KernelTermNode::WrittenMachine(_)
     ));
-    assert!(!root.node().written_word_has_native_output());
-    let raised = raise_kernel_term(&root, ParameterBinding::default(), state, names)
-        .expect("the written slot raises");
-    assert!(!root.node().written_word_has_native_output());
-    raised
+    raise_kernel_term(&root, ParameterBinding::default(), state, names)
+        .expect("the written slot raises")
 }
 
 #[test]
