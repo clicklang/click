@@ -4,10 +4,12 @@ use crate::surface::proof::driver::{OutcomeSplitFailure, ProofDriver};
 use crate::surface::proof::proof_object::{OutcomeBindings, OutcomeMatchInput};
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
+    /// Partition each incoming outcome and report whether any produced
+    /// more than one path. Refuting a different outcome cannot hide a fork.
     pub(in crate::surface::proof) fn split_outcome_paths(
         &self,
         split: &DeferredPostExecutionTactic,
-    ) -> Result<Proof<'a>, OutcomeSplitFailure> {
+    ) -> Result<(Proof<'a>, bool), OutcomeSplitFailure> {
         let driver_proof = self.proof;
         driver_proof.require_execution_frontier("post-execution case split")?;
         let ProofContext::Execution(context) = driver_proof.context.as_ref() else {
@@ -58,6 +60,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .outcome_fact_root
             .as_ref()
             .and_then(|root| driver_proof.facts().introduced_since(root));
+        let mut forked = false;
         for (path_index, path) in checked.paths().iter().enumerate() {
             check_verification_deadline()?;
             let mut path_evidence = execution.evidence_for_outcome(path_index);
@@ -158,6 +161,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             };
             let obligation_failed = std::cell::Cell::new(false);
             let condition_failed = std::cell::RefCell::new(None);
+            let first_output = paths.len();
             let fork = partition_outcome_cases(
                 &nodes,
                 Some(root),
@@ -318,6 +322,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     OutcomeSplitFailure::Partition(error)
                 }
             })?;
+            forked |= paths.len() - first_output > 1;
             evidence_plan.push(fork);
         }
         let candidates = crate::kernel::program_function_execution_candidates_from_retained_paths(
@@ -346,12 +351,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             Vec::new(),
         );
         let state = driver_proof.publish_checked_transition(transition)?;
-        Ok(Proof {
-            site: driver_proof.site.clone(),
-            context: driver_proof.context.clone(),
-            state,
-            node: driver_proof.node.clone(),
-        })
+        Ok((
+            Proof {
+                site: driver_proof.site.clone(),
+                context: driver_proof.context.clone(),
+                state,
+                node: driver_proof.node.clone(),
+            },
+            forked,
+        ))
     }
 }
 

@@ -3123,8 +3123,10 @@ The arms can use nested logical splits and local marks. See
 `mdtests/return_join_with_nested_splits_and_mark.md` and
 [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
 
-After execution, arms written with `have`, `apply`, and `instantiate` can rejoin
-over the shared outcome state (`mdtests/if_after_execution_rejoins.md`). Arms can
+After execution, arms that establish facts over the same outcome state can
+rejoin. An arm can use local bindings from `obtain` to prove those facts.
+The bindings themselves end at the arm. This also applies to `cases` and
+`match` (`mdtests/return_joins_keep_arm_witnesses_local.md`). Arms can
 also close their claims separately
 (`mdtests/a_proof_if_after_execution_closes_its_claims_in_each_arm.md`).
 A `threw` arm can split on the payload binding or on `exception`.

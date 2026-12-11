@@ -219,22 +219,14 @@ fn defer_return_interface_join<'a>(
     Ok(proof)
 }
 
-// Observing an exact memory range adds a fact without changing the
-// resource state. Observing a composite can also add held views.
-fn observes_memory_subject(mut subject: &ResourceSubject) -> bool {
-    while let ResourceSubject::At { resource, .. } = subject {
-        subject = resource;
-    }
-    matches!(
-        subject,
-        ResourceSubject::Memory(_) | ResourceSubject::SavedMemory { .. }
-    )
-}
-
-// A return interface borrows the outcome's fixed state. Lower the written
-// logical structure into the proposition runner; operations that can change
-// the outcome itself still belong to the outcome cursor.
-fn return_fact_script(mut body: &InternalProofNode, explicit: bool) -> Option<Vec<ProofTactic>> {
+// Translate the logical structure into the common proposition runner at
+// the outcome's fixed state. The runner checks each arm and publishes the
+// intersection of its live arms' checked facts. Outcome-state operations
+// and bare arms that work on the contract's goals stay with the cursor.
+fn return_proposition_script(
+    mut body: &InternalProofNode,
+    explicit: bool,
+) -> Option<Vec<ProofTactic>> {
     let mut script = Vec::new();
     loop {
         body = match body {
@@ -244,21 +236,8 @@ fn return_fact_script(mut body: &InternalProofNode, explicit: bool) -> Option<Ve
                 continuation,
             } => {
                 for step in tactics {
-                    match &step.tactic {
-                        ProofTactic::Have(_)
-                        | ProofTactic::ApplyFact(_)
-                        | ProofTactic::ApplyTheorem(_)
-                        | ProofTactic::Instantiate { .. }
-                        | ProofTactic::Reveal(_)
-                        | ProofTactic::Mark(_)
-                        | ProofTactic::PointLet { .. }
-                        | ProofTactic::ObserveResource(
-                            ResourceClause::OwnMemory(_) | ResourceClause::ViewMemory(_),
-                        ) => {}
-                        ProofTactic::ObserveSubject(subject)
-                            if observes_memory_subject(subject) => {}
-                        ProofTactic::Close | ProofTactic::CloseByFact if explicit => {}
-                        _ => return None,
+                    if !SourceContext::admits_return_arm_step(&step.tactic, explicit) {
+                        return None;
                     }
                     script.push(step.tactic.clone());
                 }
@@ -276,8 +255,8 @@ fn return_fact_script(mut body: &InternalProofNode, explicit: bool) -> Option<Ve
                 script.push(ProofTactic::If(ProofIf {
                     condition: condition.clone(),
                     ensuring: ensuring.map(<[_]>::to_vec),
-                    then_tactics: return_fact_script(then_branch, ensuring.is_some())?,
-                    else_tactics: return_fact_script(else_branch, ensuring.is_some())?,
+                    then_tactics: return_proposition_script(then_branch, ensuring.is_some())?,
+                    else_tactics: return_proposition_script(else_branch, ensuring.is_some())?,
                 }));
                 continuation
             }
@@ -293,8 +272,8 @@ fn return_fact_script(mut body: &InternalProofNode, explicit: bool) -> Option<Ve
                 script.push(ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
                     disjunction,
                     ensuring.map(<[_]>::to_vec),
-                    return_fact_script(then_branch, ensuring.is_some())?,
-                    return_fact_script(else_branch, ensuring.is_some())?,
+                    return_proposition_script(then_branch, ensuring.is_some())?,
+                    return_proposition_script(else_branch, ensuring.is_some())?,
                 )));
                 continuation
             }
@@ -314,7 +293,7 @@ fn return_fact_script(mut body: &InternalProofNode, explicit: bool) -> Option<Ve
                             type_name: arm.type_name.clone(),
                             variant: arm.variant.clone(),
                             bindings: arm.bindings.clone(),
-                            tactics: return_fact_script(body, ensuring.is_some())?,
+                            tactics: return_proposition_script(body, ensuring.is_some())?,
                         })
                     })
                     .collect::<Option<_>>()?;
@@ -394,7 +373,7 @@ fn preservation_fact_join_prefix(mut body: &InternalProofNode) -> bool {
 }
 
 fn return_fact_interface_arm(body: &InternalProofNode, explicit: bool) -> Option<Vec<ProofTactic>> {
-    let mut body = return_fact_script(body, explicit)?;
+    let mut body = return_proposition_script(body, explicit)?;
     body.push(ProofTactic::CloseByFact);
     Some(body)
 }
@@ -588,7 +567,7 @@ fn group_return_case_arms(
         || continuing.is_empty()
         || continuing
             .iter()
-            .any(|(_, (_, arm))| return_fact_script(arm, ensuring.is_some()).is_none())
+            .any(|(_, (_, arm))| return_proposition_script(arm, ensuring.is_some()).is_none())
     {
         return None;
     }
@@ -706,15 +685,6 @@ fn defer_post_execution_case_split<'a>(
             )?));
         }
     }
-    if !has_finishing_arm {
-        check_proposition_split_continuation(
-            &proof,
-            source_index,
-            ensuring,
-            continuation,
-            disjunction,
-        )?;
-    }
     if disjunction
         && !has_finishing_arm
         && let Some(assertions) = ensuring
@@ -780,16 +750,14 @@ fn defer_post_execution_case_split<'a>(
         && (nested
             || !explicit_cursor
                 && !proof.post_execution_if_is_path_decided(condition, disjunction)?);
-    let before = outcome_path_count(&proof);
     let split = needs_split.then(|| proof.driver().split_outcome_paths(&deferred));
-    let forks_instead_of_joining = |split: &Proof<'_>| {
+    let forks_instead_of_joining = || {
         !has_finishing_arm
-            && outcome_path_count(split) > before
             && (!ends_after_split(continuation) || (!disjunction && ensuring.is_some()))
     };
     let needs_join = deferred.reads_deferred_binding
         || match &split {
-            Some(Ok(split)) => outcome_path_count(split) > before,
+            Some(Ok((_, forked))) => *forked,
             Some(Err(OutcomeSplitFailure::Partition(_) | OutcomeSplitFailure::Condition(_))) => {
                 !disjunction
             }
@@ -811,13 +779,17 @@ fn defer_post_execution_case_split<'a>(
     }
     if let Some(split) = split {
         match split {
-            Ok(split) if forks_instead_of_joining(&split) => {
-                let error = post_execution_if_forks_the_proof();
+            Ok((split, true)) if forks_instead_of_joining() => {
+                let error = if disjunction {
+                    terminal_cases_continuation_error()
+                } else {
+                    post_execution_if_forks_the_proof()
+                };
                 return Err(split
                     .at_source_tactic(source_index)
                     .attach_step_diagnostic(error));
             }
-            Ok(split) => proof = split,
+            Ok((split, _)) => proof = split,
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
             Err(OutcomeSplitFailure::Condition(reason)) => {
                 return Err(unlowered_condition(&proof, source_index, "if", &reason));
@@ -862,7 +834,7 @@ fn group_return_match_arms(
         return None;
     }
     if arms.iter().zip(&finishes).any(|(arm, finishes)| {
-        !finishes && return_fact_script(arm, source.ensuring.is_some()).is_none()
+        !finishes && return_proposition_script(arm, source.ensuring.is_some()).is_none()
     }) {
         return None;
     }
@@ -997,9 +969,6 @@ fn defer_post_execution_match<'a>(
             expansion_capture,
         )?));
     }
-    if !arms.iter().any(|arm| direct_finish_site(arm).is_some()) {
-        check_match_continuation(&proof, proof_match, source_index, continuation)?;
-    }
     let bindings = &proof
         .execution()
         .expect("the match is deferred on a terminal frontier")
@@ -1017,7 +986,15 @@ fn defer_post_execution_match<'a>(
         proof
     } else {
         match proof.driver().split_outcome_paths(&deferred) {
-            Ok(split) => split,
+            Ok((split, forked)) => {
+                // A match that selects one constructor per checked outcome
+                // can continue on those same outcomes. A newly forked cursor
+                // cannot run a shared continuation on each of its copies.
+                if forked && !arms.iter().any(|arm| direct_finish_site(arm).is_some()) {
+                    check_match_continuation(&proof, proof_match, source_index, continuation)?;
+                }
+                split
+            }
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
             Err(OutcomeSplitFailure::Condition(reason)) => {
                 return Err(unlowered_condition(&proof, source_index, "match", &reason));
@@ -1060,14 +1037,13 @@ pub(in crate::surface::proof) fn terminal_cases_continuation_error() -> ClickErr
     .with_proof_refusal(ProofRefusal::Tactic)
 }
 
-fn check_proposition_split_continuation(
+fn check_preservation_split_continuation(
     proof: &Proof<'_>,
     source_index: usize,
-    ensuring: Option<&[ProofAssertion]>,
     continuation: &InternalProofNode,
     disjunction: bool,
 ) -> Result<(), ClickError> {
-    if ensuring.is_none() && !ends_after_split(continuation) {
+    if !ends_after_split(continuation) {
         let error = if disjunction {
             terminal_cases_continuation_error()
         } else {
@@ -1095,14 +1071,6 @@ fn check_match_continuation(
             .attach_step_diagnostic(terminal_match_continuation_error()));
     }
     Ok(())
-}
-
-/// The number of checked outcome paths at function exit.
-fn outcome_path_count(proof: &Proof<'_>) -> usize {
-    proof
-        .execution()
-        .and_then(|execution| execution.core.frontier.execution())
-        .map_or(0, |checked| checked.paths().len())
 }
 
 /// `close_invariants()` is smart: it plans the back-edge bundle body. It has
@@ -4809,10 +4777,9 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                     }
                 }
                 let joining = if finishes == [false, false] {
-                    check_proposition_split_continuation(
+                    check_preservation_split_continuation(
                         &proof,
                         *source_index,
-                        None,
                         continuation,
                         disjunction,
                     )?;
