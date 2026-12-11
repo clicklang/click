@@ -318,12 +318,15 @@ through two calls to a pointer-taking helper without resetting the state.
   `uint8`; `unsigned short` and `uint16_t` map to `uint16`; `unsigned int` and
   `uint32_t` map to `uint32`; `long`, `long long`, and `int64_t` map to
   `int64`; `ssize_t` also maps to `int64`; `unsigned long`, `unsigned long
-  long`, `uint64_t`, and `size_t` map to `uint64`. As C types, `size_t` and
-  `ssize_t` are `unsigned long` and `long` on both targets; `int64_t` and
+  long`, `uint64_t`, `size_t`, and `uintptr_t` map to `uint64`. As C types,
+  `size_t` and `uintptr_t` are `unsigned long` on both targets.
+  `ssize_t` is `long` on both targets. The names `int64_t` and
   `uint64_t` are `long` and `unsigned long` in user space (glibc) and `long
   long` and `unsigned long long` on the kernel target, whose `s64`/`u64` they
   follow. See `mdtests/size_t_and_int64_t_are_long_types_in_user_space.md`
   and `mdtests/int64_t_is_long_long_on_the_kernel_target.md`.
+  A pointer can round-trip through `uintptr_t` using the existing pointer
+  and integer casts. See `mdtests/c_uintptr_t_pointer_round_trip.md`.
   C and Click accept valid contiguous standard integer specifiers in any
   order: `long unsigned int` and `int unsigned long` both mean `uint64`.
   `short`, `long`, and `long long` accept an optional `int`; bare `signed`

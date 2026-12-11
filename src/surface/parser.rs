@@ -1527,6 +1527,7 @@ pub(super) fn is_c_type_keyword(name: &str) -> bool {
             | "short"
             | "long"
             | "size_t"
+            | "uintptr_t"
             | "ssize_t"
             | "int8_t"
             | "int16_t"
@@ -7596,7 +7597,7 @@ impl Parser {
                 "uint32" | "uint32_t" => InterfaceType::UInt32,
                 "int64" | "ssize_t" => InterfaceType::Int64(LongRank::Long),
                 "int64_t" => InterfaceType::Int64(typedef_rank),
-                "uint64" | "size_t" => InterfaceType::UInt64(LongRank::Long),
+                "uint64" | "size_t" | "uintptr_t" => InterfaceType::UInt64(LongRank::Long),
                 "uint64_t" => InterfaceType::UInt64(typedef_rank),
                 "int128" => InterfaceType::Int128,
                 "uint128" => InterfaceType::UInt128,
