@@ -15097,6 +15097,135 @@ mod variable_provenance {
         );
     }
 
+    /// Two fields of one recorded point holding the same variable: the
+    /// cell the point recorded last for it (the highest address its changed
+    /// cells give) names it, whichever order the stores ran in and in a
+    /// clone of the recorded points. A later point that overwrites that
+    /// field and stores the variable in the other field names the other.
+    #[test]
+    fn a_recorded_aggregate_holding_is_chosen_by_key_and_follows_overwrite() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let variable = Variable(1_056_103);
+        let slot = Address::new(
+            AddressBase::Concrete("local:aggregate-order".into()),
+            AddressOffset::constant(0),
+        );
+        let layout = crate::kernel::AggregateLayout::new(
+            8,
+            4,
+            vec![
+                crate::kernel::AggregateField::new("a", 0, ProgramType::Int32),
+                crate::kernel::AggregateField::new("b", 4, ProgramType::Int32),
+            ],
+        );
+        let a = slot.clone();
+        let b = slot.with_offset(AddressOffset::constant(4));
+        let held = || crate::kernel::int32(OldMachineTerm::var(variable));
+        let entry = SymbolicMemory::new().with_block("local:aggregate-order", 8);
+        let state = |memory: SymbolicMemory| {
+            ExecutionState::new()
+                .with_memory(memory)
+                .with_aggregate_local("record", layout.clone(), slot.clone())
+        };
+        let point = |index| {
+            ProgramPointSelector::from(ProgramPointRef {
+                region: CodeRegionRef::Region(index),
+                kind: ProgramPointKind::Exit,
+            })
+        };
+        let raise = |recorded: &RecordedStates| {
+            let _points = SynthesisRecordedPointsScope::enter(recorded);
+            raise_kernel_term(
+                &leaf(variable),
+                ParameterBinding::default(),
+                &state(SymbolicMemory::new()),
+                &BTreeMap::new(),
+            )
+            .map(|raised| diagnostics::describe_contract_expression(&raised))
+        };
+        let forward = entry
+            .clone()
+            .store(a.clone(), held())
+            .store(b.clone(), held());
+        let backward = entry
+            .clone()
+            .store(b.clone(), held())
+            .store(a.clone(), held());
+        for both in [forward.clone(), backward] {
+            let mut recorded = RecordedStates::new();
+            recorded.insert(point(0), state(entry.clone()));
+            recorded.insert(point(1), state(both));
+            let expected = Some("at(region(1).exit, record->b)");
+            assert_eq!(raise(&recorded).as_deref(), expected);
+            assert_eq!(raise(&recorded.clone()).as_deref(), expected);
+        }
+        let mut recorded = RecordedStates::new();
+        recorded.insert(point(0), state(entry.clone()));
+        let only_b = entry.clone().store(b.clone(), held());
+        recorded.insert(point(1), state(only_b.clone()));
+        let moved = only_b.store(b, crate::kernel::int32(9)).store(a, held());
+        recorded.insert(point(2), state(moved));
+        assert_eq!(
+            raise(&recorded).as_deref(),
+            Some("at(region(2).exit, record->a)")
+        );
+    }
+
+    /// A load of a local aggregate's own cell, in a state with no recorded
+    /// point, is named by that field: the load names its cell. A load of
+    /// another block's cell holding the same value is not placed in the
+    /// aggregate.
+    #[test]
+    fn a_load_of_a_local_aggregate_cell_is_named_by_its_field() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let slot = Address::new(
+            AddressBase::Concrete("local:aggregate-load".into()),
+            AddressOffset::constant(0),
+        );
+        let layout = crate::kernel::AggregateLayout::new(
+            8,
+            4,
+            vec![
+                crate::kernel::AggregateField::new("a", 0, ProgramType::Int32),
+                crate::kernel::AggregateField::new("b", 4, ProgramType::Int32),
+            ],
+        );
+        let b = slot.with_offset(AddressOffset::constant(4));
+        let state = ExecutionState::new()
+            .with_memory(
+                SymbolicMemory::new()
+                    .with_block("local:aggregate-load", 8)
+                    .with_block("heap:aggregate-load", 4),
+            )
+            .with_aggregate_local("record", layout, slot);
+        let heap = Address::new(
+            AddressBase::Concrete("heap:aggregate-load".into()),
+            AddressOffset::constant(0),
+        );
+        let read = |cell: &Address| {
+            OldMachineTerm::read_named(
+                state.program_point(),
+                Box::new(cell.clone()),
+                crate::kernel::LoadKind::Int32,
+            )
+        };
+        let (of_b, of_heap) = (read(&b), read(&heap));
+        let memory = state
+            .memory()
+            .clone()
+            .store(b, crate::kernel::int32(of_b.clone()))
+            .store(heap, crate::kernel::int32(of_heap.clone()));
+        let state = state.with_memory(memory);
+        let field = |term: &OldMachineTerm| {
+            synthesize_local_aggregate_field(term, &state)
+                .map(|raised| diagnostics::describe_contract_expression(&raised))
+        };
+        assert_eq!(field(&of_b).as_deref(), Some("record->b"));
+        assert_eq!(field(&of_heap), None);
+    }
+
     /// An ordinary variable with no minting provenance is named by the
     /// recorded local that held it.
     #[test]
