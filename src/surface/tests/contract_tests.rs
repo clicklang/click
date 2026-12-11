@@ -4254,8 +4254,8 @@ fn a_let_bound_resource_instance_raises_as_its_binder() {
 
 /// `main` owns the hosted stdout stream. Its entry instance starts with an
 /// empty write history, and is still the contract's entry instance: once
-/// `keep_stream` takes the stream, the call's footprint holds the entry
-/// instance, spelled `old(out)`.
+/// `keep_stream` takes the stream alongside a writable cell, its footprint
+/// bound holds the entry instance, spelled `at(function.entry, out)`.
 #[test]
 fn the_hosted_stdout_stream_at_entry_raises_as_its_contract_binder() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
@@ -4290,6 +4290,13 @@ fn the_hosted_stdout_stream_at_entry_raises_as_its_contract_binder() {
     assert!(
         differing.is_empty(),
         "the entry stream round-trips: {differing:#?}"
+    );
+    assert!(
+        footprints.iter().any(|line| line
+            .split('\t')
+            .nth(7)
+            .is_some_and(|raised| raised.contains("at(function.entry, out)"))),
+        "the footprint bound names the entry stream: {footprints:#?}"
     );
 }
 

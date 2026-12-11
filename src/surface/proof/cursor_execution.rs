@@ -650,7 +650,7 @@ pub(super) fn execute_branch_step_from_frontier_position(
                 )
             })
             .collect::<String>();
-        return Err(ClickError::new(format!(
+        let error = ClickError::new(format!(
             "`{claim_label}` tactic {tactic_index}: `{tactic_name}` could not prove that the next C `if` condition `{}` is {expected}; got {} feasible condition paths{paths}\n{}",
             describe_program_expression(&condition),
             condition_transitions.len(),
@@ -661,7 +661,27 @@ pub(super) fn execute_branch_step_from_frontier_position(
                 parameter_binding,
                 &[]
             )
-        )));
+        ));
+        if execution.core.frontier.in_switch_case()
+            && proof_context
+                .constants
+                .source_layout
+                .branch_may_exit_switch(statement_index)
+        {
+            let path_facts = condition_transitions
+                .iter()
+                .map(|path| path.path_facts.as_slice())
+                .collect::<Vec<_>>();
+            if let Some((_, surface)) = condition_path_case_split_condition(
+                &path_facts,
+                &|fact| available_pure_facts.contains(fact),
+                &current_state,
+                proof_context,
+            ) {
+                return Err(error.with_path_case_condition(surface));
+            }
+        }
+        return Err(error);
     }
     let condition_transition = condition_transitions
         .into_iter()
@@ -1683,6 +1703,7 @@ pub(super) fn prepare_call_outcome_split(
                 loop_control: None,
                 remaining: remaining.map(Arc::new),
                 next_statement_index: after_try_statement_index,
+                switch_exit: None,
                 exceptional: Some(ExceptionalContinuation {
                     entry,
                     handler,
@@ -2187,6 +2208,7 @@ fn execute_step_from_frontier_position_selecting_path(
         SourceStatementKind::Loop { loop_index } => Some(loop_index),
         SourceStatementKind::Plain
         | SourceStatementKind::If { .. }
+        | SourceStatementKind::Switch
         | SourceStatementKind::Try { .. } => None,
     };
     let mut descended_try = false;
@@ -2213,6 +2235,7 @@ fn execute_step_from_frontier_position_selecting_path(
                 loop_control: None,
                 remaining: remaining.map(Arc::new),
                 next_statement_index: after_try,
+                switch_exit: None,
                 exceptional: Some(ExceptionalContinuation {
                     entry,
                     handler,
@@ -2266,7 +2289,13 @@ fn execute_step_from_frontier_position_selecting_path(
         )?;
         return Ok(Vec::new());
     }
-    let step_statement = source_statement;
+    let switch_dispatch = matches!(source_region.kind, SourceStatementKind::Switch);
+    let step_statement = if switch_dispatch {
+        crate::kernel::proof::switch_dispatch_statement(&source_statement)
+            .ok_or_else(|| ClickError::new("switch layout has no source switch"))?
+    } else {
+        source_statement
+    };
     if function_environment.selected_call_contract.is_some()
         && !statement_contains_call(&step_statement)
     {
@@ -3023,6 +3052,18 @@ fn execute_step_from_frontier_position_selecting_path(
         .into_iter()
         .next()
         .expect("one statement transition was required");
+    if switch_dispatch {
+        return apply_switch_dispatch(
+            execution,
+            proof_context,
+            available_pure_facts,
+            transition,
+            execution_start_state,
+            remaining,
+            statement_index,
+            source_region.continuation_node,
+        );
+    }
     apply_certified_statement_successor(
         execution,
         proof_context,
@@ -3046,6 +3087,132 @@ fn execute_step_from_frontier_position_selecting_path(
         phase_source
             .is_some_and(|phase| phase.test_position == crate::kernel::LoopTestPosition::AfterBody),
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_switch_dispatch(
+    execution: &mut ExecutionProofState,
+    proof_context: &ExecutionProofContext<'_>,
+    available_pure_facts: &mut PureFactList,
+    transition: CertifiedStatementTransition,
+    execution_start_state: ExecutionState,
+    tail: Option<ProgramStatement>,
+    statement_index: usize,
+    continuation_index: usize,
+) -> Result<Vec<Proposition>, ClickError> {
+    let layout = &proof_context.constants.source_layout;
+    match &transition.outcome {
+        StatementOutcome::RuntimeError(error) => {
+            return Err(ClickError::new(format!(
+                "{}{}",
+                describe_runtime_error(error, proof_context.parameter_binding()),
+                crate::surface::diagnostics::describe_execution_statement_site(),
+            ))
+            .with_kind(runtime_refusal_kind(error))
+            .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(error)));
+        }
+        StatementOutcome::UndefinedBehavior(error) => {
+            return Err(ClickError::new(format!(
+                "{}{}",
+                describe_function_outcome(
+                    &FunctionOutcome::UndefinedBehavior(error.clone()),
+                    proof_context.parameter_binding()
+                ),
+                crate::surface::diagnostics::describe_execution_statement_site(),
+            ))
+            .with_reported_assertion_goal(error.required_goal().cloned())
+            .with_kind(crate::surface::diagnostics::undefined_behavior_refusal_kind(error))
+            .with_proof_refusal(crate::surface::ProofRefusal::Tactic));
+        }
+        _ => {}
+    }
+    let tail = tail.map(Arc::new);
+    let selected = execution
+        .core
+        .record_switch_dispatch(
+            proof_context.function,
+            proof_context.arguments,
+            &transition.native_step,
+            &transition.context,
+            tail.clone(),
+            continuation_index,
+        )
+        .map_err(|error| {
+            ClickError::new(describe_evidence_refusal(
+                &error,
+                proof_context.parameter_binding(),
+            ))
+        })?;
+    let mut state = execution.core.reached_state().clone();
+    *available_pure_facts = transition.pure_facts;
+    execution
+        .presentation
+        .record_generated_load_bindings(&transition.generated_load_bindings);
+    execution
+        .presentation
+        .record_generated_load_source_events(&transition.generated_load_source_events);
+    execution
+        .presentation
+        .recorded_states
+        .record_read_events(statement_index, &transition.execution_facts);
+    let frontier = &mut execution.core.frontier;
+    frontier.execution_start_state = Some(execution_start_state);
+    if let Some((case, body)) = selected {
+        frontier.next_statement_index = layout
+            .switch_case_entry(statement_index, case)
+            .ok_or_else(|| ClickError::new("selected switch case has no source entry"))?;
+        frontier.position = FrontierPosition::StatementEntry { remaining: body };
+    } else {
+        state = execution
+            .core
+            .record_automatic_lifetime_end(&state, layout.automatic_exits(statement_index, false))
+            .map_err(|error| {
+                ClickError::new(describe_runtime_error(
+                    &error,
+                    proof_context.parameter_binding(),
+                ))
+            })?;
+        execution
+            .presentation
+            .recorded_states
+            .record_effect(execution.core.last_footprint.as_ref());
+        record_statement_program_state(
+            &mut execution.presentation.recorded_states,
+            proof_context.function_block,
+            statement_index,
+            ProgramPointKind::Exit,
+            state.clone(),
+        );
+        for &exited in layout.exited_branch_regions(statement_index) {
+            record_statement_program_state(
+                &mut execution.presentation.recorded_states,
+                proof_context.function_block,
+                exited,
+                ProgramPointKind::Exit,
+                state.clone(),
+            );
+        }
+        let frontier = &mut execution.core.frontier;
+        frontier.next_statement_index = continuation_index;
+        if let Some(remaining) =
+            tail.or_else(|| resume_after_completed_region(frontier).map(Arc::new))
+        {
+            frontier.position = FrontierPosition::StatementEntry { remaining };
+        } else if !finish_exhausted_region(frontier) {
+            return Err(ClickError::new(
+                "switch reached the end of the function without a return",
+            ));
+        }
+    }
+    execution.core.state = state.clone().into();
+    record_statement_program_state(
+        &mut execution.presentation.recorded_states,
+        proof_context.function_block,
+        execution.core.frontier.next_statement_index,
+        ProgramPointKind::Entry,
+        state,
+    );
+    Ok(transition.introduced_facts)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3656,6 +3823,19 @@ fn apply_certified_statement_successor(
             // own continuation.
             *available_pure_facts = successor_pure_facts;
             execution.core.frontier.execution_start_state = Some(execution_start_state);
+            if let Some(switch) = proof_context
+                .constants
+                .source_layout
+                .switch_break_owner(statement_index)
+            {
+                record_statement_program_state(
+                    &mut execution.presentation.recorded_states,
+                    function_block,
+                    switch,
+                    ProgramPointKind::Exit,
+                    (*next_state).clone(),
+                );
+            }
             execution.core.state = (*next_state).into();
             if matches!(
                 execution.core.frontier.position,

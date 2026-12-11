@@ -412,24 +412,55 @@ pub(in crate::surface) fn resolve_resource_field_schema(
 pub(in crate::surface) fn check_resource_field_schemas(
     file: &mut ClickFile,
 ) -> Result<(), ClickError> {
-    let library_resources = super::super::validation::file_library(file)?.resource_definitions();
-    if library_resources
+    let library = super::super::validation::file_library(file)?;
+    if library
+        .resource_definitions()
         .iter()
         .chain(&file.resource_definitions)
         .all(|definition| !definition.supports_named_instances())
     {
         return Ok(());
     }
-    let environment = ClickFunctionEnvironment::with_algebraic_types(
-        &[],
-        &super::super::validation::combined_algebraic_type_definitions(file)?,
-    );
+    let algebraic_types = super::super::validation::combined_algebraic_type_definitions(file)?;
+    annotate_resource_field_schemas(
+        file,
+        library.resource_definitions(),
+        &algebraic_types,
+        library.next_resource_field_variable(),
+    )?;
+    Ok(())
+}
+
+// Keep these variables separate from C/spec variables and composite witnesses.
+pub(in crate::surface) const FIRST_RESOURCE_FIELD_VARIABLE: u64 = 9_000_000_000;
+
+/// Annotate contracts from an already assembled set of declarations. Library
+/// selections use this directly, before they are available to client files.
+pub(in crate::surface) fn annotate_resource_field_schemas(
+    file: &mut ClickFile,
+    library_resources: &[ResourceDefinition],
+    algebraic_types: &[AlgebraicTypeDefinition],
+    mut next_field_variable: u64,
+) -> Result<u64, ClickError> {
+    if library_resources
+        .iter()
+        .chain(&file.resource_definitions)
+        .all(|definition| !definition.supports_named_instances())
+    {
+        return Ok(next_field_variable);
+    }
+    let environment = ClickFunctionEnvironment::with_algebraic_types(&[], algebraic_types);
     let mut schemas = BTreeMap::new();
     for definition in library_resources
         .iter()
         .filter(|definition| definition.supports_named_instances())
     {
-        let schema = resolve_resource_field_schema(definition, &environment)?;
+        let schema = definition.field_schema.clone().ok_or_else(|| {
+            ClickError::new(format!(
+                "library resource `{}` has no checked schema",
+                definition.name()
+            ))
+        })?;
         schemas.insert(definition.name().to_string(), schema);
     }
     for definition in &mut file.resource_definitions {
@@ -440,10 +471,6 @@ pub(in crate::surface) fn check_resource_field_schemas(
         schemas.insert(definition.name().to_string(), schema.clone());
         definition.field_schema = Some(schema);
     }
-    // Separate from the existing C/spec and composite-witness ranges. These
-    // variables are collected from the entry resource state by the kernel's
-    // fresh-variable allocator, so later execution cannot reuse their IDs.
-    let mut next_field_variable = 9_000_000_000u64;
     for definition in &mut file.resource_definitions {
         for parameter in &mut definition.resource_parameters {
             let ResourceClause::Named { binding, resource } = parameter else {
@@ -596,7 +623,7 @@ pub(in crate::surface) fn check_resource_field_schemas(
             }
         }
     }
-    Ok(())
+    Ok(next_field_variable)
 }
 
 /// Registers one verified function's entry model fields, so a refusal can
@@ -3922,30 +3949,11 @@ fn function_contract_summary_with_source(
                 )
             }),
     );
-    let all_predicates = spec_definitions
-        .predicates
-        .definitions
-        .keys()
-        .cloned()
-        .collect::<Vec<_>>();
-    let unfold_contract_predicates = |proposition: &SyntaxProposition| {
-        // Apply the predicate's character-byte adapter before substitution:
-        // otherwise its uint8 reads inherit the caller parameter's signed
-        // char type, unlike the predicate used by the entry proof.
-        let elaborated =
-            elaborate_character_byte_views(proposition, spec_definitions.predicates, &|name| {
-                parsed_function
-                    .parameters()
-                    .iter()
-                    .find(|parameter| parameter.name() == name)
-                    .map(crate::languages::interface::ImportedParameter::interface_type)
-            });
-        unfold_click_predicates_in_proposition_with_active(
-            spec_definitions.predicates,
-            &all_predicates,
-            elaborated.as_ref().unwrap_or(proposition),
-            &mut BTreeSet::new(),
-        )
+    // The predicates a clause reaches, with their bodies: the clause
+    // lowers with each unfolded, so what the contract can carry is decided
+    // over the clause and these bodies.
+    let reachable_predicates = |proposition: &SyntaxProposition| {
+        reachable_predicate_bodies(proposition, spec_definitions.predicates)
     };
     let mut opaque_contract_supported = true;
     clear_opaque_contract_refusal(function_block.signature().name());
@@ -3994,14 +4002,16 @@ fn function_contract_summary_with_source(
                 )
             })
             .transpose();
-        let Ok(proposition) = unfold_contract_predicates(&proposition) else {
-            opaque_contract_supported = false;
-            continue;
-        };
+        let predicates = reachable_predicates(&proposition);
         // An entry requirement the contract cannot carry would be neither
         // assumed by the body nor checked at a call, so it is refused rather
         // than dropped.
-        if let Some(refusal) = unassumable_requirement(&proposition) {
+        if let Some(refusal) = unassumable_requirement(&proposition).or_else(|| {
+            predicates.iter().find_map(|(name, body)| {
+                unassumable_requirement(body)
+                    .map(|refusal| format!("calls predicate `{name}`, which {refusal}"))
+            })
+        }) {
             return Err(ClickError::new(format!(
                 "`requires` clause {} of `{}` {refusal}",
                 source_index + 1,
@@ -4009,7 +4019,11 @@ fn function_contract_summary_with_source(
             ))
             .with_kind(crate::surface::ClickErrorKind::Type));
         }
-        if !proposition_supported_in_opaque_contract(&proposition) {
+        if !proposition_supported_in_opaque_contract(&proposition)
+            || !predicates
+                .iter()
+                .all(|(_, body)| proposition_supported_in_opaque_contract(body))
+        {
             opaque_contract_supported = false;
             continue;
         }
@@ -4017,8 +4031,11 @@ fn function_contract_summary_with_source(
             declared.elaborate_contract_clause(&proposition, &context);
         #[cfg(debug_assertions)]
         elaborator::check_stored_elaboration(&lowerer, &surface, &proposition, &context);
-        match lowerer.lower_elaborated_contract_proposition(&surface, elaboration_failure, &context)
-        {
+        lowerer.unfolding_predicates = Some(UnfoldingPredicates::default());
+        let unfolded =
+            lowerer.lower_elaborated_contract_proposition(&surface, elaboration_failure, &context);
+        lowerer.unfolding_predicates = None;
+        match unfolded {
             Ok(proposition) => {
                 if let Ok(Some(predicate)) = opaque_predicate {
                     predicate_unfoldings.push(
@@ -4083,23 +4100,26 @@ fn function_contract_summary_with_source(
                 )
             })
             .transpose();
-        let Ok(proposition) = unfold_contract_predicates(proposition) else {
-            opaque_contract_supported = false;
-            continue;
-        };
-        if !proposition_supported_in_opaque_contract(&proposition) {
+        if !proposition_supported_in_opaque_contract(proposition)
+            || !reachable_predicates(proposition)
+                .iter()
+                .all(|(_, body)| proposition_supported_in_opaque_contract(body))
+        {
             opaque_contract_supported = false;
             continue;
         }
         let (surface, elaboration_failure) =
-            declared.elaborate_contract_clause(&proposition, &ensures_context);
+            declared.elaborate_contract_clause(proposition, &ensures_context);
         #[cfg(debug_assertions)]
-        elaborator::check_stored_elaboration(&lowerer, &surface, &proposition, &ensures_context);
-        match lowerer.lower_elaborated_contract_proposition(
+        elaborator::check_stored_elaboration(&lowerer, &surface, proposition, &ensures_context);
+        lowerer.unfolding_predicates = Some(UnfoldingPredicates::default());
+        let unfolded = lowerer.lower_elaborated_contract_proposition(
             &surface,
             elaboration_failure,
             &ensures_context,
-        ) {
+        );
+        lowerer.unfolding_predicates = None;
+        match unfolded {
             Ok(proposition) => {
                 if let Ok(Some(predicate)) = opaque_predicate {
                     predicate_unfoldings.push(PredicateUnfolding::new(
@@ -4233,6 +4253,34 @@ fn function_contract_summary_with_source(
         predicate_unfoldings,
         recursion_measure,
     ))
+}
+
+/// Each predicate `proposition` calls, directly or through the bodies of
+/// the predicates it calls, with its body: once each, in first-call order.
+fn reachable_predicate_bodies<'p>(
+    proposition: &SyntaxProposition,
+    predicates: &'p PredicateEnvironment,
+) -> Vec<(&'p str, &'p SyntaxProposition)> {
+    let mut seen = BTreeSet::new();
+    let mut reached = Vec::new();
+    let mut pending = BTreeSet::new();
+    crate::surface::validation::collect_called_predicates(proposition, &mut pending);
+    let mut queue = pending
+        .into_iter()
+        .collect::<std::collections::VecDeque<_>>();
+    while let Some(name) = queue.pop_front() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let Some(definition) = predicates.get(&name) else {
+            continue;
+        };
+        let mut called = BTreeSet::new();
+        crate::surface::validation::collect_called_predicates(definition.body(), &mut called);
+        queue.extend(called);
+        reached.push((definition.name(), definition.body()));
+    }
+    reached
 }
 
 /// Why a `requires` clause cannot be a function's entry assumption: it
@@ -6525,8 +6573,12 @@ impl AnnotationLowerer<'_> {
         body: &crate::surface::SurfaceProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
-        let mut predicate_environment =
-            SpecElaborationContext::with_current_point(environment.current_point.clone());
+        let mut predicate_environment = if self.unfolding_predicates.is_some() {
+            environment.state_only()
+        } else {
+            SpecElaborationContext::with_current_point(environment.current_point.clone())
+        };
+        predicate_environment.hides_declarations = true;
         for (parameter, argument) in definition.parameters().iter().zip(arguments) {
             let name = parameter.name().to_string();
             match argument {
@@ -6534,8 +6586,21 @@ impl AnnotationLowerer<'_> {
                     let value = self.lower_surface_algebraic(term, environment)?;
                     predicate_environment.algebraic_values.insert(name, value);
                 }
-                crate::surface::SurfaceArgument::ArrayRef { array, .. } => {
-                    let array_ref = self.lower_surface_array_ref(array, environment)?;
+                // An array viewed as the parameter's own elements is bound
+                // as the call applies it: its pointer cast to theirs.
+                crate::surface::SurfaceArgument::ArrayRef { array, view } => {
+                    let mut array_ref = self.lower_surface_array_ref(array, environment)?;
+                    if let Some(view) = view {
+                        if let Some(pointer_type) = view.pointer_to() {
+                            array_ref.pointer =
+                                SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
+                        }
+                        array_ref.element_type = *view;
+                    }
+                    // A bare read of the parameter is the array's pointer.
+                    predicate_environment
+                        .values
+                        .insert(name.clone(), array_ref.pointer.clone());
                     predicate_environment.array_refs.insert(name, array_ref);
                 }
                 crate::surface::SurfaceArgument::Native(term) => {
@@ -10138,6 +10203,7 @@ fn point_environment(
         contract_result: environment.contract_result.clone(),
         contract_exception_type: environment.contract_exception_type,
         checking_definedness: environment.checking_definedness,
+        hides_declarations: environment.hides_declarations,
     }))
 }
 

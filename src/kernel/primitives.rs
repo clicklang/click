@@ -534,6 +534,9 @@ pub(crate) enum Producer {
     AlgebraicBinder,
     /// The arbitrary value stored in a linked, const C library object.
     CLibraryValue,
+    /// A private pointer witness with no recorded origin when its resource
+    /// body first names it.
+    ResourceWitness,
 }
 
 // Hash the number before the origin, as before the fields were reordered for

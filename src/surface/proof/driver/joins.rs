@@ -94,8 +94,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // A planner `if` at a C `if` whose condition has one path per truth
         // value enters an actual C `if` arm, including its branch-entry
         // statement steps. Every other planner `if` is a proof-level case
-        // split: a native C `switch` is one checked statement whose symbolic
-        // dispatch needs each generated arm to supply its selected case fact;
+        // split: a symbolic C `switch` dispatch needs each generated arm to
+        // supply its selected case fact before entering the case;
         // a statement or condition with path cases (a load that may read an
         // earlier store's cell, a short-circuit condition) needs each case's
         // facts before its one successor exists. The planner splits such an

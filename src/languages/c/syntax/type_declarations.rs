@@ -275,7 +275,7 @@ impl Parser {
         self.expect(Token::Semicolon)
     }
 
-    // Named declarations and anonymous typedefs share the same ABI layout.
+    // Named declarations, anonymous typedefs and inline union members share the same ABI layout.
     // The caller consumes the declarator and its trailing semicolon.
     pub(super) fn parse_union_body(&mut self, name: String) -> Result<(), CSyntaxError> {
         if self.unions.contains_key(&name) {
@@ -403,7 +403,9 @@ impl Parser {
                 self.parse_static_assert()?;
                 continue;
             }
-            let field_type = self.parse_type_with_anonymous_struct(false, true, false)?;
+            let inline_union =
+                self.peek_ident() == Some("union") && self.peek_next() == Some(&Token::LBrace);
+            let field_type = self.parse_type_with_anonymous_struct(inline_union, true, false)?;
             if let Some((field_name, interface_type, function_pointer_signature)) =
                 self.parse_function_pointer_declarator(field_type.clone())?
             {

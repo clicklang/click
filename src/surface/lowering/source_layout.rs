@@ -92,6 +92,9 @@ struct SourceExecutionLayoutData {
     /// Source parameter names, indexed once for proof output freshness checks.
     parameter_names: BTreeSet<String>,
     statements: BTreeMap<usize, SourceStatementRegion>,
+    switch_cases: BTreeMap<usize, Vec<usize>>,
+    switch_breaks: BTreeMap<usize, usize>,
+    switch_continues: BTreeSet<usize>,
     /// Static stores to named locals, indexed once in executable preorder.
     assignments: BTreeMap<String, Vec<usize>>,
     reads: Vec<usize>,
@@ -278,6 +281,7 @@ pub(in crate::surface) struct SourceStatementRegion {
 #[derive(Clone, Copy)]
 pub(in crate::surface) enum SourceStatementKind {
     Plain,
+    Switch,
     If {
         then_statement_index: usize,
         else_statement_index: usize,
@@ -711,6 +715,30 @@ impl SourceExecutionLayout {
 
     pub(in crate::surface) fn loop_update_entry(&self, index: usize) -> Option<usize> {
         self.data.loop_updates.get(&index).copied()
+    }
+
+    pub(in crate::surface) fn switch_case_entry(
+        &self,
+        switch: usize,
+        case: usize,
+    ) -> Option<usize> {
+        self.data.switch_cases.get(&switch)?.get(case).copied()
+    }
+
+    pub(in crate::surface) fn switch_break_owner(&self, statement: usize) -> Option<usize> {
+        self.data.switch_breaks.get(&statement).copied()
+    }
+
+    /// An arm containing an exit from a switch keeps its enclosing switch
+    /// continuation on both proof paths. Look up the transfer by source range.
+    pub(in crate::surface) fn branch_may_exit_switch(&self, index: usize) -> bool {
+        self.statement(index).is_some_and(|region| {
+            let arms = index + 1..region.continuation_node;
+            matches!(region.kind, SourceStatementKind::If { .. })
+                && !arms.is_empty()
+                && (self.data.switch_breaks.range(arms.clone()).next().is_some()
+                    || self.data.switch_continues.range(arms).next().is_some())
+        })
     }
 
     pub(in crate::surface) fn for_function(
@@ -1854,6 +1882,35 @@ impl SourceExecutionLayout {
                     );
                     statement_index
                 }
+                syntax::CStatement::Switch { cases, .. } => {
+                    let header = *next_statement_index;
+                    let site = record_site(layout, header, statement, enclosing);
+                    *next_statement_index += 1;
+                    let mut entries = Vec::with_capacity(cases.len());
+                    let mut last = None;
+                    for case in cases {
+                        entries.push(*next_statement_index);
+                        last = Some(visit(
+                            case.body(),
+                            next_statement_index,
+                            next_loop_index,
+                            layout,
+                            site.as_ref(),
+                        ));
+                    }
+                    if let Some(last) = last {
+                        redirect_control_successor(layout, last, header, *next_statement_index);
+                    }
+                    layout.switch_cases.insert(header, entries);
+                    layout.statements.insert(
+                        header,
+                        SourceStatementRegion {
+                            continuation_node: *next_statement_index,
+                            kind: SourceStatementKind::Switch,
+                        },
+                    );
+                    header
+                }
                 _ => {
                     let statement_index = *next_statement_index;
                     record_site(layout, statement_index, statement, enclosing);
@@ -1917,7 +1974,10 @@ impl SourceExecutionLayout {
                 .entry(exited_if_index)
                 .or_default()
                 .push(last_statement_index);
-            if let SourceStatementKind::If { .. } = region.kind {
+            if matches!(
+                region.kind,
+                SourceStatementKind::If { .. } | SourceStatementKind::Switch
+            ) {
                 // In statement order, each statement once: what the scan of
                 // every statement's list returned.
                 let mut arm_lasts: Vec<usize> = layout
@@ -3022,6 +3082,7 @@ struct AutomaticScope {
     all_exits: imbl::Vector<crate::kernel::BindingName>,
     continue_exits: imbl::Vector<crate::kernel::BindingName>,
     loop_head: Option<usize>,
+    switch_break: Option<(usize, imbl::Vector<crate::kernel::BindingName>)>,
 }
 
 impl AutomaticScope {
@@ -3041,15 +3102,24 @@ impl AutomaticScope {
                 .map(|parent| parent.continue_exits.clone())
                 .unwrap_or_default()
         };
+        let mut switch_break = if loop_head.is_some() {
+            None
+        } else {
+            parent.and_then(|parent| parent.switch_break.clone())
+        };
         for name in names.iter().rev() {
             all_exits.push_front(name.clone());
             continue_exits.push_front(name.clone());
+            if let Some((_, exits)) = &mut switch_break {
+                exits.push_front(name.clone());
+            }
         }
         Self {
             names,
             all_exits,
             continue_exits,
             loop_head: loop_head.or_else(|| parent.and_then(|parent| parent.loop_head)),
+            switch_break,
         }
     }
 
@@ -3360,16 +3430,48 @@ fn collect_automatic_exits(source: &syntax::CStatement, layout: &mut SourceExecu
                 }
                 vec![head]
             }
-            S::Switch { .. } => {
-                layout
-                    .automatic_continue_exits
-                    .insert(head, AutomaticScope::exits(scopes, true));
+            S::Switch { cases, .. } => {
+                let mut names = Vec::new();
+                for case in cases {
+                    declarations(case.body(), &mut names);
+                }
+                let mut switch = AutomaticScope::new(scopes.last(), names, None);
+                switch.switch_break = Some((head, switch.names.iter().cloned().collect()));
+                scopes.push(switch);
+                let mut tails = Vec::new();
+                for case in cases {
+                    tails = visit(case.body(), index, scopes, layout);
+                }
+                let names = scopes.pop().expect("the switch scope was pushed").names;
+                for &tail in &tails {
+                    layout
+                        .automatic_exits
+                        .entry(tail)
+                        .or_default()
+                        .extend(names.iter().cloned());
+                }
+                tails.push(head);
+                tails
+            }
+            S::Break
+                if let Some((owner, exits)) =
+                    scopes.last().and_then(|scope| scope.switch_break.as_ref()) =>
+            {
+                layout.switch_breaks.insert(head, *owner);
+                crate::instrumentation::record_deterministic_work(exits.len());
                 layout
                     .automatic_abrupt_exits
-                    .insert(head, AutomaticScope::exits(scopes, false));
+                    .insert(head, exits.iter().cloned().collect());
                 vec![head]
             }
             S::Break | S::Continue | S::Return(_, _) | S::Goto { .. } => {
+                if matches!(s, S::Continue)
+                    && scopes
+                        .last()
+                        .is_some_and(|scope| scope.switch_break.is_some())
+                {
+                    layout.switch_continues.insert(head);
+                }
                 let loop_control = matches!(s, S::Break | S::Continue);
                 let names = AutomaticScope::exits(scopes, loop_control);
                 if matches!(s, S::Break)
@@ -3380,8 +3482,6 @@ fn collect_automatic_exits(source: &syntax::CStatement, layout: &mut SourceExecu
                 layout.automatic_abrupt_exits.insert(head, names);
                 vec![head]
             }
-            // Switches are executed as a unit by the kernel, which retires
-            // their own declarations. They still may end an enclosing scope.
             _ => vec![head],
         }
     }
@@ -3770,6 +3870,9 @@ mod source_execution_layout_tests {
                 closure_paths: BTreeMap::new(),
                 call_argument_counts: BTreeMap::new(),
                 statements,
+                switch_cases: BTreeMap::new(),
+                switch_breaks: BTreeMap::new(),
+                switch_continues: BTreeSet::new(),
                 assignments: BTreeMap::new(),
                 reads: Vec::new(),
                 automatic_exits: BTreeMap::new(),

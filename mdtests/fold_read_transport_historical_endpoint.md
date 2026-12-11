@@ -56,7 +56,10 @@ void mark_at(int32 *v, int32 *m, int32 n) {
     have separate(memory(v[m[0]]), memory(m[0..1])) by {
         apply(click::separation::separate_restrict(memory(v[0..n]), memory(m[0..1]), memory(v[m[0]]), memory(m[0..1])));
     }
-    step() by { close(); }
+    step() {
+        requires 0 <= m[0] and m[0] < n by close();
+        requires separate(memory(v[m[0]]), memory(m[0..1])) by close();
+    }
     have zeros(at(statement(0).entry, v), 0, end) == zeros(v, 0, end) by {
         have forall (k: int32) { 0 <= k and k < end implies v[k] == at(statement(0).entry, v[k]) } by {
             intro() {

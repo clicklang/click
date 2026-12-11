@@ -392,6 +392,29 @@ fn load_registry_sizes() -> [usize; 6] {
     ]
 }
 
+/// The written address and stored bytes determine whether a read owes
+/// initialization. Facts can justify that same read at its source point.
+pub(super) fn written_initialization_requirement(
+    memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
+    pointer: &Address,
+    value_type: ProgramType,
+) -> Option<ProofObligation> {
+    (memory.written_storage_may_be_uninitialized(pointer, value_type.byte_width())
+        && !memory.has_initialized_bytes_at(pointer, value_type.byte_width()))
+    .then(|| {
+        ProofObligation::verification_condition(Proposition::MemoryReadDefined {
+            at: None,
+            memory: memory.clone(),
+            point: point.clone(),
+            pointer: pointer.clone(),
+            value_type,
+        })
+        .with_context("read requires initialized bytes")
+        .with_statement_entry_required(true)
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn evaluate_retained_memory_load_cases(
     point: &ProgramPoint,
@@ -418,25 +441,13 @@ fn evaluate_retained_memory_load_cases(
             obligations,
         }];
     }
-    if retains_written_statement_domains(assumptions)
-        && pointer.base.is_local_block()
-        && memory.has_block(&pointer.base)
-        && !memory.has_initialized_bytes_at(&pointer, value_type.byte_width())
-    {
-        // The memory at the read's source and the written address identify
-        // this condition. Lookup of a stored value may use more facts, but
-        // it cannot remove the initialized-read condition from a written proof.
-        obligations.push(
-            ProofObligation::verification_condition(Proposition::MemoryReadDefined {
-                at: None,
-                memory: memory.clone(),
-                point: point.path_link().clone(),
-                pointer: pointer.clone(),
-                value_type,
-            })
-            .with_context("read requires initialized bytes")
-            .with_statement_entry_required(true),
-        );
+    if retains_written_statement_domains(assumptions) {
+        obligations.extend(written_initialization_requirement(
+            memory,
+            point.path_link(),
+            &pointer,
+            value_type,
+        ));
     }
     let mut alias_cache = MemoryLoadAliasCache::default();
     // Function reads have an exact load-variable identity, including when

@@ -1940,6 +1940,197 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    fn a_recorded_statement_names_an_earlier_proof_resource() {
+        let c = "int user(void) { int x = 0; return x; }";
+        let source = r#"
+import click::separation;
+verifying "proof_resource.c";
+resource account() { field total: Integer; }
+tactic bump() {
+    owns a: account();
+    ensures a.total == old(a.total) + 1;
+} by {
+    unfold(a);
+    let a = fold(account(), { total: old(a.total) + 1 });
+}
+int32 user() {
+    owns m: account();
+    ensures result == 0;
+} by {
+    REBIND
+    step();
+    mark saved;
+    bump({ a: m });
+    apply(click::separation::contains_refl(at(saved, m)));
+    step_until(function.exit);
+    close();
+}
+"#;
+        for rebind in [
+            "bump({ a: m });",
+            "unfold(m); let m = fold(account(), { total: old(m.total) + 1 });",
+        ] {
+            let source = source.replace("REBIND", rebind);
+            let lines = capture(|| {
+                crate::surface::verify_c_sources(&source, &[("proof_resource.c", c)]).unwrap();
+            });
+            let records = lines
+                .iter()
+                .map(|line| line.split('\t').collect::<Vec<_>>())
+                .filter(|fields| fields[2] == "ResourceContains")
+                .collect::<Vec<_>>();
+            assert!(!records.is_empty(), "{lines:#?}");
+            assert!(
+                records
+                    .iter()
+                    .all(|fields| fields[0] == "same" && fields[7].contains("at(")),
+                "{records:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_void_helper_argument_keeps_its_selected_member() {
+        let c = "struct pair { int first; int second; }; void keep(struct pair *p) {}";
+        let source = r#"
+verifying "member.c";
+spec enum Link { At(void*), }
+function link(p: void*) -> Link { Link::At(p) }
+void keep(struct pair* p) {
+    owns p->first;
+    ensures link(&p->first) == Link::At(&p->first);
+} by {
+    step_until(function.exit);
+    reveal(link(&p->first));
+    close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("member.c", c)]).unwrap();
+        });
+        let equality = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|fields| fields[2] == "equal:algebraic" && fields[4] == "reveal")
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(equality[0], "same", "{equality:?}");
+        assert!(equality[7].contains("p->first"), "{equality:?}");
+    }
+
+    #[test]
+    fn a_word_read_keeps_the_unsigned_widening_it_compares() {
+        let source = r#"
+verifying "wide.c";
+void keep(uint64 *p, uint32 v) {
+    views *p;
+    requires p[0] == (v as uint64);
+    ensures true;
+} by {
+    have p[0] == (v as uint64) by close();
+    step_until(function.exit);
+    close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(
+                source,
+                &[("wide.c", "void keep(uint64 *p, uint32 v) {}")],
+            )
+            .unwrap();
+        });
+        let equality = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|fields| fields[2] == "condition:Compare(int64 ==)" && fields[4] == "have")
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(equality[0], "same", "{equality:?}");
+    }
+
+    #[test]
+    fn a_rewritten_pointer_call_retains_its_theorem_argument() {
+        let c = "struct node { int32 key; };";
+        let source = r#"
+verifying "node.c";
+spec enum Part { Empty, Full(struct node*), }
+function root(tree: Part) -> struct node* {
+    match tree { Part::Empty => 0, Part::Full(p) => p }
+}
+function reparent(tree: Part, parent: struct node*) -> Part {
+    match tree { Part::Empty => Part::Empty, Part::Full(_) => Part::Full(parent) }
+}
+function identity(tree: Part) -> Part { tree }
+theorem preserve_empty(tree: Part) {
+    ensures reparent(identity(Part::Empty), root(tree)) == Part::Empty by {
+        reveal(identity(Part::Empty));
+        rewrite(identity(Part::Empty), Part::Empty);
+        reveal(reparent(Part::Empty, root(tree)));
+        rewrite(reparent(Part::Empty, root(tree)), Part::Empty);
+        close();
+    }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("node.c", c)]).unwrap();
+        });
+        let goal = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|fields| {
+                fields[1] == "goal" && fields[4] == "rewrite" && fields[6].contains("root(tree)")
+            })
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(goal[0], "same", "{goal:?}");
+        assert!(goal[7].contains("root(tree)"), "{goal:?}");
+    }
+
+    #[test]
+    fn a_numeric_pointer_address_raises_from_the_masked_word() {
+        let c = include_str!("../../../examples/marked-linked-list/list_next.c");
+        let source = r#"
+import click::integer;
+verifying "list_next.c";
+resource marked_list(node: struct node*) {
+    if node != 0 {
+        owns allocation(node, sizeof(struct node));
+        owns *node;
+        fact aligned(node, 8);
+        let next: struct node* where aligned(next, 8)
+            and node->word == address(next) + (node->word & 1)
+            and ((node->word & ~1) as (struct node *)) == next;
+        owns marked_list(next);
+    }
+}
+struct node* list_next(struct node* node) {
+    requires node != 0;
+    views marked_list(node);
+    ensures address(result) == (node->word & ~1);
+    ensures aligned(result, 8);
+} by {
+    observe(marked_list(node));
+    step_until(function.exit);
+    have address(result) == (node->word & ~1) by {
+        deduce(aligned(result, 8), node->word == address(result) + (node->word & 1));
+    }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("list_next.c", c)]).unwrap();
+        });
+        let addresses = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .filter(|fields| fields[6].contains("$integer-address("))
+            .collect::<Vec<_>>();
+        assert!(!addresses.is_empty(), "{lines:#?}");
+        assert!(
+            addresses
+                .iter()
+                .all(|fields| fields[0] == "same" && fields[7].contains("as Pointer")),
+            "{addresses:#?}"
+        );
+    }
+
+    #[test]
     fn a_viewable_range_uses_the_link_read_that_supplied_its_base() {
         let c = r#"
 struct node { int value; struct node *next; };
@@ -1982,6 +2173,51 @@ void advance(struct holder* list) {
         let range = range.unwrap_or_else(|| panic!("{lines:#?}"));
         assert!(range.starts_with("same\t"), "{range}");
         assert!(range.contains("\tviewable(memory(old("), "{range}");
+    }
+
+    #[test]
+    fn observing_a_private_child_publishes_an_existential_containment_fact() {
+        let c = r#"
+struct node { unsigned long word; };
+void inspect(struct node *p) { }
+"#;
+        let source = r#"verifying "node.c";
+resource chain(p: struct node*) {
+    if p != 0 {
+        owns allocation(p, sizeof(struct node));
+        owns *p;
+        let next: struct node* where aligned(next, 8)
+            and p->word == address(next) + (p->word & 1)
+            and ((p->word & ~1) as (struct node *)) == next;
+        owns chain(next);
+    }
+}
+void inspect(struct node* p) {
+    requires p != 0;
+    views chain(p);
+    ensures 1 == 1;
+} by {
+    observe(chain(p));
+    have exists (child: struct node*) { contains(chain(p), chain(child)) } by close();
+    let child = obtain(exists (link: struct node*) { contains(chain(p), chain(link)) });
+    have contains(chain(p), chain(child)) by close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("node.c", c)]).unwrap();
+        });
+        for tactic in ["observe", "have"] {
+            assert!(
+                lines.iter().any(|line| {
+                    let fields = line.split('\t').collect::<Vec<_>>();
+                    fields[0] == "same"
+                        && fields[2] == "exists/ResourceContains"
+                        && fields[4] == tactic
+                        && fields[7].contains("contains(chain(p), chain(")
+                }),
+                "{lines:#?}"
+            );
+        }
     }
 
     #[test]

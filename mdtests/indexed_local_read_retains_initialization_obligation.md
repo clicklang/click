@@ -16,7 +16,10 @@ int32 local(int32 i) {
 } by {
     step();
     step();
-    step() { requires defined(a[i]) by close(); }
+    step() {
+        requires 0 <= i and i < 2 by { rewrite(i, 0); close(); }
+        requires defined(a[i]) by close();
+    }
     close();
 }
 

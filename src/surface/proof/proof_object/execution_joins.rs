@@ -117,6 +117,16 @@ impl<'a> Proof<'a> {
         let Some(execution) = self.execution() else {
             return Ok(false);
         };
+        // A proof-level split retains the case's continuation on both paths.
+        // An `if` inside the case can transfer control to that continuation.
+        if execution.core.frontier.in_switch_case()
+            && context
+                .constants
+                .source_layout
+                .branch_may_exit_switch(execution.core.frontier.next_statement_index)
+        {
+            return Ok(false);
+        }
         if self.state().open_branches().is_discharged()
             || !matches!(self.focused_obligation(), Some(Obligation::Frontier(_)))
         {
@@ -3601,6 +3611,14 @@ impl<'a> Proof<'a> {
         let Some(execution) = self.execution() else {
             return Ok(FrontierCases::Branch(None));
         };
+        if execution.core.frontier.in_switch_case()
+            && context
+                .constants
+                .source_layout
+                .branch_may_exit_switch(execution.core.frontier.next_statement_index)
+        {
+            return Ok(FrontierCases::PathCases);
+        }
         if matches!(
             execution.core.frontier.position,
             FrontierPosition::FunctionExit { .. } | FrontierPosition::RegionBoundary
@@ -3648,24 +3666,26 @@ impl<'a> Proof<'a> {
         })
     }
 
-    fn execution_frontier_is_switch(&self) -> Result<bool, ClickError> {
+    pub(in crate::surface::proof) fn execution_frontier_is_switch(
+        &self,
+    ) -> Result<bool, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Ok(false);
         };
         let execution = self
             .execution()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
-        let statement = match &execution.core.frontier.position {
-            FrontierPosition::FunctionEntry => context.function.body().clone(),
-            FrontierPosition::StatementEntry { remaining } => remaining.as_ref().clone(),
+        let mut statement = match &execution.core.frontier.position {
+            FrontierPosition::FunctionEntry => context.function.body(),
+            FrontierPosition::StatementEntry { remaining } => remaining.as_ref(),
             FrontierPosition::FunctionExit { .. } | FrontierPosition::RegionBoundary => {
                 return Ok(false);
             }
         };
-        Ok(
-            super::super::cursor_execution::split_next_source_operation(&statement)
-                .is_ok_and(|(statement, _)| matches!(statement, ProgramStatement::Switch { .. })),
-        )
+        while let ProgramStatement::Seq(statements) = statement {
+            statement = statements.first();
+        }
+        Ok(matches!(statement, ProgramStatement::Switch { .. }))
     }
 
     /// Restores the parent frontier around a decided arm that rests at its
@@ -3800,6 +3820,7 @@ impl<'a> Proof<'a> {
                     remaining: Some(remaining),
                     next_statement_index: record.continuation_index,
                     loop_control: None,
+                    switch_exit: None,
                     exceptional: None,
                 });
             }

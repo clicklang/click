@@ -308,6 +308,14 @@ impl Declarations<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> Option<ProgramType> {
         let name = name.into();
+        // A scope closed to the function's declarations types only the
+        // names it binds.
+        if typing.hides_declarations() {
+            return typing
+                .program_binding_click_type(&name)
+                .and_then(|ty| ty.interface_type())
+                .map(|ty| ty.to_kernel_type());
+        }
         // Where C names resolve through the bindings in scope, a binder the
         // clause declares hides the C declaration of the same spelling, as a
         // proof clause's free C names resolve and its bound ones do not.

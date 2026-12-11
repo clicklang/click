@@ -98,6 +98,7 @@ mod tests {
                         ParameterBinding::default(),
                         &state,
                         &BTreeMap::new(),
+                        false,
                     ),
                     Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                         name.into()

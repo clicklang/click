@@ -1171,7 +1171,9 @@ fn c_interface_function_name(line: &str) -> Option<&str> {
     let mut words = head.split_whitespace();
     let ty = words.next()?;
     let name = words.next()?;
-    ((ty.starts_with("int") || ty.starts_with("uint")) && words.next().is_none()).then_some(name)
+    ((ty.starts_with("int") || ty.starts_with("uint") || matches!(ty, "float" | "double" | "void"))
+        && words.next().is_none())
+    .then_some(name)
 }
 
 /// Calls `check` with each complete top-level declaration of `source`.

@@ -3472,6 +3472,11 @@ impl Elaborator<'_> {
                 )
             }
         {
+            if matches!(operand.as_ref(), SyntaxTerm::Index(..)) {
+                // The C address expression types the place without reading
+                // the indexed element.
+                return SurfaceTerm::Program { expression };
+            }
             return SurfaceTerm::AddressOf {
                 operand: Box::new(self.native_surface_term((**operand).clone(), typing)),
                 expression,
@@ -6413,7 +6418,7 @@ impl Elaborator<'_> {
     fn binds_nothing(&self, name: &str, typing: &TypingEnvironment<'_>) -> bool {
         typing.binding_click_type(name).is_none()
             && !typing.binds_value(name)
-            && !self.declarations.declares_c_object(name)
+            && (typing.hides_declarations() || !self.declarations.declares_c_object(name))
     }
 
     /// The refusal of `term` as an algebraic value, such as a name with no

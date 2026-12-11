@@ -5280,9 +5280,12 @@ fn c_source_statement_width(statement: &CStatement) -> usize {
                     .as_ref()
                     .map_or(0, |test| c_source_statement_width(test))
         }
-        // Switch is one source region in the current Surface layout. Goto
-        // functions reject it below, but keeping the count aligned avoids a
-        // second definition of source indexing.
+        CStatement::Switch { cases, .. } => {
+            1 + cases
+                .iter()
+                .map(|case| c_source_statement_width(case.body()))
+                .sum::<usize>()
+        }
         _ => 1,
     }
 }
@@ -7727,6 +7730,9 @@ impl CFunctionHeader {
 enum LibraryType {
     Void,
     Int,
+    IntPointer,
+    Float,
+    Double,
     SizeT,
     VoidPointer,
     ConstVoidPointer,
@@ -7751,6 +7757,9 @@ impl LibraryType {
         match self {
             Self::Void => interface_type == InterfaceType::Void,
             Self::Int => interface_type == InterfaceType::Int32,
+            Self::IntPointer => interface_type == InterfaceType::Int32Pointer && !pointee_constant,
+            Self::Float => interface_type == InterfaceType::Float32,
+            Self::Double => interface_type == InterfaceType::Float64,
             // `size_t` is `unsigned long`, never `unsigned long long`.
             Self::SizeT => interface_type == InterfaceType::UInt64(LongRank::Long),
             Self::VoidPointer => interface_type == InterfaceType::VoidPointer && !pointee_constant,
@@ -7764,9 +7773,7 @@ impl LibraryType {
     }
 }
 
-/// The standard C prototype of each library function Click specifies: the
-/// `<string.h>` functions with a contract in `library/c/string.interface.click` and the
-/// `<stdlib.h>` functions of the allocation model. A call binds to Click's
+/// The native prototype of each library function Click specifies. A call binds to Click's
 /// specification by the function's name, so a declaration of one of these
 /// names must have the library's type.
 const LIBRARY_PROTOTYPES: &[(&str, &str, LibraryType, &[LibraryType])] = {
@@ -7810,13 +7817,26 @@ const LIBRARY_PROTOTYPES: &[(&str, &str, LibraryType, &[LibraryType])] = {
             &[VoidPointer, SizeT],
         ),
         ("free", "void free(void *pointer)", Void, &[VoidPointer]),
+        ("__builtin_abort", "void __builtin_abort(void)", Void, &[]),
+        (
+            "__errno_location",
+            "int *__errno_location(void)",
+            IntPointer,
+            &[],
+        ),
+        ("fabs", "double fabs(double x)", Double, &[Double]),
+        ("fabsf", "float fabsf(float x)", Float, &[Float]),
+        (
+            "__builtin_isinf_sign",
+            "int __builtin_isinf_sign(double x)",
+            Int,
+            &[Double],
+        ),
     ]
 };
 
-/// The Click library module whose contract a C declaration of `header`
-/// brings: `click::c::string` for the `<string.h>` functions Click
-/// specifies. The allocator family is part of the kernel's allocation model
-/// and brings no module.
+/// The Click library module whose contract a C declaration of `header` brings.
+/// The allocator family is part of the kernel's allocation model and brings no module.
 pub(crate) fn library_contract_module(header: &CFunctionHeader) -> Option<&'static str> {
     let (name, ..) = library_function_prototype(header)?;
     library_contract_module_named(name)
@@ -7825,8 +7845,13 @@ pub(crate) fn library_contract_module(header: &CFunctionHeader) -> Option<&'stat
 /// The Click library module whose contract a call to the library function
 /// `name` uses; see [`library_contract_module`].
 pub(crate) fn library_contract_module_named(name: &str) -> Option<&'static str> {
-    matches!(name, "memcpy" | "memcmp" | "memset" | "strlen")
-        .then_some("library/c/string.interface.click")
+    match name {
+        "memcpy" | "memcmp" | "memset" | "strlen" => Some("library/c/string.interface.click"),
+        "__errno_location" => Some("library/c/errno.interface.click"),
+        "__builtin_abort" => Some("library/c/assert.interface.click"),
+        "fabs" | "fabsf" | "__builtin_isinf_sign" => Some("library/c/math.interface.click"),
+        _ => None,
+    }
 }
 
 /// The `extern` contract a C library declaration of `header` brings, read
@@ -10372,10 +10397,12 @@ impl Parser {
                     "declaration of `{}` has type `{}`, which is incompatible with the C library's `{prototype}` (C11 6.7.6.3p15); Clang diagnoses it as an incompatible redeclaration of the library function, GCC and Clang reject it when the library's header is included, and Click specifies `{name}` only with the library's type; include `<{library_header}>` instead of declaring `{name}`, or declare it exactly as `{prototype}`",
                     header.source_name,
                     describe_function_header_type(header),
-                    library_header = if matches!(name, "malloc" | "calloc" | "realloc" | "free") {
-                        "stdlib.h"
-                    } else {
-                        "string.h"
+                    library_header = match name {
+                        "malloc" | "calloc" | "realloc" | "free" => "stdlib.h",
+                        "__errno_location" => "errno.h",
+                        "__builtin_abort" => "assert.h",
+                        "fabs" | "fabsf" | "__builtin_isinf_sign" => "math.h",
+                        _ => "string.h",
                     },
                 )));
             }
@@ -11329,11 +11356,8 @@ impl Parser {
                 "function-pointer return values must use modeled scalars or struct pointers",
             ));
         }
-        if let Some(struct_name) = &return_type.struct_name
-            && !self.structs.contains_key(struct_name)
-        {
-            return Err(self.error_here(format!("unknown struct declaration `{struct_name}`")));
-        }
+        // A callback signature retains the nominal tag for struct pointers.
+        // Its ABI does not need the pointee's layout.
         self.expect(Token::LParen)?;
         if require_prototype && self.peek() == Some(&Token::RParen) {
             return Err(self.error_here("function-type typedefs require a parameter prototype; use `(void)` for zero parameters"));
@@ -11376,13 +11400,6 @@ impl Parser {
                 {
                     return Err(
                         self.error_here("function-pointer parameters cannot pass structs by value")
-                    );
-                }
-                if let Some(struct_name) = &parsed_type.struct_name
-                    && !self.structs.contains_key(struct_name)
-                {
-                    return Err(
-                        self.error_here(format!("unknown struct declaration `{struct_name}`"))
                     );
                 }
                 parameters.push(CallbackParameter::new(
@@ -12725,7 +12742,7 @@ impl Parser {
                         }
                         // As in an expression: a GNU builtin such as
                         // `__builtin_unreachable` is not an ordinary call.
-                        if source_name.starts_with("__builtin_") {
+                        if self.is_unmodeled_gnu_builtin(&source_name) {
                             return Err(self.error_at_previous(format!(
                                 "unsupported GNU builtin `{source_name}`"
                             )));
@@ -17186,6 +17203,19 @@ impl Parser {
                     },
                 ))
             }
+            CExpression::UnionAddress {
+                pointer,
+                union_name,
+            } => {
+                let (prefix, pointer) = self.lower_expression_calls(*pointer)?;
+                Ok((
+                    prefix,
+                    CExpression::UnionAddress {
+                        pointer: Box::new(pointer),
+                        union_name,
+                    },
+                ))
+            }
             CExpression::Field {
                 pointer,
                 field_type,
@@ -18022,6 +18052,17 @@ impl Parser {
                 parameters,
             });
         self.formatted_output_call.replace(Some(name));
+    }
+
+    fn is_unmodeled_gnu_builtin(&self, source_name: &str) -> bool {
+        source_name.starts_with("__builtin_")
+            && !self
+                .function_declarations
+                .get(source_name)
+                .is_some_and(|header| {
+                    header.linkage_name() == source_name
+                        && library_contract_module(header).is_some()
+                })
     }
 
     /// The function a direct call to `source_name` whose arguments were just
@@ -19074,6 +19115,12 @@ impl Parser {
                         })?;
                         continue;
                     }
+                    if let Some(result) = parse_float_constant_call(&source_name, &arguments) {
+                        expression = result.map_err(|reason| {
+                            self.error_at_position(call_position.clone(), reason)
+                        })?;
+                        continue;
+                    }
                     if source_name == "__builtin_expect" {
                         let [value, hint] = arguments.as_slice() else {
                             return Err(self.error_at_position(
@@ -19128,7 +19175,7 @@ impl Parser {
                         };
                         continue;
                     }
-                    if source_name.starts_with("__builtin_") {
+                    if self.is_unmodeled_gnu_builtin(&source_name) {
                         return Err(self.error_at_position(
                             call_position,
                             format!("unsupported GNU builtin `{source_name}`"),
@@ -19347,12 +19394,12 @@ impl Parser {
                             || aggregate_result
                             || matches!(&expression, CExpression::UnionAddress { .. })
                         {
-                            self.resolve_field_access(&expression, &field_name)?
+                            self.resolve_field_access(&expression, &field_name, dot)?
                         } else {
                             self.resolve_array_struct_field_access(&expression, &field_name)?
                         }
                     } else {
-                        self.resolve_field_access(&expression, &field_name)?
+                        self.resolve_field_access(&expression, &field_name, dot)?
                     };
                     expression = if let Some(union_name) = union_base {
                         CExpression::UnionField {
@@ -20361,6 +20408,7 @@ impl Parser {
         &self,
         base: &CExpression,
         field_name: &str,
+        dot: bool,
     ) -> Result<
         (
             CExpression,
@@ -20376,6 +20424,13 @@ impl Parser {
     > {
         let (struct_name, union_name) = match base {
             CExpression::Assignment { .. } => (self.struct_pointer_name(base), None),
+            CExpression::Call { function_name, .. } if !dot => {
+                let struct_name = self
+                    .function_declaration_for_call(function_name)
+                    .filter(|function| function.return_type == InterfaceType::Int32Pointer)
+                    .and_then(|function| function.return_pointer_struct_name.clone());
+                (struct_name, None)
+            }
             CExpression::Call { .. }
             | CExpression::IndirectCall { .. }
             | CExpression::Ternary { .. }
@@ -20456,26 +20511,23 @@ impl Parser {
             }
             if field.struct_name.is_some()
                 || field.union_name.is_some()
-                || matches!(
-                    field.interface_type,
-                    InterfaceType::Int32Array(_)
-                        | InterfaceType::Int128Array(_)
-                        | InterfaceType::Int64Array(_, _)
-                        | InterfaceType::UInt128Array(_)
-                        | InterfaceType::UInt64Array(_, _)
-                        | InterfaceType::CharArray(_, _)
-                        | InterfaceType::UInt8Array(_)
-                        | InterfaceType::Float32Array(_)
-                        | InterfaceType::Float64Array(_)
-                        | InterfaceType::PointerArray(_, _, _)
-                )
+                || field.array_shape.is_some()
             {
                 return Err(self.error_here(format!(
                     "union `{union_name}` member `{field_name}` has a parsed ABI layout but compound member access is not yet supported"
                 )));
             }
+            let pointer = offset_field_pointer(base.clone(), field.offset_bytes);
+            let pointer = if field.interface_type.array_length().is_some() {
+                CExpression::Subobject {
+                    pointer: Box::new(pointer),
+                    width: field.byte_width,
+                }
+            } else {
+                pointer
+            };
             return Ok((
-                offset_field_pointer(base.clone(), field.offset_bytes),
+                pointer,
                 field.interface_type,
                 None,
                 None,
@@ -21475,16 +21527,36 @@ fn negate_float_literal(expression: CExpression) -> Option<CExpression> {
     }
 }
 
+fn parse_float_constant_call(
+    function_name: &str,
+    arguments: &[CExpression],
+) -> Option<Result<CExpression, &'static str>> {
+    Some(match (function_name, arguments) {
+        ("__builtin_huge_val", []) => Ok(CExpression::Float64Literal(0x7ff0_0000_0000_0000)),
+        ("__builtin_huge_valf" | "__builtin_inff", []) => {
+            Ok(CExpression::Float32Literal(0x7f80_0000))
+        }
+        ("__builtin_nanf", [CExpression::StringLiteral(payload)]) if payload.bytes() == [0] => {
+            Ok(CExpression::Float32Literal(0x7fc0_0000))
+        }
+        ("__builtin_huge_val" | "__builtin_huge_valf" | "__builtin_inff", _) => {
+            Err("the floating infinity builtin takes no arguments")
+        }
+        ("__builtin_nanf", _) => Err("only an empty NaN payload is supported"),
+        _ => return None,
+    })
+}
+
 fn parse_float_classification_call(
     function_name: &str,
     arguments: &[CExpression],
 ) -> Option<Result<CExpression, &'static str>> {
     let classification = match function_name {
-        "isfinite" => CFloatClassification::Finite,
+        "isfinite" | "__builtin_isfinite" => CFloatClassification::Finite,
         "isinf" => CFloatClassification::Infinite,
         "iszero" => CFloatClassification::Zero,
         "issubnormal" => CFloatClassification::Subnormal,
-        "isnan" => CFloatClassification::Nan,
+        "isnan" | "__builtin_isnan" => CFloatClassification::Nan,
         _ => return None,
     };
     if arguments.len() != 1 {

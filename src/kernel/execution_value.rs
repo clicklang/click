@@ -652,6 +652,30 @@ impl ExecutionValue {
                 if let Some(value) = ProgramValue::from_word32_root(&term) {
                     return Ok(value);
                 }
+                // An 8-, 16- or 64-bit literal, variable or thread-handle root
+                // is its own native carrier: the export would wrap it in a
+                // retained leaf and unwrap the same root, or (at 64 bits)
+                // reach the same `from_exact_root`.
+                if matches!(
+                    term.node(),
+                    KernelTermNode::MachineLiteral(_)
+                        | KernelTermNode::ThreadHandle(_)
+                        | KernelTermNode::Variable(_)
+                ) && let Some(value) =
+                    ProgramValue::from_narrow_root(&term).or_else(|| match term.ty() {
+                        KernelType::Program(ProgramType::Int64) => {
+                            crate::kernel::RetainedInt64::from_exact_root(&term)
+                                .map(ProgramValue::Int64)
+                        }
+                        KernelType::Program(ProgramType::UInt64) => {
+                            crate::kernel::RetainedUInt64::from_exact_root(&term)
+                                .map(ProgramValue::UInt64)
+                        }
+                        _ => None,
+                    })
+                {
+                    return Ok(value);
+                }
                 let _conversion = crate::omt_census::enter_if(
                     FloatOperandView::from_shared(&term).is_none(),
                     "into_native",

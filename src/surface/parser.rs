@@ -1912,6 +1912,10 @@ struct ResolvedField {
 }
 
 impl ResolvedField {
+    fn is_flat_array(&self) -> bool {
+        self.array_shape.is_none() && self.interface_type.array_length().is_some()
+    }
+
     /// The field's byte offset in a concrete layout.
     fn offset_bytes(&self) -> Option<u32> {
         self.offset.bytes()
@@ -14517,7 +14521,7 @@ impl Parser {
                 let field = self.resolve_union_field_metadata(base_union_name, &field_name)?;
                 dereferences_pointer = field.interface_type.is_pointer();
                 field_type = field.value_type();
-                let pointer = self.offset_field_pointer(base, field.offset);
+                let pointer = self.union_member_pointer(base, &field);
                 let field_memory_pointer = field_has_direct_memory_place(&field);
                 scalar_field = field_memory_pointer
                     && matches!(
@@ -15481,6 +15485,14 @@ impl Parser {
         if let CExpression::UnionAddress { union_name, .. } = &base {
             let field = self.resolve_union_field_metadata(union_name, field_name)?;
             let pointer = self.offset_c_field_pointer(base.clone(), field.offset.concrete());
+            let pointer = if field.is_flat_array() {
+                CExpression::Subobject {
+                    pointer: Box::new(pointer),
+                    width: field.byte_width,
+                }
+            } else {
+                pointer
+            };
             return Ok(Some(CExpression::UnionField {
                 pointer: Box::new(pointer),
                 field_type: field.interface_type,
@@ -16069,7 +16081,7 @@ impl Parser {
             union_name: None,
             function_pointer_signature: None,
             array_element_width: None,
-            array_shape: None,
+            array_shape: field.array_shape().map(<[u32]>::to_vec),
             offset: field.offset_bytes().into(),
             byte_width: field.byte_width(),
             slot_end_bytes: layout.size_bytes(),
@@ -16178,6 +16190,18 @@ impl Parser {
         ProgramExpression::Subobject {
             pointer: Box::new(pointer),
             width: field.byte_width,
+        }
+    }
+
+    fn union_member_pointer(
+        &self,
+        base: ProgramExpression,
+        field: &ResolvedField,
+    ) -> ProgramExpression {
+        if field.is_flat_array() {
+            self.member_field_pointer(base, field)
+        } else {
+            self.offset_field_pointer(base, field.offset)
         }
     }
 
@@ -16731,6 +16755,14 @@ impl Parser {
                         bytes: *offset_bytes,
                     },
                 ));
+            }
+            if matches!(&expression, SyntaxTerm::Index(base, _)
+                if matches!(base.as_ref(), SyntaxTerm::Field { .. }))
+            {
+                return Ok(SyntaxTerm::CUnary {
+                    operand: Box::new(expression),
+                    op: CUnaryOp::AddressOf { member: None },
+                });
             }
             if self.current_aggregate_result
                 && matches!(&expression, SyntaxTerm::ProgramExpression(
@@ -17438,7 +17470,7 @@ impl Parser {
                     {
                         let field =
                             self.resolve_union_field_metadata(base_union_name, &field_name)?;
-                        let pointer = self.offset_field_pointer(base, field.offset);
+                        let pointer = self.union_member_pointer(base, &field);
                         struct_name = field.struct_name.clone();
                         union_name = None;
                         struct_array_element_width = None;

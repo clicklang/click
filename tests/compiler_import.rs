@@ -1543,6 +1543,87 @@ int32_t label_fits(const char *label) {
 }
 "#;
 
+#[test]
+fn hosted_errno_and_math_bind_to_their_library_interfaces() {
+    use click::surface::{
+        ClickModuleSource, ClickProject, ModelFamily, verify_project_with_summary,
+    };
+
+    let source = r#"
+#include <errno.h>
+#include <math.h>
+#ifndef errno
+#error errno must be declared by its header
+#endif
+#if EINVAL != 22
+#error unexpected EINVAL value
+#endif
+#ifndef INFINITY
+#error INFINITY must be declared by its header
+#endif
+
+int *error_address(void) { return &errno; }
+int error_number(void) { return EINVAL; }
+int read_error(void) { return errno; }
+
+double magnitude(double x) { return fabs(x); }
+float zero_magnitude(void) { return fabsf(-0.0f); }
+int negative_infinity(void) { return isinf(-INFINITY); }
+int classifications(void) { return isnan(NAN) && !isfinite(HUGE_VAL); }
+"#;
+    let proof = r#"verifying "main.c";
+int32* error_address() { ensures result != 0; }
+int32 error_number() { ensures result == 22; }
+double magnitude(double x) {
+    requires x < float64_from_bits(0u64);
+    ensures result == -x;
+}
+float zero_magnitude() { ensures result == float32_from_bits(0u32); }
+int32 negative_infinity() { ensures result == -1; }
+int32 classifications() { ensures result == 1; }
+"#;
+    assert!(
+        click::languages::c::source::local_include_paths("main.c", source)
+            .expect("discover the modeled header macros in direct C")
+            .is_empty()
+    );
+    let project = userspace_import(&[("main.c", source)], &[]);
+    let config = project.path().join("main.import-description.json");
+    create_lock(&config).expect("preprocess the modeled errno and math headers");
+    let imports = load_imports(&config).expect("load both locked headers offline");
+    let sidecar = ClickProject::new(
+        "main.click",
+        [ClickModuleSource::new("main.click", proof, [])],
+    );
+    for inputs in [
+        ProgramInputs::Bundle(vec![("main.c", source)]),
+        ProgramInputs::Prepared(&imports),
+    ] {
+        let (summary, proofs) = verify_project_with_summary(&sidecar, &inputs).unwrap();
+        assert_eq!(proofs.expect("both headers verify").len(), 6);
+        for (caller, callee) in [
+            ("error_address", "__errno_location"),
+            ("magnitude", "fabs"),
+            ("zero_magnitude", "fabsf"),
+            ("negative_infinity", "__builtin_isinf_sign"),
+        ] {
+            assert!(summary.assumptions[caller].iter().any(|assumption| {
+                assumption.family == ModelFamily::CLibrary && assumption.name == callee
+            }));
+        }
+    }
+    let unauthorized = r#"verifying "main.c";
+int32 read_error() { ensures true; }
+"#;
+    let error = verify_c_prepared_sources(unauthorized, &imports).unwrap_err();
+    assert!(
+        error.message().contains("missing resource fact"),
+        "{error:?}"
+    );
+    let incorrect = proof.replace("ensures result == -1;", "ensures result == 1;");
+    assert!(verify_c_prepared_sources(&incorrect, &imports).is_err());
+}
+
 const LABEL_PROOF: &str = r#"target "x86_64-unknown-linux-gnu";
 verifying "main.c";
 
@@ -1552,6 +1633,78 @@ int32 label_fits(const char* label) {
     ensures result == 0 or result == 1;
 }
 "#;
+
+#[test]
+fn hosted_assert_and_unistd_work_with_direct_and_captured_sources() {
+    use click::surface::{
+        ClickModuleSource, ClickProject, ModelFamily, verify_project_with_summary,
+    };
+
+    let source = r#"
+#include <assert.h>
+#include <unistd.h>
+
+typedef struct object object;
+typedef void (release_fn)(struct object *item);
+typedef struct object *(*lookup_fn)(void);
+struct object { release_fn *release; int value; };
+
+int require_positive(struct object *item) {
+    assert(item->value > 0);
+    return item->value;
+}
+
+#define NDEBUG 1
+#include <assert.h>
+
+int disabled_assertion(int x) {
+    assert(++x);
+    return x;
+}
+
+int standard_descriptors(void) {
+    ssize_t in = STDIN_FILENO;
+    off_t out = STDOUT_FILENO;
+    pid_t err = STDERR_FILENO;
+    return in == 0 && out == 1 && err == 2;
+}
+"#;
+    let proof = r#"verifying "main.c";
+int32 require_positive(struct object *item) {
+    views item->value;
+    requires item->value > 0;
+    ensures result == item->value;
+}
+int32 disabled_assertion(int32 x) { ensures result == x; }
+int32 standard_descriptors() { ensures result == 1; }
+"#;
+    let project = userspace_import(&[("main.c", source)], &[]);
+    let config = project.path().join("main.import-description.json");
+    create_lock(&config).expect("preprocess assert.h and unistd.h");
+    let imports = load_imports(&config).expect("load both locked headers offline");
+    let sidecar = ClickProject::new(
+        "main.click",
+        [ClickModuleSource::new("main.click", proof, [])],
+    );
+    for inputs in [
+        ProgramInputs::Bundle(vec![("main.c", source)]),
+        ProgramInputs::Prepared(&imports),
+    ] {
+        let (summary, proofs) = verify_project_with_summary(&sidecar, &inputs).unwrap();
+        assert_eq!(proofs.expect("the three callers verify").len(), 3);
+        assert!(
+            summary.assumptions["require_positive"]
+                .iter()
+                .any(|assumption| {
+                    assumption.family == ModelFamily::CLibrary
+                        && assumption.name == "__builtin_abort"
+                })
+        );
+    }
+    let unchecked = proof.replace("    requires item->value > 0;\n", "");
+    let error = verify_c_prepared_sources(&unchecked, &imports).unwrap_err();
+    assert!(error.message().contains("false"), "{error:?}");
+}
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -1656,7 +1809,7 @@ fn compiler_import_refuses_unmodeled_system_headers_by_name() {
     let error = create_lock(&config).unwrap_err();
     assert!(
         error.contains("openssl/ssl.h: No such file or directory")
-            && error.contains("the system headers Click supplies for x86_64-unknown-linux-gnu (userspace) are <inttypes.h>, <limits.h>"),
+            && error.contains("the system headers Click supplies for x86_64-unknown-linux-gnu (userspace) are <assert.h>, <errno.h>, <inttypes.h>, <limits.h>, <math.h>"),
         "{error}"
     );
 

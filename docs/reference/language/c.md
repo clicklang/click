@@ -188,14 +188,28 @@ does. Verifying plain C needs no compiler or system headers; see the
 | `<stddef.h>` | user space | `NULL` |
 | `<string.h>` | user space | `memcpy`, `memcmp`, `memset`, `strlen`, and `NULL` |
 | `<stdlib.h>` | user space | `malloc`, `calloc`, `realloc`, `free`, and `NULL` |
+| `<assert.h>` | user space | statement-form `assert(condition)`, disabled when `NDEBUG` is defined at the include |
+| `<errno.h>` | user space | the address of the hosted `errno` cell and selected Linux error numbers, including `EDOM`, `EILSEQ`, `ERANGE`, `EINVAL`, and `ENOMEM` |
+| `<math.h>` | user space | `HUGE_VAL`, `HUGE_VALF`, `INFINITY`, `NAN`, `isfinite`, `isinf`, `isnan`, `fabs`, and `fabsf` for binary32 and binary64 |
 | `<stdio.h>` | user space | opaque `FILE` and the hosted `stdout` handle |
 | `<stdarg.h>` | user space | the `va_list` type only, so prototypes that take one parse; `va_start`, `va_arg`, `va_copy` and `va_end` are not provided, since variadic bodies are not modeled. Calls to a variadic function are modeled by its contract; see [variadic calls](#variadic-calls) |
 | `<sys/types.h>` | user space | `ssize_t` and `off_t`, both `long` on LP64 |
+| `<unistd.h>` | user space | `ssize_t`, `off_t`, `pid_t`, and `STDIN_FILENO`, `STDOUT_FILENO`, and `STDERR_FILENO` |
 | `<pthread.h>` | user space | the modeled pthread subset; see [the modeled binding](#conditional-modeled-pthread-binding) |
 | `<stdatomic.h>` | user space | the one-shot publication subset; see [publication](#one-shot-releaseacquire-publication) |
 
 Any other system include is refused. The kernel target refuses the hosted
 headers, since kernel code uses its own.
+
+An enabled `assert` evaluates its operand once and the verifier requires its
+failure path to be unreachable. A disabled assertion leaves its operand
+unevaluated. Reinclude `<assert.h>` after changing `NDEBUG` to select the
+new behavior. See the [assertion interface](../library/index.md#clickcassert).
+
+The hosted `errno` macro uses the glibc `__errno_location` ABI. The contract
+guarantees a nonnull address. Proofs of reads and writes through that address
+need a model of the calling thread's cell. See the [errno
+interface](../library/index.md#clickcerrno).
 
 A call to one of these library functions is checked against Click's
 specification of the function, which binds by its name. A program may also
@@ -446,9 +460,9 @@ The GNU `__extension__` marker before a file-scope declaration suppresses a
 compiler diagnostic. It does not change the declaration's type, layout, or
 supported semantics.
 
-An incomplete struct tag may appear behind a pointer typedef and in a function
-return prototype. Its nominal identity is retained without inventing a layout;
-field access, `sizeof`, and by-value use still require a complete definition.
+An incomplete struct tag may appear behind a pointer typedef and in ordinary
+and callback signatures. Click retains the tag's identity. Field access,
+`sizeof`, and by-value use still require a complete definition.
 
 Function-pointer typedefs, such as `typedef int (*callback_t)(int);`, retain
 checked signatures through further aliases, parameters, automatic locals, and
@@ -466,12 +480,12 @@ Anonymous struct definitions are also accepted in a typedef, such as
 alignment, and copy rules as named structs. Each anonymous declaration has
 its own private identity within its translation unit; aliasing that typedef
 preserves the identity and does not introduce a `struct pair` tag. Separate
-anonymous declarations are not interchangeable. Anonymous unions and inline
-tagged definitions in typedefs also retain their nominal identity and ABI
-layout. Compound union member operations and whole-union values are not
-supported. Multiple typedef declarators remain unsupported, and Click
+anonymous declarations are not interchangeable. Anonymous unions in typedefs
+or in named struct members retain their nominal identity and ABI layout. Inline
+tagged definitions in typedefs have the same support. See [Struct subset](#struct-subset)
+for member expressions. Multiple typedef declarators remain unsupported, and Click
 sidecars read typedef names only in function heads.
-See `mdtests/c_anonymous_struct_typedef.md`.
+See `mdtests/c_anonymous_struct_typedef.md` and `mdtests/c_inline_union_member_layout.md`.
 
 GNU integer typedef attributes `mode(word)` and `__mode__(__word__)` select
 64-bit machine-word storage on both supported x86-64 targets. Signedness and
@@ -690,6 +704,11 @@ diagnostic. On the selected x86-64 targets, `long double` has a 16-byte,
 operations remain unsupported rather than being silently treated as `double`.
 The source expander likewise rejects
 floating-point environment directives such as `#pragma STDC FENV_ACCESS ON`.
+
+With the modeled `<math.h>`, `INFINITY` and `NAN` are C `float` expressions,
+`HUGE_VAL` is `double`, and `HUGE_VALF` is `float`. Its `isinf` macro preserves
+the glibc result of `1` for positive infinity, `-1` for negative infinity, and
+`0` otherwise. See the [math interface](../library/index.md#clickcmath).
 
 The value model is explicit and target-bound. `float` is IEEE-754 binary32
 with four-byte size and alignment, and `double` is IEEE-754
@@ -1383,6 +1402,11 @@ that lifetime boundary.
 <!-- verified-example: mdtests/aggregate_result_storage_ends_at_the_statement_exit.md -->
 <!-- verified-example: mdtests/aggregate_expression_result_field.md -->
 <!-- verified-example: mdtests/aggregate_expression_results_are_named_by_their_source_steps.md -->
+
+If `get_object` is declared to return `struct T *`, the direct call in
+`get_object()->field` selects the member using the layout of `struct T`.
+
+<!-- verified-example: mdtests/c_struct_pointer_return_member.md -->
 
 Comparisons return C-style `int32` values: `0` or `1`. They are not Click
 propositions by themselves. `int8`, `int16`, `uint8`, and `uint16` rvalues, and
@@ -3064,16 +3088,23 @@ member's pointer or scalar type is retained without inventing a runtime union
 value. Taking the address of a scalar or pointer member preserves that same
 containing allocation and produces the member's typed pointer (`int32*` for an
 `int32` member, or `int32**` for an `int32*` member), so the resulting pointer
-can be used for a read without materializing a whole-union value. The tag check
-remains an ordinary C branch or Click precondition; Click
-does not infer a mapping between arbitrary tag values and member
-names. Union member writes, whole-union expressions, union locals or
-parameters, and arrays inside unions are not supported.
+can be used for a read without materializing a whole-union value. A fixed
+one-dimensional array member with scalar or pointer elements can decay to a
+pointer to its first element.
+The pointer has the bounds of the array, including when a different member
+occupies more bytes. An ordinary C branch or Click precondition relates the
+program's tag to the member it uses. Direct union member assignments,
+whole-union expressions, union locals
+or parameters, and access to struct, union, or multidimensional array members
+remain unsupported. All declared members contribute their size and alignment
+to the union layout.
 Structs containing supported named unions can be copied by value while
 preserving the overlapping typed member views.
 
 <!-- verified-example: mdtests/struct_union_by_value_copy.md -->
 <!-- verified-example: mdtests/struct_tagged_union_rejects_writes.md -->
+<!-- verified-example: mdtests/c_union_array_decay.md -->
+<!-- verified-example: mdtests/c_union_array_decay_keeps_member_bounds.md -->
 
 Same-type struct fields may be declared in a comma-separated list, such as
 `int32 first, second;`. Each field receives the same ABI layout it would have

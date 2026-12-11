@@ -294,6 +294,47 @@ fn naming_an_uninitialized_heap_cell_does_not_initialize_it() {
 }
 
 #[test]
+fn written_heap_read_retains_the_requirement_when_initialization_is_known() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = successful_heap_allocation_state();
+    let value = state.locals().get_native("p").expect("allocation result");
+    let ProgramValue::Pointer(pointer) = value.as_ref() else {
+        panic!("the allocation result is a pointer");
+    };
+    let expression = crate::kernel::program_expression::index(
+        crate::kernel::program_expression::variable("p"),
+        crate::kernel::program_expression::int32_literal(0),
+    );
+    let requirement = Proposition::MemoryReadDefined {
+        at: None,
+        memory: state.memory().clone(),
+        point: state.memory_point(),
+        pointer: pointer.address().clone(),
+        value_type: ProgramType::Int32,
+    };
+    let before = PureFactContext::new().retaining_written_statement_domains();
+    let after = before.clone().assume_proposition(requirement.clone());
+    for context in [&before, &after] {
+        let paths = evaluate_program_expression_paths(
+            &state,
+            &expression,
+            context,
+            &mut ExecutionBudget::default(),
+        )
+        .unwrap();
+        let [path] = paths.as_slice() else {
+            panic!("the prepared heap read has one value path");
+        };
+        assert!(matches!(path.outcome, ExpressionOutcome::Value(_)));
+        let [obligation] = path.obligations.as_slice() else {
+            panic!("the heap read has one initialization requirement");
+        };
+        assert_eq!(obligation.proposition(), &requirement);
+        assert!(obligation.requires_statement_entry());
+    }
+}
+
+#[test]
 fn naming_an_initialized_heap_cell_preserves_its_initialization() {
     let allocated = successful_heap_allocation_state();
     let local_native_output_410 = allocated.locals().get_native("p");

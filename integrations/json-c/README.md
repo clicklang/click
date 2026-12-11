@@ -79,4 +79,22 @@ includes a sum that would overflow `size_t`. The proof needs only a view of
 the length field and establishes that execution returns before the release
 callback or `memmove`.
 
+## String length
+
+```sh
+integrations/json-c/verify.sh json-c string-length
+```
+
+Three sidecars share a capture of `json_object.c` rooted at
+`json_object_get_string_len`.
+
+- [Null](string-length-null.click) proves that a null object pointer returns zero.
+- [Non-string](string-length-nonstring.click) proves that a readable type tag
+  other than `json_type_string` returns zero.
+- [String](string-length.click) proves that a nonnull object with the
+  `json_type_string` tag returns the magnitude of its readable `len` field
+  when that magnitude fits in a signed `int`. The helper contracts establish
+  the pointer conversion and the 64-bit magnitude. The caller uses the
+  helper's result to prove that the conversion to `int` preserves the length.
+
 [release]: https://github.com/json-c/json-c/tree/05180c1fa385eb39274cf0a17223da1b82832773
