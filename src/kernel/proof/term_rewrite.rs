@@ -7890,8 +7890,80 @@ impl<'a> TermRewrite<'a> {
             })
     }
 
+    /// A complete pointer from a word read retains that read's domain.
+    /// An integer equality can transport its numeric value between cells.
+    /// Keep the original cast when substituting the word would pair the
+    /// replacement with the original read's domain.
+    fn keeps_pointer_cast_read(&self, pointer: &Pointer) -> bool {
+        fn cast_read(word: MachineOperandView<'_>) -> Option<MachineOperandView<'_>> {
+            if word.written_read_point().is_some() {
+                return Some(word);
+            }
+            let (_, crate::kernel::MachineBinaryOp::BitwiseAnd, [left, right]) = word.binary()?
+            else {
+                return None;
+            };
+            if left.written_literal_bits().is_some() && right.written_read_point().is_some() {
+                Some(right)
+            } else if right.written_literal_bits().is_some() && left.written_read_point().is_some()
+            {
+                Some(left)
+            } else {
+                None
+            }
+        }
+        let Some((from, to)) = self.bitvector else {
+            return false;
+        };
+        if self.source_disabled || to.written_literal_bits().is_some_and(|(_, bits)| bits == 0) {
+            return false;
+        }
+        let Some(origin) = pointer.complete_word_read_origin() else {
+            return false;
+        };
+        if !matches!(origin.displacement.view(), OffsetView::Constant(0))
+            || !matches!(pointer.address().offset.view(), OffsetView::Constant(0))
+        {
+            return false;
+        }
+        let Some(operand) = pointer.integer_cast_operand() else {
+            return false;
+        };
+        let root = operand.producer_root();
+        let Some(word) = root.as_ref().map(MachineOperandView::Shared).or_else(|| {
+            operand
+                .value()
+                .written_machine()
+                .map(|(_, operand)| operand)
+        }) else {
+            return false;
+        };
+        let Some(read) = cast_read(word) else {
+            return false;
+        };
+        let Some((_, cell, _)) = read.written_read_point() else {
+            return false;
+        };
+        if cell != origin.defining_address || cast_read(from).is_none() {
+            return false;
+        }
+        let replacement = if word.same_predicate_operand(from) {
+            cast_read(to)
+        } else if read.same_predicate_operand(from) {
+            Some(to)
+        } else {
+            return false;
+        };
+        replacement
+            .and_then(MachineOperandView::written_read_point)
+            .is_none_or(|(_, replacement_cell, _)| replacement_cell != cell)
+    }
+
     fn rewrite_pointer_operands(&mut self, left: Pointer, right: Pointer) -> [Pointer; 2] {
-        let mut rewrite = |pointer| {
+        let mut rewrite = |pointer: Pointer| {
+            if self.keeps_pointer_cast_read(&pointer) {
+                return pointer;
+            }
             let ProgramValue::Pointer(value) = self.value(&ProgramValue::Pointer(pointer)) else {
                 unreachable!()
             };
