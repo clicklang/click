@@ -5773,6 +5773,21 @@ int32 drain(uint32 x) {
     }
 
     #[test]
+    fn an_implicit_copy_read_uses_its_retained_point() {
+        let lines = round_trips(
+            "const_pointer_fields.md",
+            include_str!("../../../mdtests/const_pointer_fields.md"),
+        );
+        for source in ["h", "original"] {
+            let fact = format!("defined(at(statement(1).region(0).exit, {source}))");
+            assert!(
+                lines.contains(&("same".to_string(), fact)),
+                "{source}: {lines:#?}"
+            );
+        }
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.5s in the parallel gate"]
     fn reads_at_symbolic_indices_through_a_call_result_round_trip() {

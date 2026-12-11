@@ -4671,6 +4671,7 @@ fn synthesize_surface_atomic_proposition(
     if let Proposition::MemoryReadDefined {
         at,
         memory,
+        point,
         pointer,
         value_type,
         ..
@@ -4707,7 +4708,8 @@ fn synthesize_surface_atomic_proposition(
                         SYNTHESIS_RECORDED_POINTS.with(|slot| {
                             let slot = slot.borrow();
                             let points = slot.as_ref()?;
-                            let selector = points.point_name((*at)?)?;
+                            // An implicit read still retains its execution point.
+                            let selector = points.point_name(at.or_else(|| point.id())?)?;
                             let recorded = points.get_exact(selector)?;
                             matches_point(recorded).then(|| (selector.clone(), recorded.clone()))
                         })
