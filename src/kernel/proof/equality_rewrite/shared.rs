@@ -1662,6 +1662,52 @@ mod tests {
     }
 
     #[test]
+    fn a_recovered_literal_widening_reads_its_replacement_at_its_own_type() {
+        let _session = VerificationSession::enter();
+        // In a 64-bit equality goal, `rewrite(0, side)` with an `int32`
+        // side over a `0u64` recovers
+        // the `uint32` widening of the cited constant and writes the
+        // replacement's conversion to `uint32`: `side as uint32 as uint64`.
+        let side = KernelTerm::variable(
+            KernelType::Program(T::Int32.program_type()),
+            Variable(1_009_310),
+        );
+        let zero = KernelTerm::machine_word(T::Int32, 0);
+        let wide_zero = KernelTerm::machine_word(T::UInt64, 0);
+        let leaf = super::super::written_leaf_rewrite_for(
+            MachineOperandView::Shared(&zero),
+            MachineOperandView::Shared(&side),
+            true,
+        );
+        let rewritten = rewrite(
+            &wide_zero,
+            MachineOperandView::Shared(&zero),
+            MachineOperandView::Shared(&side),
+            &leaf,
+        )
+        .expect("rewritten literal");
+        let KernelTermNode::MachineCast {
+            source, operand, ..
+        } = rewritten.node()
+        else {
+            panic!("{:?}", rewritten.node());
+        };
+        assert_eq!(*source, T::UInt32);
+        assert_eq!(operand.ty(), &KernelType::Program(T::UInt32.program_type()));
+        assert!(
+            matches!(
+                operand.node(),
+                KernelTermNode::MachineCast {
+                    source: T::Int32,
+                    ..
+                }
+            ),
+            "{:?}",
+            operand.node()
+        );
+    }
+
+    #[test]
     fn exact_rewrite_shared_casts_unaries_and_literal_recovery_match_native() {
         let _session = VerificationSession::enter();
         let x = OldMachineTerm::var(Variable(1006100));
