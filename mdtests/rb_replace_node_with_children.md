@@ -435,15 +435,9 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new,
         close();
     }
     have victim->rb_left->__rb_parent_color == at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color) by close();
-    have ((victim->rb_left->__rb_parent_color & ~3u64) as (struct rb_node *)) == new by {
-        rewrite(victim->rb_left->__rb_parent_color, at(statement(2).statement(0).exit, victim->rb_left->__rb_parent_color));
-        close();
-    }
+    have ((victim->rb_left->__rb_parent_color & ~3u64) as (struct rb_node *)) == new by close();
     have victim->rb_right->__rb_parent_color == at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color) by close();
-    have ((victim->rb_right->__rb_parent_color & ~3u64) as (struct rb_node *)) == new by {
-        rewrite(victim->rb_right->__rb_parent_color, at(statement(3).statement(0).exit, victim->rb_right->__rb_parent_color));
-        close();
-    }
+    have ((victim->rb_right->__rb_parent_color & ~3u64) as (struct rb_node *)) == new by close();
     close();
 }
 
@@ -521,6 +515,11 @@ void replace_node_with_children(struct rb_node* victim, struct rb_node* new_node
         close();
     }
     step_until(function.exit);
+    have new_node->__rb_parent_color == 1u64 by close();
+    have ((new_node->__rb_parent_color & ~3u64) as (struct rb_node *)) == parent by {
+        rewrite(new_node->__rb_parent_color, 1u64);
+        close();
+    }
     have (address(new_node) & 1u64) == 0u64 by close();
     have victim->rb_left->__rb_parent_color == address(new_node) by close();
     have (victim->rb_left->__rb_parent_color & 1u64) == 0u64 by {
