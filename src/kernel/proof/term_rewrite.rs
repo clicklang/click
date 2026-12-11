@@ -5242,6 +5242,8 @@ impl<'a> TermRewrite<'a> {
                 if self.checked_work_exhausted() {
                     return exhausted_algebraic(term);
                 }
+                let scrutinee_was_symbolic =
+                    !matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. });
                 let scrutinee = self.algebraic(scrutinee);
                 if self.checked_work_exhausted() {
                     return exhausted_algebraic(term);
@@ -5275,8 +5277,33 @@ impl<'a> TermRewrite<'a> {
                 }
                 // A checked constructor determines the arm without proof search.
                 // Validate the whole match before discarding its other arms.
-                if (!self.preserves_algebraic_matches() || term.algebraic_type.rigid)
-                    && matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. })
+                let has_constructor =
+                    matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. });
+                let selects_new_arm = has_constructor
+                    && self.algebraic.is_some()
+                    && scrutinee_was_symbolic
+                    && !MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get)
+                    && rewritten_arms.iter().any(|arm| {
+                        self.visit();
+                        let AlgebraicTermNode::PureFunctionApplication { arguments, .. } =
+                            &arm.body.node
+                        else {
+                            return false;
+                        };
+                        // An array-reference argument reads memory. Lowering a
+                        // known match with this arm evaluates its selected arm.
+                        arguments.iter().any(|argument| {
+                            self.visit();
+                            matches!(argument, PureFunctionArgument::ArrayRef { .. })
+                        })
+                    });
+                if self.checked_work_exhausted() {
+                    return exhausted_algebraic(term);
+                }
+                if (!self.preserves_algebraic_matches()
+                    || term.algebraic_type.rigid
+                    || selects_new_arm)
+                    && has_constructor
                     && term.is_well_formed()
                     && let Some(value) =
                         self.rewrite_algebraic_match_iota(&scrutinee, &rewritten_arms)

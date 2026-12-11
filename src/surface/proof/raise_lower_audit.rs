@@ -1959,6 +1959,25 @@ void increment(uint32* p, int32 done, int32 slack) {
     }
 
     #[test]
+    fn an_algebraic_rewrite_raises_the_arm_selected_by_its_constructor() {
+        let records = round_trip_records(
+            "an_application_over_an_arm_binding_outside_its_arm_is_unbound.md",
+            include_str!(
+                "../../../mdtests/an_application_over_an_arm_binding_outside_its_arm_is_unbound.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[4] == "rewrite"
+                    && row[7].contains("reparent(T::Empty(), b)")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn discarded_memcpy_result_keeps_the_destination_byte_view() {
         let records = raised_round_trips(
             "memcpy_character_view.md",
