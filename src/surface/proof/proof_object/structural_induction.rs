@@ -83,22 +83,109 @@ impl<'a> Proof<'a> {
             hypothesis,
             arguments,
         )?;
-        let mut surface_premises = Vec::new();
-        for requirement in &setup.surface_requires {
-            let premise = substitute_click_proposition(requirement, &substitution)
-                .map_err(ClickError::new)?;
-            if !surface_premises.contains(&premise) {
-                surface_premises.push(premise);
+        // The hypothesis is the theorem's own statement at these arguments:
+        // its clauses are lowered with the substituted parameters bound to
+        // the arguments' values here, every other parameter to its own.
+        let arguments = parameters
+            .iter()
+            .filter_map(|parameter| {
+                substitution
+                    .get(parameter.name())
+                    .map(|argument| (parameter, argument))
+            })
+            .map(|(parameter, argument)| {
+                Ok((
+                    parameter,
+                    self.substitute_fixed_state_locals_in_expression(argument)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, ClickError>>()?;
+        let theorem = &context.theorem_context;
+        let state = ExecutionState::at_point(&theorem.point);
+        let recorded_states = RecordedStates::new();
+        let referenced = arguments
+            .iter()
+            .flat_map(|(_, argument)| contract_expression_referenced_names(argument))
+            .collect::<BTreeSet<_>>();
+        let local_algebraic_values = referenced
+            .iter()
+            .filter_map(|name| {
+                self.known_algebraic_value(name)
+                    .or_else(|| case.algebraic_values.get(name))
+                    .cloned()
+                    .map(|value| (name.clone(), value))
+            })
+            .collect();
+        let mut local_integer_values = theorem.integer_values.clone();
+        let proof_integer_values = self.local_integer_values();
+        for name in &referenced {
+            if let Some(value) = proof_integer_values.get(name) {
+                local_integer_values =
+                    local_integer_values.with_inserted(name.clone(), value.clone());
             }
         }
-        let kernel_premises = surface_premises
-            .iter()
-            .map(|premise| self.lower_surface_proposition(premise, "structural induction premise"))
-            .collect::<Result<Vec<_>, _>>()?;
-        let surface_conclusion = substitute_click_proposition(&setup.surface_goal, &substitution)
-            .map_err(ClickError::new)?;
-        let conclusion =
-            self.lower_surface_proposition(&surface_conclusion, "structural induction conclusion")?;
+        let (bound_values, bound_arrays, algebraic_values, bound_integers) =
+            crate::surface::proof::theorem_application::theorem_argument_bindings(
+                &setup.theorem_name,
+                &setup.generic_pointer_parameters,
+                arguments
+                    .iter()
+                    .map(|(parameter, argument)| (*parameter, argument)),
+                &TheoremApplicationContext {
+                    parameters: ParameterBinding::default(),
+                    values: &theorem.values,
+                    array_refs: &theorem.array_refs,
+                    algebraic_values: &local_algebraic_values,
+                    pre_state: &state,
+                    post_state: &state,
+                    result: None,
+                    recorded_states: &recorded_states,
+                    integer_values: &local_integer_values,
+                    pointer_element_widths: BTreeMap::new(),
+                },
+                self.facts().assumptions(),
+                context.spec_definitions,
+            )
+            .map_err(|message| self.step_error(message))?;
+        let mut values = theorem.values.clone();
+        for (name, value) in bound_values.into_retained() {
+            values.insert_retained(name, value);
+        }
+        let mut array_refs = theorem.array_refs.clone();
+        array_refs.extend(bound_arrays);
+        let mut integer_values = theorem.integer_values.clone();
+        for (name, value) in bound_integers.iter() {
+            integer_values = integer_values.with_inserted(name.clone(), value.clone());
+        }
+        let lower = |proposition: &SyntaxProposition, description: &str| {
+            super::super::pure_theorems::lower_pure_theorem_proposition_recording_introductions(
+                context.claim_label.printed(),
+                proposition,
+                self.facts().assumptions(),
+                ContractEnvironment::new(&values, &array_refs)
+                    .with_click_parameter_types(&theorem.native_parameter_types),
+                &algebraic_values,
+                &integer_values,
+                &theorem.point,
+                context.spec_definitions,
+            )
+            .map(|(proposition, _)| proposition)
+            .map_err(|message| self.step_error(format!("could not lower {description}: {message}")))
+        };
+        // The written instance spells each premise for diagnostics only.
+        let mut kernel_premises = Vec::new();
+        let mut surface_premises = Vec::new();
+        for requirement in &setup.surface_requires {
+            let premise = lower(requirement, "structural induction premise")?;
+            if !kernel_premises.contains(&premise) {
+                kernel_premises.push(premise);
+                surface_premises.push(
+                    substitute_click_proposition(requirement, &substitution)
+                        .map_err(ClickError::new)?,
+                );
+            }
+        }
+        let conclusion = lower(&setup.surface_goal, "structural induction conclusion")?;
         let implication = kernel_premises
             .iter()
             .rev()

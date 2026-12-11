@@ -402,6 +402,10 @@ pub(super) struct PureInductionSetup {
     pub(super) surface_goal: SyntaxProposition,
     /// Present for algebraic induction; applications may instantiate all parameters.
     pub(super) structural_parameters: Option<Vec<FunctionParameter>>,
+    /// The theorem's name and its instantiated generic pointer parameters,
+    /// for binding a structural hypothesis's arguments.
+    pub(super) theorem_name: String,
+    pub(super) generic_pointer_parameters: BTreeSet<String>,
     pub(super) structural_root: Option<crate::kernel::AlgebraicTerm>,
 }
 
@@ -713,6 +717,8 @@ fn prepare_pure_induction_setup(
         surface_goal: goal.clone(),
         structural_root,
         structural_parameters: structural.then(|| theorem.parameters().to_vec()),
+        theorem_name: theorem.name().to_string(),
+        generic_pointer_parameters: theorem.generic_pointer_parameters.clone(),
     }))
 }
 
