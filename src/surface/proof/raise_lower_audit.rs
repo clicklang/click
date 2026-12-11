@@ -2012,6 +2012,42 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    fn a_byte_view_of_an_unnamed_pointer_load_round_trips() {
+        let records = round_trip_records(
+            "heap_pointer_byte_view.md",
+            r#"
+```c filename=heap_view.c
+struct base { long tag; };
+struct text {
+    struct base base;
+    long len;
+    union { char *heap; char data[1]; } storage;
+};
+
+char *data(struct base *p) {
+    return ((struct text *)(void *)p)->storage.heap;
+}
+```
+```click
+verifying "heap_view.c";
+
+char *data(struct base *p) {
+    views (p as (void *) as (struct text *))->storage.heap;
+    views ((p as (void *) as (struct text *))->storage.heap)[0..1];
+    ensures result == (p as (void *) as (struct text *))->storage.heap;
+    ensures viewable(result[0..1]);
+}
+```
+"#,
+        );
+        let loadable = records
+            .iter()
+            .find(|row| row[1] == "fact" && row[2] == "MemoryLoadable")
+            .unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(loadable[0], "same", "{loadable:#?}");
+    }
+
+    #[test]
     fn a_byte_copy_round_trips_with_its_allocation_views() {
         let records = round_trip_records(
             "a_byte_view_holding_supplies_a_read_its_reader_has_bounds_for.md",

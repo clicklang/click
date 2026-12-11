@@ -103,12 +103,15 @@ Three sidecars share a capture of `json_object.c` rooted at
 integrations/json-c/verify.sh json-c string-data
 ```
 
-Both sidecars verify the unchanged `get_string_component_mutable` helper.
+The sidecars verify the unchanged `get_string_component_mutable` helper.
 Its signed `len` field selects the storage representation.
 
 - [Inline](string-data-inline.click) proves that a nonnegative `len` selects
   the address of `idata[0]` and preserves a view of that declared byte.
 - [Heap-backed](string-data-heap.click) proves that a negative `len` selects
   the pointer stored in `pdata`.
+- [Heap payload](string-data-heap-payload.click) proves that a negative `len`
+  within the signed `int` magnitude bound selects `pdata` and preserves the view
+  of its `-len` payload bytes.
 
 [release]: https://github.com/json-c/json-c/tree/05180c1fa385eb39274cf0a17223da1b82832773

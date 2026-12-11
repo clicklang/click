@@ -779,6 +779,7 @@ impl Elaborator<'_> {
             SyntaxTerm::ProgramExpression(lowered) => {
                 self.pointee_less_program_operand(lowered, typing)
             }
+            SyntaxTerm::MemoryLoad { value_type, .. } => pointee_less_pointer_spelling(*value_type),
             SyntaxTerm::Old(inner)
             | SyntaxTerm::Exact(inner)
             | SyntaxTerm::At {
