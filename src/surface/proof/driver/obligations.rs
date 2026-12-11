@@ -462,17 +462,27 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 recorded.refusals[0].clone(),
             )?);
         }
-        // These prerequisites have a written form that the bare check can
-        // simplify. Use that written form in the expansion certificate.
-        let (probe, recorded) = if recorded.needs_written_step_proof {
+        // When the fast check needs a proof, prepare the same obligations
+        // a written step proof will check during expansion replay. Keep the
+        // bare fast-path requirements for refusal diagnostics when the step
+        // genuinely fails to verify.
+        let use_written = !is_switch
+            && matches!(
+                step,
+                ProofStep::Step
+                    | ProofStep::StepBind(_)
+                    | ProofStep::StepContract(_)
+                    | ProofStep::StepCall(_)
+            );
+        let bare_refusals = recorded.refusals;
+        let bare_recorded = recorded.recorded;
+        let (probe, refusals, recorded) = if use_written {
             let (probe, recorded) = driver_proof.prepare_written_step(&step);
             probe.as_ref().map_err(Clone::clone)?;
-            (probe, recorded)
+            (probe, recorded.refusals, recorded.recorded)
         } else {
-            (probe, recorded)
+            (probe, bare_refusals.clone(), bare_recorded.clone())
         };
-        let refusals = recorded.refusals;
-        let recorded = recorded.recorded;
         if recorded.is_empty() {
             return probe;
         }
@@ -534,6 +544,32 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // the fast path's own diagnostic for it; another open
             // obligation it did prove is not what is wrong.
             Err(missed) => {
+                if use_written {
+                    let bare_open = distinct_requirements(bare_recorded.clone());
+                    let bare_open_refs = bare_open.iter().collect::<Vec<_>>();
+                    if let Err(bare_missed) = self
+                        .prove_obligations_by_solve_or_name_the_first_missed(
+                            &step,
+                            &bare_open_refs,
+                        )?
+                    {
+                        let position = bare_recorded
+                            .iter()
+                            .position(|requirement| {
+                                crate::kernel::proof::propositions_are_alpha_equal(
+                                    &requirement.proposition,
+                                    &bare_open_refs[bare_missed.index].proposition,
+                                )
+                            })
+                            .expect("a missed obligation came from preparation");
+                        return Err(bare_missed.classify(unproved_step_requirement(
+                            driver_proof,
+                            &step,
+                            bare_open_refs[bare_missed.index],
+                            bare_refusals[position].clone(),
+                        )?));
+                    }
+                }
                 let position = recorded
                     .iter()
                     .position(|requirement| {

@@ -21,7 +21,6 @@ pub(in crate::kernel) use statements::{
 };
 pub(crate) use undefined_site::{
     UndefinedBehaviorSite, locate_undefined_behavior, locate_undefined_behavior_in_condition,
-    statement_has_conditional_divisor,
 };
 
 thread_local! {

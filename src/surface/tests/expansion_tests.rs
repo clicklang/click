@@ -30808,7 +30808,7 @@ fn shifted_one_divisors_expand_to_checked_bounds() {
     for function in ["divide32", "divide64", "remain32", "remain64"] {
         expanded = expand_function_proof_source(&expanded, &sources, function).unwrap();
     }
-    assert_eq!(expanded.matches("step() by").count(), 4, "{expanded}");
+    assert_eq!(expanded.matches("step() {").count(), 4, "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
 }
 
@@ -33084,7 +33084,10 @@ fn signed_shift_definedness_expands_and_replays() {
             let selected_claim = crate::surface::claim_labels::claim(&source, &sources, clause);
             let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
                 .unwrap_or_else(|error| panic!("{path} {claim}: {}", error.report()));
-            assert!(expanded.contains("step() by {"), "{path} {claim}");
+            assert!(
+                expanded.contains("step() by {") || expanded.contains("step() {"),
+                "{path} {claim}"
+            );
             assert!(!expanded.contains("normalize("), "{path} {claim}");
             assert!(!expanded.contains("solve("), "{path} {claim}");
             without_implicit_solve_for_claim(

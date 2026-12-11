@@ -140,32 +140,6 @@ pub(super) fn statement_expressions<'a>(
     }
 }
 
-/// Whether this operation evaluates a quotient or remainder whose divisor
-/// was written as a conditional, possibly with an integer promotion.
-pub(crate) fn statement_has_conditional_divisor(statement: &ProgramStatement) -> bool {
-    let mut expressions = Vec::new();
-    statement_expressions(statement, &mut expressions);
-    let mut pending = expressions
-        .into_iter()
-        .map(|(term, _)| term)
-        .collect::<Vec<_>>();
-    while let Some(expression) = pending.pop() {
-        if let ProgramExpression::Divide(_, divisor) | ProgramExpression::Remainder(_, divisor) =
-            expression
-        {
-            let mut divisor = divisor.as_ref();
-            while let ProgramExpression::Cast { expression, .. } = divisor {
-                divisor = expression;
-            }
-            if matches!(divisor, ProgramExpression::Ternary { .. }) {
-                return true;
-            }
-        }
-        unconditional_operands(expression, &mut pending);
-    }
-    false
-}
-
 fn innermost_site<'a>(
     state: &ExecutionState,
     expression: &'a ProgramExpression,

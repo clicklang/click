@@ -12099,10 +12099,6 @@ impl ProofObligation {
         obligation
     }
 
-    pub(crate) fn is_unsigned_divisor(&self) -> bool {
-        self.unsigned_divisor
-    }
-
     pub(crate) fn is_signed_arithmetic_bound(&self) -> bool {
         self.signed_arithmetic_bound
     }

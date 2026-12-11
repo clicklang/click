@@ -32,6 +32,7 @@ void consume(parse_buffer * const b) {
 
 ```click
 verifying "a_size_t_pointer_difference_shows_its_int64_conversion.c";
+import click::separation;
 
 extern uint8* get_buffer() {
     ensures result != 0;
@@ -46,6 +47,10 @@ void consume(parse_buffer * const b) {
     views b->content[0..b->length];
     ensures b->offset == 7;
 } by {
+    have 0u64 < b->length by { close(); }
+    have b->offset <= b->length by { close(); }
+    apply(separation::viewable_offset_nonnull(b->content, 0u64, b->length, 0u64));
+    apply(separation::viewable_offset_nonnull(b->content, 0u64, b->length, b->offset));
     step_until(statement(2).entry);
     step();
     have separate(memory(out[0..1]), memory(b->content)) by { close(); }

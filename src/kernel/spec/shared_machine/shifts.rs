@@ -291,6 +291,19 @@ impl ShiftOperands {
             .as_ref()
             .map(|(format, count)| (*format, count))
             .unwrap_or((self.count_format, &self.checked_count));
+        let remainder_within_width = |bits: u128| {
+            let view = MachineOperandView::Shared(count);
+            let Some((operation_format, MachineBinaryOp::Remainder, [_, divisor])) = view.binary()
+            else {
+                return false;
+            };
+            operation_format == count_format
+                && divisor
+                    .written_literal()
+                    .and_then(|literal| literal.constant_at(count_format))
+                    .and_then(|value| value.to_i128())
+                    .is_some_and(|divisor| (1..=bits).contains(&divisor.unsigned_abs()))
+        };
         let check = |relation, bits| {
             let condition = self.program_compare(
                 count_format,
@@ -298,11 +311,12 @@ impl ShiftOperands {
                 count,
                 KernelTerm::machine_word(count_format, bits),
             );
-            if self.format == MachineIntegerType::UInt64
-                && count_format.format().is_signed()
-                && crate::kernel::proof::arithmetic_special::promoted_right_shift_bound(
-                    &Proposition::condition_is(condition.clone(), false),
-                ) == Some(true)
+            if (relation == CompareRelation::GreaterEqual && remainder_within_width(bits))
+                || (self.format == MachineIntegerType::UInt64
+                    && count_format.format().is_signed()
+                    && crate::kernel::proof::arithmetic_special::promoted_right_shift_bound(
+                        &Proposition::condition_is(condition.clone(), false),
+                    ) == Some(true))
             {
                 StoredConditionTerm::constant(false)
             } else {

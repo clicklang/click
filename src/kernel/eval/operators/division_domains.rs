@@ -246,6 +246,21 @@ pub(super) fn unsigned_requirement(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) {
+    if zero.producer_view().constant() == Some(false) {
+        return;
+    }
+    if let Some((format, CompareRelation::Equal, [left, right])) = zero.producer_view().comparison()
+        && let (Some(left), Some(right)) = (
+            left.written_literal()
+                .and_then(|literal| literal.constant_at(format)),
+            right
+                .written_literal()
+                .and_then(|literal| literal.constant_at(format)),
+        )
+        && left.bits() != right.bits()
+    {
+        return;
+    }
     let present = |condition| {
         facts.contains_indexed_proposition(&Proposition::condition_is(condition, false))
     };
