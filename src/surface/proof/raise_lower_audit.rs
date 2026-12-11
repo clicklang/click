@@ -3162,6 +3162,37 @@ char *data(struct base *p) {
     }
 
     #[test]
+    fn restoring_child_pointers_keeps_their_local_names_and_cell_versions() {
+        let records = round_trip_records(
+            "loop_break_exit_refold_join.md",
+            include_str!("../../../mdtests/loop_break_exit_refold_join.md"),
+        );
+        for original in ["l == root->left", "r == root->right"] {
+            assert!(
+                records.iter().any(|row| {
+                    row[0] == "same" && row[6] == original && row[7].contains("load<")
+                }),
+                "{original}: {records:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_indexed_field_keeps_its_signed_byte_displacement() {
+        let records = round_trip_records(
+            "a_callee_owning_a_size_t_struct_range_reads_and_writes_its_fields.md",
+            include_str!(
+                "../../../mdtests/a_callee_owning_a_size_t_struct_range_reads_and_writes_its_fields.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| row[7].contains("byte_offset(")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_returned_record_fields_resource_round_trips_at_call_exit() {
         let records = round_trip_records(
             "c_produced_resource_over_returned_struct_field.md",
