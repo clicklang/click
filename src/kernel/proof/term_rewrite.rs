@@ -796,10 +796,12 @@ fn collect_boolean_call_carriers(
         } else if is_numeric_carrier_root(argument) {
             collect_numeric_program_carriers(argument, variables);
         } else {
-            let value = KernelTermExport::default()
-                .argument(argument)
-                .expect("Boolean call argument");
-            collect_argument_carriers(&value, variables, &mut seen);
+            // Walk the argument root in place, as a Click call's arguments are.
+            collect_algebraic_operand_carriers_seen(
+                std::slice::from_ref(argument),
+                variables,
+                &mut seen,
+            );
         }
     }
 }
@@ -1605,6 +1607,49 @@ fn collect_algebraic_operand_carriers_seen(
                 pending.push(arguments.iter());
             }
             _ if is_numeric_carrier_root(term) => collect_numeric_program_carriers(term, variables),
+            // A Click call of algebraic type, a formed pointer and an array
+            // reference are read from their roots, as their exported
+            // arguments would be.
+            (_, KernelTermNode::AlgebraicCall(call)) if term.written_argument().is_none() => {
+                if !variables.visit() {
+                    return;
+                }
+                for (argument, machine) in call.arguments.iter().zip(&call.shared_machine_arguments)
+                {
+                    if let Some(machine) = machine {
+                        if variables.visit() {
+                            collect_machine_carriers(machine, variables);
+                        }
+                    } else {
+                        collect_algebraic_operand_carriers_seen(
+                            std::slice::from_ref(argument),
+                            variables,
+                            seen_integers,
+                        );
+                    }
+                    if variables.exhausted() {
+                        return;
+                    }
+                }
+            }
+            (_, KernelTermNode::Pointer(shared))
+                if term.written_argument().is_none()
+                    && let Some(pointer) = shared.written_view() =>
+            {
+                if variables.visit() {
+                    collect_pointer_value_components(pointer, variables);
+                }
+            }
+            (_, KernelTermNode::ArrayReference { pointer, .. })
+                if term.written_argument().is_none()
+                    && let KernelTermNode::Pointer(shared) = pointer.node()
+                    && let Some(pointer) = shared.written_view() =>
+            {
+                // The reference, then its pointer value.
+                if variables.visit() && variables.visit() {
+                    collect_pointer_value_components(pointer, variables);
+                }
+            }
             _ => {
                 let owned;
                 let argument = if let Some(argument) = term.written_argument() {
@@ -12866,6 +12911,86 @@ mod tests {
             collect_numeric_carriers(std::slice::from_ref(&root), &mut carriers);
             assert!(carriers.integer.contains(&integer));
             assert!(carriers.program_values.contains(&word));
+            assert_eq!(carriers.program_values, expected.program_values);
+            assert_eq!(carriers.integer, expected.integer);
+            assert_eq!(carriers.algebraic, expected.algebraic);
+            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+        }
+    }
+
+    #[test]
+    fn boolean_call_pointer_and_algebraic_call_arguments_walk_their_roots() {
+        let _session = VerificationSession::enter();
+        let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![AlgebraicVariantType {
+            name: "Unit".into(),
+            fields: vec![],
+        }]
+        .into();
+        let algebraic_type = AlgebraicType {
+            rigid: false,
+            name: "Marker".into(),
+            arguments: vec![],
+            variants: variants.clone(),
+            schemas: std::sync::Arc::new(AlgebraicSchemas::new(BTreeMap::from([(
+                AlgebraicValueType::Algebraic {
+                    name: "Marker".into(),
+                    arguments: vec![],
+                },
+                variants,
+            )]))),
+        };
+        let [a, b, c] = [1_007_430, 1_007_431, 1_007_432].map(|id| Address::symbolic(Variable(id)));
+        let integer = Variable(1_007_433);
+        let marker = Variable(1_007_434);
+        let pointer = |address: &Address| {
+            ProgramValue::Pointer(Pointer::new(address.clone(), ProgramType::Int32Pointer))
+        };
+        let marker_value = AlgebraicTerm {
+            algebraic_type: algebraic_type.clone(),
+            node: AlgebraicTermNode::Variable(marker),
+        };
+        let call = AlgebraicTerm {
+            algebraic_type,
+            node: AlgebraicTermNode::PureFunctionApplication {
+                name: "mark".into(),
+                arguments: vec![
+                    PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
+                    PureFunctionArgument::Value(pointer(&c)),
+                    PureFunctionArgument::algebraic(marker_value.clone()),
+                ],
+            },
+        };
+        let arguments = vec![
+            PureFunctionArgument::Value(pointer(&a)),
+            PureFunctionArgument::ArrayRef {
+                point: None,
+                pointer: pointer(&b),
+                element_type: ProgramType::Int32,
+            },
+            PureFunctionArgument::algebraic(call),
+            PureFunctionArgument::algebraic(marker_value),
+            PureFunctionArgument::Value(pointer(&a)),
+        ];
+        let mut import = KernelTermImport::default();
+        let roots = arguments
+            .iter()
+            .map(|argument| import.argument(argument))
+            .collect::<Vec<_>>();
+        assert!(matches!(roots[0].node(), KernelTermNode::Pointer(_)));
+        assert!(matches!(
+            roots[1].node(),
+            KernelTermNode::ArrayReference { .. }
+        ));
+        assert!(matches!(roots[2].node(), KernelTermNode::AlgebraicCall(_)));
+        for pointer_terms in [None, Some(Vec::new())] {
+            let mut expected = CarrierVariables::for_rewrite(false);
+            expected.pointer_terms = pointer_terms.clone();
+            collect_argument_list_carriers(&arguments, &mut expected);
+            let mut carriers = CarrierVariables::for_rewrite(false);
+            carriers.pointer_terms = pointer_terms;
+            collect_boolean_call_carriers(&roots, false, &mut carriers);
+            assert!(carriers.integer.contains(&integer));
+            assert!(carriers.algebraic.contains(&marker));
             assert_eq!(carriers.program_values, expected.program_values);
             assert_eq!(carriers.integer, expected.integer);
             assert_eq!(carriers.algebraic, expected.algebraic);
