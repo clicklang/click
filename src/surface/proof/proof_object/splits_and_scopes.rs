@@ -109,8 +109,12 @@ impl<'a> Proof<'a> {
         // such as a conjunct of `defined(p->f + 1)` (the read's definedness
         // and the sum's bounds), raises canonically: a child without a
         // Surface goal cannot be searched as a goal of its own.
+        let is_bundle = self.goal_is_synthesized_bundle();
         let child = |kernel: Option<&Proposition>| CheckedBothSurfaceChild {
             surface: kernel.and_then(|kernel| {
+                if is_bundle && matches!(kernel, Proposition::And(..)) {
+                    return None;
+                }
                 (!matches!(kernel, Proposition::And(..)))
                     .then(|| self.synthesized_bundle_member_surface(kernel))
                     .flatten()
@@ -162,6 +166,15 @@ impl<'a> Proof<'a> {
             .proposition_obligation()
             .and_then(|goal| goal.presentation.witness_refinement_kernel.as_ref());
         let kernel_children = [left.as_ref(), right.as_ref()];
+        if self.goal_is_synthesized_bundle()
+            && self
+                .proposition_obligation()
+                .is_none_or(|goal| goal.presentation.both_children.is_none())
+            && (matches!(left.as_ref(), Proposition::And(..))
+                || matches!(right.as_ref(), Proposition::And(..)))
+        {
+            return Ok(self.bundle_member_surface_children());
+        }
         if let Some((surface_left, surface_right)) = surface_logical_children(surface, true) {
             // A written conjunction has ordered Surface children.  Preserve
             // that order even when the children are alpha-equal (and reject

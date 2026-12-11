@@ -6145,8 +6145,7 @@ mod operand_equality_view_tests {
     use crate::kernel::assumptions::NumericWordKey;
     use crate::kernel::{
         KernelTerm, KernelTermExport, KernelTermImport, KernelType, MachineCastSpelling,
-        MachineIntegerType as Ty, MachineOperandView as V, ProgramPoint, StoredConditionTerm,
-        binary_node,
+        MachineIntegerType as Ty, MachineOperandView as V, StoredConditionTerm, binary_node,
     };
 
     struct Shape {

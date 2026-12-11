@@ -78,6 +78,7 @@ impl Hash for Key {
 
 pub(in crate::kernel) struct MachineSourceMatcher<'a> {
     source: MachineOperandView<'a>,
+    resolve_registered_loads: bool,
     sources: HashMap<MachineIntegerType, KernelTerm>,
     nodes: HashMap<u64, usize>,
     keys: HashMap<Key, usize>,
@@ -86,10 +87,16 @@ impl<'a> MachineSourceMatcher<'a> {
     pub(in crate::kernel) fn new(source: MachineOperandView<'a>) -> Self {
         Self {
             source,
+            resolve_registered_loads: false,
             sources: HashMap::new(),
             nodes: HashMap::new(),
             keys: HashMap::new(),
         }
+    }
+
+    pub(in crate::kernel) fn with_registered_load_resolution(mut self, enabled: bool) -> Self {
+        self.resolve_registered_loads = enabled;
+        self
     }
 
     pub(in crate::kernel) fn matches(
@@ -106,6 +113,9 @@ impl<'a> MachineSourceMatcher<'a> {
     }
 
     fn key(&mut self, root: &KernelTerm) -> Option<usize> {
+        if let Some(&key) = self.nodes.get(&root.id()) {
+            return Some(key);
+        }
         let mut pending = vec![(root, false)];
         while let Some((term, finish)) = pending.pop() {
             if crate::instrumentation::deadline_exceeded_with_work(1) {
@@ -268,6 +278,21 @@ impl<'a> MachineSourceMatcher<'a> {
                     kind,
                     ..
                 } => Shape::Read(point.read_key(), address.clone(), *kind),
+                KernelTermNode::Variable(variable)
+                    if self.resolve_registered_loads
+                        && crate::kernel::is_load_variable(variable) =>
+                {
+                    if let KernelType::Program(ty) = term.ty()
+                        && let Some(format) = MachineIntegerType::from_program_type(*ty)
+                        && let Some(read) =
+                            crate::kernel::eval::registered_scalar_read_term(variable, format)
+                    {
+                        let key = self.key(&read)?;
+                        self.nodes.insert(term.id(), key);
+                        continue;
+                    }
+                    Shape::Atom(term.clone())
+                }
                 _ => Shape::Atom(term.clone()),
             };
             let next = self.keys.len();

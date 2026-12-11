@@ -12,6 +12,66 @@ pub(super) fn clear() {
     COMPARISON_OPERANDS.with(|cache| cache.borrow_mut().clear());
 }
 
+fn can_match_resolving_loads(source: &KernelTerm, term: &KernelTerm) -> bool {
+    match (source.node(), term.node()) {
+        (
+            KernelTermNode::MachineBinary {
+                format: f1,
+                operator: o1,
+                ..
+            },
+            KernelTermNode::MachineBinary {
+                format: f2,
+                operator: o2,
+                ..
+            },
+        ) => f1 == f2 && o1 == o2,
+        (
+            KernelTermNode::MachineUnary {
+                format: f1,
+                operator: o1,
+                ..
+            },
+            KernelTermNode::MachineUnary {
+                format: f2,
+                operator: o2,
+                ..
+            },
+        ) => f1 == f2 && o1 == o2,
+        (
+            KernelTermNode::MachineCast {
+                encoding: e1,
+                source: s1,
+                destination: d1,
+                ..
+            },
+            KernelTermNode::MachineCast {
+                encoding: e2,
+                source: s2,
+                destination: d2,
+                ..
+            },
+        ) => e1 == e2 && s1 == s2 && d1 == d2,
+        (KernelTermNode::MachineIf { .. }, KernelTermNode::MachineIf { .. }) => true,
+        (
+            KernelTermNode::MachineWordCall {
+                name: n1,
+                arguments: a1,
+            },
+            KernelTermNode::MachineWordCall {
+                name: n2,
+                arguments: a2,
+            },
+        ) => n1 == n2 && a1.len() == a2.len(),
+        (KernelTermNode::MemoryLoad { .. }, KernelTermNode::MemoryLoad { .. }) => true,
+        (KernelTermNode::MemoryLoad { .. }, KernelTermNode::Variable(v))
+        | (KernelTermNode::Variable(v), KernelTermNode::MemoryLoad { .. }) => {
+            crate::kernel::is_load_variable(v)
+        }
+        _ => false,
+    }
+}
+
 impl TermRewrite<'_> {
     /// Checking-only reconstruction shared with arithmetic comparison. The
     /// operands stay in the shared arena; syntax work uses the same memo.
@@ -86,9 +146,10 @@ impl TermRewrite<'_> {
                 })
         };
         let mut sources = HashMap::<MachineIntegerType, Option<KernelTerm>>::new();
-        let mut opaque_sources = self
-            .bitvector
-            .map(|(from, _)| super::super::machine_source_match::MachineSourceMatcher::new(from));
+        let mut opaque_sources = self.bitvector.map(|(from, _)| {
+            super::super::machine_source_match::MachineSourceMatcher::new(from)
+                .with_registered_load_resolution(self.resolve_registered_loads)
+        });
         let mut replacements = HashMap::<MachineIntegerType, KernelTerm>::new();
         let mut guards = HashMap::<u64, (Option<bool>, KernelTerm, bool)>::new();
         let mut pending = vec![(root.clone(), false)];
@@ -141,14 +202,19 @@ impl TermRewrite<'_> {
                 });
                 let mut matches = source.as_ref() == Some(&term);
                 if !matches
-                    && root.has_machine_conversions()
-                    && (source.is_none()
-                        || source.as_ref().is_some_and(KernelTerm::has_machine_matches)
-                        || (matches!(term.node(), KernelTermNode::IntegerToMachine { .. })
-                            && from.integer_conversion().is_some())
-                        || (matches!(term.node(), KernelTermNode::BoolCast { .. })
-                            && from.boolean_conversion().is_some())
-                        || matches!(from, MachineOperandView::Shared(value) if value.has_machine_conversions()))
+                    && ((root.has_machine_conversions()
+                        && (source.is_none()
+                            || source.as_ref().is_some_and(KernelTerm::has_machine_matches)
+                            || (matches!(term.node(), KernelTermNode::IntegerToMachine { .. })
+                                && from.integer_conversion().is_some())
+                            || (matches!(term.node(), KernelTermNode::BoolCast { .. })
+                                && from.boolean_conversion().is_some())
+                            || matches!(from, MachineOperandView::Shared(value) if value.has_machine_conversions())))
+                        || (self.resolve_registered_loads
+                            && source.as_ref().is_some_and(|source| {
+                                (source.has_machine_reads() || term.has_machine_reads())
+                                    && can_match_resolving_loads(source, &term)
+                            })))
                 {
                     let Some(found) = opaque_sources
                         .as_mut()
