@@ -304,6 +304,7 @@ impl TermRewrite<'_> {
                     // Transitional, a deletion blocker: the old-type leaf goes
                     // when `rewrite_leaf` takes a view (with the
                     // MachineObservationInput and FloatConvert leaves).
+                    self.reserve_machine_variable_once(*variable);
                     match self.rewrite_leaf(&OldMachineTerm::var(*variable)) {
                         Some(rewritten) if rewritten.written_variable() != Some(variable) => {
                             KernelTerm::retained_machine_operand(
@@ -1478,6 +1479,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_variable_leaf_reserves_its_variable_before_rewriting() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let leaf = Variable(999_941);
+        let root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), leaf);
+        let (from, to) = (
+            OldMachineTerm::var(Variable(999_940)),
+            OldMachineTerm::constant(1),
+        );
+        let mut rewrite = TermRewrite::for_bits(&from, &to);
+        assert!(!rewrite.source_variables_reserved);
+        assert_eq!(rewrite.shared_machine_operand(&root), Some(root.clone()));
+        assert!(rewrite.source_variables_reserved);
+        assert!(rewrite.reserved_variables.contains(&leaf));
     }
 
     #[test]
