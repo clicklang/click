@@ -428,9 +428,9 @@ fn call_result_slice(
                 }
                 _ => None,
             })
-    }) && let Some(result) = crate::surface::diagnostics::step_result_expression(step)
-    {
-        return Some((result, found));
+    }) {
+        // A call step result names as `<call>.result` or is refused.
+        return super::call_step_result(step).map(|result| (result, found));
     }
     SYNTHESIS_RECORDED_POINTS.with(|points| {
         let points = points.borrow();
