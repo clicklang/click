@@ -9182,6 +9182,7 @@ pub(super) fn synthesize_surface_resource_subject(
     if let Some(subject) = prepared_parameter_memory(range) {
         return Some(subject);
     }
+    let member_base = synthesize_named_member_range_base(range, state);
     let mut base_names_object = true;
     let surface_base = if let Some(object) = prepared_parameter_object(range.base()) {
         object
@@ -9193,9 +9194,9 @@ pub(super) fn synthesize_surface_resource_subject(
         base
     } else if let Some(object) = synthesize_resource_local_address(range.base(), state) {
         object
-    } else if let Some(pointer) = synthesize_named_member_range_base(range, state) {
+    } else if let Some(pointer) = member_base.as_ref() {
         base_names_object = false;
-        pointer
+        pointer.clone()
     } else {
         let Some(base) = synthesize_surface_pointer_expression(
             range.base(),
@@ -9248,6 +9249,9 @@ pub(super) fn synthesize_surface_resource_subject(
     let surface_base =
         if let Some(saved_result) = synthesize_saved_result_range_base(&surface_base, range) {
             saved_result
+        } else if member_base.as_ref() == Some(&surface_base) {
+            // The local already has the range's carrier and element type.
+            surface_base
         } else {
             // A range counts its retained element width, which need not be the
             // pointee width of the name (for example, a struct field's backing),
@@ -9400,6 +9404,11 @@ fn synthesize_named_member_range_base(
         .find_map(|(name, pointer)| {
             if !has_surface_iterator_binding(name)
                 || name.local_id().is_some_and(|id| id.is_temporary())
+                || pointer
+                    .program_type()
+                    .pointee_type()
+                    .map(ProgramType::byte_width)
+                    != Some(range.element_width())
             {
                 return None;
             }
