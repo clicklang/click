@@ -304,6 +304,10 @@ mod certificate_tests {
                 coordinates.extend(linear_tactic_coordinates(continuation));
                 coordinates
             }
+            // Switch arms are built only after resolving the C switch at the frontier.
+            InternalProofNode::SwitchBranch { continuation, .. } => {
+                linear_tactic_coordinates(continuation)
+            }
             InternalProofNode::Done => Vec::new(),
             InternalProofNode::Linear {
                 tactics,
@@ -826,6 +830,12 @@ enum InternalProofNode {
         else_branch: Box<InternalProofNode>,
         continuation: Box<InternalProofNode>,
     },
+    SwitchBranch {
+        index: usize,
+        source_index: usize,
+        branch: Arc<ProofSwitchBranch>,
+        continuation: Box<InternalProofNode>,
+    },
     CallOutcomes {
         index: usize,
         source_index: usize,
@@ -903,6 +913,9 @@ fn set_generated_proof_source_index(node: &mut InternalProofNode, owning_source_
                     set_generated_proof_source_index(arm, owning_source_index);
                 }
             }
+            InternalProofNode::SwitchBranch { source_index, .. } => {
+                *source_index = owning_source_index;
+            }
             InternalProofNode::Linear { tactics, .. } => {
                 for tactic in tactics {
                     tactic.source_index = owning_source_index;
@@ -973,6 +986,13 @@ fn detach_generated_suffix_from_source_indices(
                     detach_generated_suffix_from_source_indices(arm, first_generated_tactic_index);
                 }
             }
+            InternalProofNode::SwitchBranch {
+                index,
+                source_index,
+                ..
+            } => {
+                detach(*index, source_index);
+            }
             InternalProofNode::Linear { tactics, .. } => {
                 for tactic in tactics {
                     detach(tactic.index, &mut tactic.source_index);
@@ -1042,6 +1062,7 @@ impl InternalProofNode {
             | Self::If { continuation, .. }
             | Self::Cases { continuation, .. }
             | Self::Branch { continuation, .. }
+            | Self::SwitchBranch { continuation, .. }
             | Self::CallOutcomes { continuation, .. } => Some(continuation),
         }
     }
@@ -1056,6 +1077,7 @@ impl InternalProofNode {
             | InternalProofNode::If { continuation, .. }
             | InternalProofNode::Cases { continuation, .. }
             | InternalProofNode::Branch { continuation, .. }
+            | InternalProofNode::SwitchBranch { continuation, .. }
             | InternalProofNode::CallOutcomes { continuation, .. } => Some(continuation),
         }
     }
@@ -1175,6 +1197,20 @@ impl Clone for InternalProofNode {
                     },
                     continuation,
                 ),
+                InternalProofNode::SwitchBranch {
+                    index,
+                    source_index,
+                    branch,
+                    continuation,
+                } => (
+                    InternalProofNode::SwitchBranch {
+                        index: *index,
+                        source_index: *source_index,
+                        branch: branch.clone(),
+                        continuation: Box::new(InternalProofNode::Done),
+                    },
+                    continuation,
+                ),
                 InternalProofNode::CallOutcomes {
                     index,
                     source_index,
@@ -1253,6 +1289,7 @@ fn build_internal_proof_at(
                     ProofTactic::If(_)
                         | ProofTactic::Cases(_)
                         | ProofTactic::Branch(_)
+                        | ProofTactic::SwitchBranch(_)
                         | ProofTactic::CallOutcomes(_)
                         | ProofTactic::Open(_)
                         | ProofTactic::Match(_)
@@ -1351,6 +1388,12 @@ fn build_internal_proof_at(
                     continuation: Box::new(InternalProofNode::Done),
                 }
             }
+            ProofTactic::SwitchBranch(branch) => InternalProofNode::SwitchBranch {
+                index,
+                source_index,
+                branch: branch.clone(),
+                continuation: Box::new(InternalProofNode::Done),
+            },
             ProofTactic::CallOutcomes(outcomes) => {
                 let returned_width = source_tactic_count(&outcomes.returned_tactics);
                 InternalProofNode::CallOutcomes {
@@ -1512,6 +1555,13 @@ fn source_tactic_width(tactic: &ProofTactic) -> usize {
                 .map(|arm| source_tactic_count(arm.tactics()))
                 .sum::<usize>()
         }
+        ProofTactic::SwitchBranch(branch) => {
+            1 + branch
+                .arms
+                .iter()
+                .map(|arm| source_tactic_count(&arm.tactics))
+                .sum::<usize>()
+        }
         ProofTactic::Branch(proof_branch) => {
             1 + source_tactic_count(&proof_branch.then_tactics)
                 + source_tactic_count(&proof_branch.else_tactics)
@@ -1552,6 +1602,24 @@ fn internal_proof_contains_source_index(node: &InternalProofNode, wanted: usize)
     loop {
         node = match node {
             InternalProofNode::Done => return false,
+            InternalProofNode::SwitchBranch {
+                source_index,
+                branch,
+                continuation,
+                ..
+            } => {
+                if wanted.checked_sub(*source_index).is_some_and(|offset| {
+                    offset
+                        < 1 + branch
+                            .arms
+                            .iter()
+                            .map(|arm| source_tactic_count(&arm.tactics))
+                            .sum::<usize>()
+                }) {
+                    return true;
+                }
+                continuation
+            }
             InternalProofNode::Match {
                 source_index,
                 arms,

@@ -226,6 +226,7 @@ fn deferred_binding_scope_ends(tactics: &[ProofTactic]) -> BTreeMap<usize, usize
                     | ProofTactic::If(_)
                     | ProofTactic::Cases(_)
                     | ProofTactic::Branch(_)
+                    | ProofTactic::SwitchBranch(_)
                     | ProofTactic::CallOutcomes(_)
                     | ProofTactic::Match(_)
                     | ProofTactic::Loop(_)

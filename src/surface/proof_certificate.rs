@@ -168,6 +168,10 @@ pub enum ProofStep {
         then_proof: Box<ProofCertificate>,
         else_proof: Box<ProofCertificate>,
     },
+    SwitchBranch {
+        ensuring: Option<Vec<ProofAssertion>>,
+        arms: Vec<(Option<i64>, ProofCertificate)>,
+    },
     CallOutcomes {
         ensuring: Option<Vec<ProofAssertion>>,
         payload_bindings: [Option<String>; 2],
@@ -520,6 +524,11 @@ pub(crate) fn proof_step_contains_arithmetic_using(step: &ProofStep) -> bool {
                     pending.extend(left_proof.steps.iter());
                     pending.extend(right_proof.steps.iter());
                 }
+                ProofStep::SwitchBranch { arms, .. } => {
+                    for (_, proof) in arms {
+                        pending.extend(proof.steps.iter());
+                    }
+                }
                 ProofStep::Loop(clause) => {
                     if let Some(proof) = clause.initialize_proof.as_deref() {
                         pending.extend(proof.steps.iter());
@@ -715,6 +724,24 @@ impl ProofStep {
                     )),
                 }
             }
+            ProofTactic::SwitchBranch(branch) => Self::SwitchBranch {
+                ensuring: branch.ensuring.clone(),
+                arms: branch
+                    .arms
+                    .iter()
+                    .map(|arm| {
+                        (
+                            arm.label,
+                            ProofCertificate::from_validated_steps(
+                                arm.tactics
+                                    .iter()
+                                    .map(Self::from_validated_tactic)
+                                    .collect(),
+                            ),
+                        )
+                    })
+                    .collect(),
+            },
             ProofTactic::Branch(proof_branch) => Self::Branch {
                 ensuring: proof_branch.ensuring.clone(),
                 then_proof: Box::new(ProofCertificate::from_validated_steps(
@@ -1097,6 +1124,18 @@ impl ProofStep {
                 left_proof.to_proof_tactics(),
                 right_proof.to_proof_tactics(),
             )),
+            Self::SwitchBranch { ensuring, arms } => {
+                ProofTactic::SwitchBranch(std::sync::Arc::new(ProofSwitchBranch {
+                    ensuring: ensuring.clone(),
+                    arms: arms
+                        .iter()
+                        .map(|(label, proof)| ProofSwitchArm {
+                            label: *label,
+                            tactics: proof.to_proof_tactics(),
+                        })
+                        .collect(),
+                }))
+            }
             Self::Branch {
                 ensuring,
                 then_proof,
@@ -1288,7 +1327,9 @@ pub(super) fn certificate_step_class(step: &ProofStep) -> TacticClass {
         ProofStep::If { .. } => TacticClass::Control(ControlTactic::If),
         ProofStep::Cases { .. } => TacticClass::Control(ControlTactic::Cases),
         ProofStep::Match { .. } => TacticClass::Control(ControlTactic::Match),
-        ProofStep::Branch { .. } => TacticClass::Control(ControlTactic::Branch),
+        ProofStep::Branch { .. } | ProofStep::SwitchBranch { .. } => {
+            TacticClass::Control(ControlTactic::Branch)
+        }
         ProofStep::CallOutcomes { .. } => TacticClass::Control(ControlTactic::CallOutcomes),
         ProofStep::Loop(_) => TacticClass::Control(ControlTactic::Loop),
     }
@@ -1511,6 +1552,16 @@ pub(super) fn validate_certificate_tactics(
                     result
                 }
                 TacticClass::Control(ControlTactic::Branch) => {
+                    if let ProofTactic::SwitchBranch(branch) = tactic {
+                        for (index, arm) in branch.arms.iter().enumerate() {
+                            path.push(CertificatePathSegment::MatchArm(index));
+                            let result = validate_certificate_tactics(&arm.tactics, path);
+                            path.pop();
+                            result?;
+                        }
+                        path.pop();
+                        continue;
+                    }
                     let ProofTactic::Branch(proof_branch) = tactic else {
                         unreachable!("tactic class and variant must agree")
                     };

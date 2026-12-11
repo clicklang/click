@@ -4455,7 +4455,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::Open { .. } => "with",
         ProofStep::If { .. } => "if",
         ProofStep::Cases { .. } => "cases",
-        ProofStep::Branch { .. } => "branch",
+        ProofStep::Branch { .. } | ProofStep::SwitchBranch { .. } => "branch",
         ProofStep::CallOutcomes { .. } => "outcomes",
         ProofStep::Loop(_) => "loop",
         ProofStep::Rewrite(_) => "rewrite",
