@@ -2312,6 +2312,51 @@ void *prev(void *q) {
     }
 
     #[test]
+    fn a_call_substituting_a_zero_tag_retains_its_address_sum() {
+        let records = round_trip_records(
+            "zero_address_addend.md",
+            r#"
+```c filename=zero_address_addend.c
+void put(unsigned long *out, int *p, unsigned long tag) {
+    *out = (unsigned long)p + tag;
+}
+void run(unsigned long *out, int *p) { put(out, p, 0); }
+```
+
+```click
+verifying "zero_address_addend.c";
+void put(uint64 *out, int32 *p, uint64 tag) {
+    owns *out;
+    ensures *out == address(p) + tag;
+}
+void run(uint64 *out, int32 *p) {
+    owns *out;
+    ensures *out == address(p);
+} by {
+    step();
+    step();
+    close();
+}
+```
+
+```expect
+pass
+```
+"#,
+        );
+        let returned = records
+            .iter()
+            .filter(|row| {
+                row[2] == "condition:Compare(int64 ==)"
+                    && row[4] == "step"
+                    && row[6].contains(" + 0u64")
+            })
+            .collect::<Vec<_>>();
+        assert!(!returned.is_empty(), "{records:#?}");
+        assert!(returned.iter().all(|row| row[0] == "same"), "{returned:#?}");
+    }
+
+    #[test]
     fn a_range_of_static_storage_uses_the_scalar_address() {
         let records = round_trip_records(
             "program_entry_resource_bindings.md",
