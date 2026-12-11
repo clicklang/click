@@ -122,6 +122,11 @@ impl RetainedBool {
             .same_predicate_operand(MachineOperandView::Old(word))
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_compatibility_word(&self) -> bool {
+        self.compatibility_word.get().is_some()
+    }
+
     pub(crate) fn old_form(&self) -> &OldMachineTerm {
         self.root.retained_machine_input().unwrap_or_else(|| {
             self.compatibility_word
