@@ -1226,6 +1226,28 @@ fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut Carrier
                 collect_pointer_carriers(cell, variables);
             }
         }
+        // These slots hold the parts their written words would; walk the
+        // parts, keeping the word's own checkpoint.
+        WrittenWordSlot::BoolCast(_, condition, _) => {
+            if variables.visit() {
+                collect_stored_condition_carriers(condition, variables);
+            }
+        }
+        WrittenWordSlot::IntegerConversion(value, _, _) => {
+            if variables.visit() {
+                collect_integer_shared_carriers(value, variables, &mut BTreeSet::new());
+            }
+        }
+        WrittenWordSlot::Address(address, _, _) => {
+            if variables.visit() {
+                collect_pointer_carriers(address, variables);
+            }
+        }
+        WrittenWordSlot::Count(application, _) => {
+            if variables.visit() {
+                collect_argument_list_carriers(application.arguments(), variables);
+            }
+        }
         _ => collect_bitvector_carriers(slot.written(), variables),
     }
 }
@@ -13543,6 +13565,66 @@ mod tests {
                 assert_eq!(carriers.integer, expected.integer);
                 assert_eq!(carriers.algebraic, expected.algebraic);
                 assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+                assert_eq!(carriers.nodes, expected.nodes);
+            }
+        }
+    }
+
+    #[test]
+    fn written_word_slots_walk_their_parts_without_their_words() {
+        use crate::kernel::AddressObjectClass;
+        let _session = VerificationSession::enter();
+        let [compared, integer, offset, argument] =
+            [1_007_500, 1_007_501, 1_007_502, 1_007_503].map(Variable);
+        let pointer = Address::new("slot_cell".into(), AddressOffset::variable(offset));
+        let words = [
+            OldMachineTerm::BoolCast {
+                to: MachineIntegerType::Int32,
+                value: StoredConditionTerm::signed_less_equal(
+                    OldMachineTerm::constant(4),
+                    OldMachineTerm::var(compared),
+                ),
+            },
+            OldMachineTerm::IntegerToMachine {
+                value: SharedIntegerTerm::from(IntegerTerm::Variable(integer)),
+                destination: MachineIntegerType::Int32,
+            },
+            OldMachineTerm::IntegerAddress(Box::new(pointer.clone()), AddressObjectClass::NONE),
+            OldMachineTerm::PureApplicationCount(SharedPureApplication::intern_fixture(
+                "slot_count".into(),
+                vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                    crate::kernel::RetainedInt32::from_written_word(OldMachineTerm::var(argument)),
+                ))],
+            )),
+        ];
+        for word in words {
+            for pointer_terms in [None, Some(Vec::new())] {
+                let slot = WrittenWordSlot::from(word.clone());
+                let mut carriers = CarrierVariables::for_rewrite(false);
+                carriers.pointer_terms = pointer_terms.clone();
+                carriers.read_terms = Some(CollectedReads::default());
+                collect_written_word_carriers(&slot, &mut carriers);
+                let output = match &slot {
+                    WrittenWordSlot::BoolCast(_, _, output)
+                    | WrittenWordSlot::IntegerConversion(_, _, output)
+                    | WrittenWordSlot::Address(_, _, output)
+                    | WrittenWordSlot::Count(_, output) => output,
+                    other => panic!("unexpected slot {other:?}"),
+                };
+                assert!(output.get().is_none(), "{word:?} built its word");
+                let mut expected = CarrierVariables::for_rewrite(false);
+                expected.pointer_terms = pointer_terms;
+                expected.read_terms = Some(CollectedReads::default());
+                collect_bitvector_carriers(&word, &mut expected);
+                assert!(
+                    !(carriers.program_values.is_empty() && carriers.integer.is_empty()),
+                    "{word:?} collected no carriers"
+                );
+                assert_eq!(carriers.program_values, expected.program_values);
+                assert_eq!(carriers.integer, expected.integer);
+                assert_eq!(carriers.algebraic, expected.algebraic);
+                assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+                assert_eq!(carriers.read_terms, expected.read_terms);
                 assert_eq!(carriers.nodes, expected.nodes);
             }
         }
