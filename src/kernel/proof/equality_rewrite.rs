@@ -527,10 +527,12 @@ fn rewrite_with_admitted_equality(
                 condition.producer_view(),
                 *truth,
             ) {
+                let replacement_format = mixed_word_replacement_format(equality, width);
                 if let Ok(rewritten) = rewrite_with_admitted_equality_reading(
                     goal,
                     &Proposition::condition_is(wrapped, true),
                     true,
+                    replacement_format,
                 ) {
                     return Ok(rewritten);
                 }
@@ -559,6 +561,29 @@ fn rewrite_with_admitted_equality(
         }
     }
     exact
+}
+
+/// A residue equality has one comparison format. When one side was a
+/// literal or a differently interpreted word, keep the replacement's
+/// original format so it can be converted at the destination expression.
+fn mixed_word_replacement_format(
+    equality: &Proposition,
+    modulus: MachineIntegerType,
+) -> Option<MachineIntegerType> {
+    if modulus != MachineIntegerType::UInt32 {
+        return None;
+    }
+    let (_, [left, right], _) = equality.written_integer_comparison()?;
+    let IntegerTerm::Machine(right) = right.as_ref() else {
+        return None;
+    };
+    match left.as_ref() {
+        IntegerTerm::Constant(_) if right.ty() == MachineIntegerType::Int32 => Some(right.ty()),
+        IntegerTerm::Machine(left) if crate::kernel::is_sign_cast32(left.ty(), right.ty()) => {
+            Some(right.ty())
+        }
+        _ => None,
+    }
 }
 
 /// The native comparison an Integer comparison of two computed observations
@@ -643,7 +668,7 @@ fn rewrite_with_admitted_equality_as_written(
     goal: &Proposition,
     equality: &Proposition,
 ) -> Result<Proposition, String> {
-    rewrite_with_admitted_equality_reading(goal, equality, false)
+    rewrite_with_admitted_equality_reading(goal, equality, false, None)
 }
 
 /// Cheap O(1) filter for whether either operand of a native machine comparison
@@ -698,6 +723,7 @@ fn rewrite_with_admitted_equality_reading(
     goal: &Proposition,
     equality: &Proposition,
     machine_equality: bool,
+    replacement_format: Option<MachineIntegerType>,
 ) -> Result<Proposition, String> {
     if equality_is_vacuous(equality) {
         return Ok(goal.clone());
@@ -835,7 +861,7 @@ fn rewrite_with_admitted_equality_reading(
                         });
                     let selected = reading.as_ref().unwrap_or(atomic);
                     let rewritten = if machine_equality {
-                        rewrite_atomic_by_word_equality(selected, equality)
+                        rewrite_atomic_by_word_equality(selected, equality, replacement_format)
                     } else {
                         rewrite_atomic_proposition_by_exact_equality(selected, equality)
                     };
@@ -1598,6 +1624,7 @@ pub(super) fn literal_binary(
 fn rewrite_atomic_by_word_equality(
     goal: &Proposition,
     equality: &Proposition,
+    replacement_format: Option<MachineIntegerType>,
 ) -> Result<Proposition, AtomicRewriteRefusal> {
     let Proposition::ConditionIs(condition, true) = equality else {
         unreachable!("projected equality");
@@ -1610,6 +1637,7 @@ fn rewrite_atomic_by_word_equality(
         view.operands[0].operand_view(),
         view.operands[1].operand_view(),
     );
+    rewrite.preserve_bit_replacement_format(replacement_format);
     rewrite.enable_registered_load_resolution();
     let result = rewrite.proposition(goal);
     if rewrite.refusal().is_some() {
@@ -2565,6 +2593,20 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 };
                 let (new_left, new_right) = (map(&left), map(&right));
                 if left != new_left || right != new_right {
+                    // Lowering compares a thin pointer with null by address.
+                    // A rewrite that introduces null produces the same test.
+                    if (new_left.is_null() || new_right.is_null())
+                        && !new_left.is_wide()
+                        && !new_right.is_wide()
+                    {
+                        return Ok(Proposition::condition_is(
+                            StoredConditionTerm::address_equal(
+                                new_left.address(),
+                                new_right.address(),
+                            ),
+                            *expected,
+                        ));
+                    }
                     let root = KernelTerm::pointer_equal_raw([
                         new_left.into_shared(),
                         new_right.into_shared(),
