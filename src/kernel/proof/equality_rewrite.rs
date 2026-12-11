@@ -168,19 +168,16 @@ fn rebuild_goal_machine_comparison(
     rebuilt
 }
 
-/// [`rebuild_goal_machine_comparison`] for a goal comparison whose operands
-/// are both retained: the shared walker substitutes each operand in place,
-/// with the same literal peel, closed-word fold and lowering decision.
-/// Admission is the comparison's shape; 64-bit equality stays native, where
-/// the native decision reads its word encoding.
+/// [`rebuild_goal_machine_comparison`] for a goal comparison: the shared
+/// walker substitutes each operand in place, with the same literal peel,
+/// closed-word fold and lowering decision. A stored old-tree operand enters
+/// through its written import. Admission is the comparison's shape; an
+/// algebraic match operand keeps its native rewrite.
 fn shared_goal_machine_comparison(
     condition: &StoredConditionTerm,
     [from, to]: [MachineOperandView<'_>; 2],
 ) -> Option<Result<StoredConditionTerm, AtomicRewriteRefusal>> {
     let (format, relation, operands) = condition.producer_view().comparison()?;
-    if format.format().bits() == 64 && relation == CompareRelation::Equal {
-        return None;
-    }
     // A stored old-tree operand enters the shared walker through its
     // written import. An algebraic match keeps its native rewrite.
     if operands.iter().any(|operand| {
