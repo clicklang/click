@@ -3138,6 +3138,21 @@ char *data(struct base *p) {
     }
 
     #[test]
+    fn a_copy_from_a_scalar_member_keeps_the_members_byte_view() {
+        let records = round_trip_records(
+            "memcpy_typed_scalar_arguments.md",
+            include_str!("../../../mdtests/memcpy_typed_scalar_arguments.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same" && row[2] == "predicate" && row[7].contains("source")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_copied_byte_range_in_an_allocation_keeps_its_byte_view() {
         let records = round_trip_records(
             "byte_representation_integer_bytes_as_pointer_refused.md",
@@ -3187,6 +3202,19 @@ char *data(struct base *p) {
         );
         assert!(
             records.iter().any(|row| row[7].contains("byte_offset(")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn an_array_index_keeps_the_name_of_a_c_parameter_called_result() {
+        let records = round_trip_records(
+            "result_parameter_array_indices_certify.md",
+            include_str!("../../../mdtests/result_parameter_array_indices_certify.md"),
+        );
+        assert!(
+            records.iter().any(|row| row[7].contains("program::result")),
             "{records:#?}"
         );
         assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
