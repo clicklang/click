@@ -4804,6 +4804,48 @@ int32 keep(int32* p) {
         );
     }
 
+    #[test]
+    fn separate_pointer_additions_round_trip_without_combining_indices() {
+        let rows = round_trip_records(
+            "byte_pointer_association_theorem.md",
+            include_str!("../../../mdtests/byte_pointer_association_theorem.md"),
+        );
+        let comparisons = rows
+            .iter()
+            .filter(|row| row[2] == "condition:AddressEqual")
+            .collect::<Vec<_>>();
+        assert!(
+            comparisons
+                .iter()
+                .any(|row| row[7].contains("((base + index) + 4)")
+                    && row[7].contains("(base + (index + 4))")),
+            "{comparisons:#?}"
+        );
+        assert!(
+            comparisons.iter().all(|row| row[0] == "same"),
+            "{comparisons:#?}"
+        );
+    }
+
+    #[test]
+    fn a_loaded_pointer_keeps_its_unsigned_index_read() {
+        let rows = round_trip_records(
+            "a_field_pointer_plus_offset_indexes_as_a_pointer.md",
+            include_str!("../../../mdtests/a_field_pointer_plus_offset_indexes_as_a_pointer.md"),
+        );
+        let comparisons = rows
+            .iter()
+            .filter(|row| row[2] == "or/condition:Compare(uint64 >=)")
+            .collect::<Vec<_>>();
+        assert!(!comparisons.is_empty(), "{rows:#?}");
+        assert!(
+            comparisons
+                .iter()
+                .all(|row| row[0] == "same" && row[7].contains("b->content + b->offset")),
+            "{comparisons:#?}"
+        );
+    }
+
     /// A C++ class template's member sits at its layout's symbolic offset,
     /// `this + offsetof(L, second)`, which has no number. It raises as the
     /// member, `this->second`, which the parser lowers back to that offset.

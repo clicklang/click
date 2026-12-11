@@ -14222,7 +14222,16 @@ fn named_element_pointer(
         }
         (base, index) => SyntaxTerm::Add(Box::new(base), Box::new(index)),
     };
-    let Some(index) = synthesis_element_index(pointer, base, element_width) else {
+    // Keep separately applied pointer additions separate from arithmetic
+    // inside one index. Folding this sum changes the stored offset tree.
+    let nested_addition = matches!(
+        pointer.offset.view(),
+        OffsetView::Add(inner, _) if inner != &base.offset && matches!(inner.view(), OffsetView::Add(..))
+    );
+    let index = (!nested_addition)
+        .then(|| synthesis_element_index(pointer, base, element_width))
+        .flatten();
+    let Some(index) = index else {
         // A constant displacement from the object is `byte_offset(name, c)`.
         if let Some(bytes) = pointer
             .shared_element_index_from_base_with_width(base, 1)
@@ -15724,6 +15733,24 @@ fn synthesize_surface_pointer_expression_routes(
             )),
         });
     }
+    // A loaded base's wide displacement carries the index's signedness.
+    // Use the unsigned spelling of a read before it defaults to int64.
+    let raise_loaded_index = |index: &pointer_indices::SourceIndex,
+                              displacement: &AddressOffset| {
+        let operand = index.operand_view();
+        if matches!(
+            displacement.view(),
+            OffsetView::Int64Scaled { unsigned: true, .. }
+        ) && let Some(read) = pointer_indices::raise_unsigned_wide_read(
+            operand,
+            parameter_binding,
+            state,
+            bound_variables,
+        ) {
+            return Some(read);
+        }
+        pointer_indices::raise(operand, parameter_binding, state, bound_variables)
+    };
     if let Some(read) = pointer.as_loaded_value()
         && let Some((base, value_type)) = synthesize_copied_parameter_pointer(&read, state)
     {
@@ -15733,12 +15760,7 @@ fn synthesize_surface_pointer_expression_routes(
         let origin = pointer.with_offset(AddressOffset::constant(0));
         let width = value_type.pointee_type()?.byte_width();
         let index = synthesis_element_index(pointer, &origin, width)?;
-        let index = pointer_indices::raise(
-            index.operand_view(),
-            parameter_binding,
-            state,
-            bound_variables,
-        )?;
+        let index = raise_loaded_index(&index, &read.displacement)?;
         return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
     }
     // A pointer load nested in an address has no type of its own: it raises
@@ -15767,12 +15789,7 @@ fn synthesize_surface_pointer_expression_routes(
             .filter(|width| *width != 0)
             && let Some(index) = synthesis_element_index(pointer, &origin, width)
         {
-            let index = pointer_indices::raise(
-                index.operand_view(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )?;
+            let index = raise_loaded_index(&index, &read.displacement)?;
             return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
         }
         // The address holds a byte displacement: a constant one is
@@ -15797,12 +15814,7 @@ fn synthesize_surface_pointer_expression_routes(
             _ => return None,
         };
         let index = synthesis_element_index(pointer, &origin, stride as u32)?;
-        let index = pointer_indices::raise(
-            index.operand_view(),
-            parameter_binding,
-            state,
-            bound_variables,
-        )?;
+        let index = raise_loaded_index(&index, &read.displacement)?;
         // A symbolic member offset is a byte displacement inside the
         // loaded object's view. Retype the pointer without widening it.
         let base = if stride_type == ProgramType::UInt8Pointer
@@ -15834,12 +15846,7 @@ fn synthesize_surface_pointer_expression_routes(
         )?;
         let base = synthesize_memory_load(cell, ProgramType::UInt8Pointer);
         let index = synthesis_element_index(pointer, &origin, 1)?;
-        let index = pointer_indices::raise(
-            index.operand_view(),
-            parameter_binding,
-            state,
-            bound_variables,
-        )?;
+        let index = raise_loaded_index(&index, &read.displacement)?;
         return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
     }
     // A pointer a pure function returns is that call: its base retains the
