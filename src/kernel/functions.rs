@@ -41,6 +41,7 @@ pub(in crate::kernel) use mixed_return_resources::{
     ReturnedFreshAllocation, ReturnedOwnershipPartition,
 };
 pub(in crate::kernel) use summary_transfer::SummaryResourceTransferRule;
+mod pending_allocation;
 #[cfg(test)]
 mod produced_argument_supply_tests;
 use produced_argument_supply::prepare_produced_argument_supply;
@@ -4257,9 +4258,8 @@ fn execute_verified_function_applications_with_suspension(
                 &effective_assumptions,
                 budget,
             )?;
-            // A guarded `allocates` makes the result a new block only where
-            // the caller's facts decide its guard; an undecided guard leaves
-            // the conditional effect for the call-boundary case split.
+            // An entry-guarded `allocates` makes the result a new block only
+            // where the caller's facts decide the guard.
             let fresh = match interface.fresh_result_allocation_guard() {
                 None => interface.fresh_result_allocation(),
                 Some(guard) => {
@@ -4300,6 +4300,29 @@ fn execute_verified_function_applications_with_suspension(
         // allocation effects then reach its exit.
         let mut post_state = entry_state.clone();
         post_state.stage_memory(memory);
+        let pending_allocation = if applications.len() == 1
+            && suspended.is_none()
+            && evidence.is_none()
+            && storage.is_some()
+            && !application.statement_free
+            && application.pointer_result.is_none()
+            && application.representation_copy.is_none()
+            && application.aggregate_result.is_none()
+            && transfer.memory_effects.is_empty()
+            && let Some(pointer) = result.pointer()
+            && pointer.address() == &Address::symbolic(result_identity)
+        {
+            pending_allocation::prepare(
+                interface,
+                &entry_contract_state,
+                &post_state,
+                result_identity,
+                &effective_assumptions,
+                budget,
+            )?
+        } else {
+            None
+        };
         if interface.aggregate_return_mode() == AggregateReturnMode::Construction
             || interface.construction_parameter().is_some()
         {
@@ -4427,7 +4450,15 @@ fn execute_verified_function_applications_with_suspension(
             }
         }
         if interface.return_type() != ProgramType::Void {
-            stage_contract_result(&mut post_state, interface, result.clone());
+            // A pending summary has no immediate outputs. Evaluate the
+            // ordinary output transfer with the inactive arm's binding; the
+            // C caller still receives the unresolved pointer in `result`.
+            let output_binding = if pending_allocation.is_some() {
+                ProgramValue::typed_pointer(Address::null(), interface.return_type())
+            } else {
+                result.clone()
+            };
+            stage_contract_result(&mut post_state, interface, output_binding);
         }
         // Every value the call writes is in place: the call's effect point,
         // at which everything it reads before its exit is read.
@@ -5264,7 +5295,7 @@ fn execute_verified_function_applications_with_suspension(
                 )
             };
         let VerifiedAllocationDelta {
-            memory,
+            mut memory,
             effects: allocation_effects,
             retired_allocations,
             continued_tokens,
@@ -5297,6 +5328,13 @@ fn execute_verified_function_applications_with_suspension(
         // The call's exit: its allocation effects and the initialization of
         // the memory it produces, staged together and reached from its effect
         // point. Everything above reads the effect point.
+        if let Some(bytes) = &pending_allocation {
+            memory = memory.with_pending_heap_allocation(
+                Address::symbolic(result_identity),
+                bytes.clone(),
+                false,
+            );
+        }
         post_state.stage_memory(memory);
         let (symbolic_initialized_bytes, produced_words, _) = match initialize_produced_memory(
             &entry_resource_state,
@@ -5868,6 +5906,10 @@ fn execute_verified_function_applications_with_suspension(
                     continue;
                 }
             }
+        }
+        if pending_allocation.is_some() {
+            return_state
+                .record_pending_population_storage_creation(AddressBase::Symbolic(result_identity));
         }
         return_state = match checked_returned_control_wrappers(
             return_state,

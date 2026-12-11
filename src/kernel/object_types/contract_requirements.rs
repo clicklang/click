@@ -326,7 +326,7 @@ fn zero(value: &SpecExpression) -> bool {
         _ => false,
     }
 }
-fn result_nonnull(proposition: &SpecProposition) -> bool {
+pub(in crate::kernel) fn result_nonnull(proposition: &SpecProposition) -> bool {
     matches!(proposition, SpecProposition::Comparison { left, operator: ComparisonOperator::NotEqual, right }
         if (direct_result(left) && zero(right)) || (zero(left) && direct_result(right)))
 }

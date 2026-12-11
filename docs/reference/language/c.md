@@ -2679,10 +2679,10 @@ saying where it came from: an arena's `take(p)` may return the pointer it was
 given. `allocates(result, n)` says the allocation is new, as `malloc`'s is.
 It is `produces allocation(result, n)` of a block the call creates, which no
 pointer that existed before the call reaches. Its bytes are whatever the
-contract's other clauses say; `allocates` says nothing about them. Its
-result is never null. A call's result then takes a heap identity distinct
-from every other block, so it differs from any pointer the caller held,
-owned or not, and no earlier store, local or parameter reaches it:
+contract's other clauses say; `allocates` says nothing about them. An
+unconditional `allocates` gives a nonnull result. That result takes a heap
+identity distinct from every other block, so it differs from any pointer the
+caller held, owned or not, and no earlier store, local or parameter reaches it:
 
 <!-- verified-example: mdtests/an_allocates_result_is_no_pointer_the_caller_held.md -->
 ```click
@@ -2695,10 +2695,27 @@ extern int32* fresh_int() {
 
 With `produces allocation` instead, the same caller's `p != held` is not
 proved (`mdtests/a_produced_allocation_may_be_a_pointer_the_caller_held.md`).
-`allocates` names `result` and appears at most once; an allocator that
-may fail returns its result through a branch and uses `produces allocation`.
-A contract that claims `allocates` for a pointer it may return twice is a
-false contract, as a false `ensures` is.
+`allocates` names `result` and appears at most once. A contract that claims
+`allocates` for a pointer it may return twice is a false contract, as a
+false `ensures` is.
+
+An external allocator can put `allocates(result, size)` and a matching
+`produces uninitialized(...)` for the entire positive-size block under
+`if result != 0`. This form takes pure requirements and gives those two
+guarded resource clauses as its outputs. A call gives one nullable pointer.
+The caller's nonnull branch receives the fresh block and allocation token.
+The null branch receives neither.
+
+<!-- verified-example: mdtests/a_fallible_allocates_returns_null_or_fresh_storage.md -->
+```click
+extern void *try_bytes(uint64 size) {
+    requires 0u64 < size and size <= 2147483647u64;
+    if result != 0 {
+        allocates(result, size);
+        produces uninitialized((result as (uint8 *))[0u64..size]);
+    }
+}
+```
 
 ## Undefined behavior
 
