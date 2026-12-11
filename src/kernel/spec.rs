@@ -4232,23 +4232,19 @@ fn evaluate_spec_algebraic_non_call_in(
                                     budget.record_dropped_object_pointer_class(class);
                                     continue;
                                 }
-                                value =
-                                    value.clone().with_pointer_object_class(Some(class.clone()));
-                                // Like a typed call argument, a constructor field
-                                // owes its nominal domain outside a held body.
-                                if !budget.recover_resource_call_types
-                                    && add_proof_obligation(
-                                        &mut field_path.obligations,
-                                        &context,
+                                // Require the input's domain before attaching
+                                // the checked type to the constructor field.
+                                if !budget.recover_resource_call_types {
+                                    let domain =
                                         crate::kernel::object_types::checked_call_type_fact(
                                             &value, class,
-                                        ),
-                                    )
-                                    .is_none()
-                                {
-                                    budget.record_dropped_object_pointer_class(class);
-                                    continue;
+                                        );
+                                    field_path
+                                        .obligations
+                                        .push(ProofObligation::evaluation_domain(domain));
                                 }
+                                value =
+                                    value.clone().with_pointer_object_class(Some(class.clone()));
                             }
                             if budget.recover_resource_call_types {
                                 field_path.facts.push(ExecutionPureFact::certified(

@@ -1158,11 +1158,26 @@ fn nominal_pointer_constructor_matches_preserve_the_checked_payload() {
         let typed_payload = payload
             .clone()
             .with_pointer_object_class(Some(class.clone()));
-        let domain = crate::kernel::object_types::checked_call_type_fact(&typed_payload, &class);
+        let domain = crate::kernel::object_types::checked_call_type_fact(&payload, &class);
         let check_obligations = |obligations: &[ProofObligation]| {
             assert_eq!(obligations.len(), usize::from(missing_domain));
             if let [obligation] = obligations {
+                assert!(!obligation.is_assumable());
                 assert_eq!(obligation.proposition(), &domain);
+                let Proposition::Predicate { arguments, .. } = obligation.proposition() else {
+                    panic!("expected a nominal domain obligation");
+                };
+                let [Term::ProgramValue(value)] = arguments.as_slice() else {
+                    panic!("expected the constructor's input pointer");
+                };
+                assert!(
+                    value
+                        .value()
+                        .pointer()
+                        .unwrap()
+                        .object_type_evidence()
+                        .is_none()
+                );
             }
         };
         let constructor = SpecAlgebraicExpression {
