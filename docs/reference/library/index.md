@@ -4795,13 +4795,16 @@ spec enum VarArg {
     UInt(uint32),
     Long(int64),
     ULong(uint64),
+    CharPtr(uint8*),
 }
 ```
 
 One variable argument of a C call after the default argument promotions. A
 variadic function's `extern` contract receives a call's variable arguments
 as its last parameter, `...args`, a `List<VarArg>` with the first argument
-first; see [variadic calls](../language/c.md#variadic-calls).
+first. `CharPtr` holds a plain character pointer as a byte address. Reading
+the bytes needs a separate view or ownership in the contract. See
+[variadic calls](../language/c.md#variadic-calls).
 
 **Verified use:** [`mdtests/a_variadic_contract_reads_its_variable_arguments.md`](https://github.com/clicklang/click/blob/master/mdtests/a_variadic_contract_reads_its_variable_arguments.md).
 
@@ -4895,6 +4898,7 @@ function argument_negative(arg: VarArg) -> Bool {
         VarArg::Int(value) => value < 0,
         VarArg::UInt(value) => false,
         VarArg::Long(value) => value < 0i64,
+        VarArg::CharPtr(p) => false,
         VarArg::ULong(value) => false,
     }
 }
@@ -4913,6 +4917,7 @@ function argument_magnitude(arg: VarArg) -> uint64 {
         VarArg::UInt(value) => value as uint64,
         VarArg::Long(value) =>
             if value < 0i64 { 18446744073709551615u64 - value as uint64 + 1u64 } else { value as uint64 },
+        VarArg::CharPtr(p) => 0u64,
         VarArg::ULong(value) => value,
     }
 }
@@ -5107,6 +5112,7 @@ function format_accepts(s: uint8[], k: uint64, remaining: int32, args: List<VarA
                                             } else {
                                                 false
                                             },
+                                        VarArg::CharPtr(p) => false,
                                         VarArg::ULong(value) =>
                                             if s[k] == 117u8 and longs > 0u64 {
                                                 stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)

@@ -1,7 +1,7 @@
 # A variable argument of an unmodeled type is refused
 
 Click models variable arguments of type `int`, `unsigned int`, `long` and
-`unsigned long`, and narrower integers, which C promotes to `int`. A pointer
+`unsigned long`, and narrower integers, which C promotes to `int`. An `int *`
 argument has no `VarArg` case, so the call is refused at its line.
 
 ```c filename=a_variable_argument_of_an_unmodeled_type_is_refused.c

@@ -17901,7 +17901,7 @@ impl Parser {
     /// one `List<VarArg>` of the rest, each after the default argument
     /// promotions (C11 6.5.2.2p6-7). A narrower integer is promoted to
     /// `int`; Click models `int`, `unsigned int`, `long` and `unsigned long`
-    /// arguments (`crate::languages::c::variadic`).
+    /// and plain character pointers (`crate::languages::c::variadic`).
     fn variable_call_arguments(
         &mut self,
         source_name: &str,
@@ -17926,15 +17926,22 @@ impl Parser {
                     | InterfaceType::Int16
                     | InterfaceType::UInt16,
                 ) => Some(InterfaceType::Int32),
-                Some(interface_type) => Some(interface_type),
-                None => None,
+                // Preserve the address on either plain-char ABI. Only a plain
+                // char pointer (including array decay) selects the byte view.
+                Some(InterfaceType::CharPointer(_) | InterfaceType::CharArray(..))
+                    if !self.expression_pointee_is_volatile(&argument) =>
+                {
+                    Some(InterfaceType::UInt8Pointer)
+                }
+                Some(ty) if is_integer_type(ty) => Some(ty),
+                _ => None,
             };
             let Some((promoted, variant)) = promoted.and_then(|promoted| {
                 super::variadic::variant_for_promoted_type(promoted)
                     .map(|variant| (promoted, variant))
             }) else {
                 return Err(self.error_at_previous(format!(
-                    "argument {} of `{source_name}` {}; Click models variable arguments of type `int`, `unsigned int`, `long` and `unsigned long`, and of narrower integers, which C promotes to `int`",
+                    "argument {} of `{source_name}` {}; Click models variable arguments of type `int`, `unsigned int`, `long` and `unsigned long`, narrower integers promoted to `int`, and plain `char` pointers",
                     fixed + offset + 1,
                     source_type.map_or_else(
                         || "is an unmodeled value".to_string(),
@@ -17946,13 +17953,15 @@ impl Parser {
                 )));
             };
             if source_type != Some(promoted) {
+                let pointee_constant =
+                    promoted.is_pointer() && self.expression_pointee_is_constant(&argument);
                 argument = CExpression::Cast {
                     expression: Box::new(argument),
                     interface_type: promoted,
                     struct_name: None,
                     struct_size: None,
                     pointee_volatile: false,
-                    pointee_constant: false,
+                    pointee_constant,
                     explicit_qualification: false,
                 };
             }

@@ -24,6 +24,7 @@ function first_int(args: List<VarArg>) -> int32 {
             VarArg::Int(value) => value,
             VarArg::UInt(value) => 0,
             VarArg::Long(value) => 0,
+            VarArg::CharPtr(p) => 0,
             VarArg::ULong(value) => 0,
         },
     }
