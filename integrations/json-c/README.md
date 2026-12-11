@@ -114,6 +114,9 @@ storage representation.
 - [Heap payload](string-data-heap-payload.click) proves that a negative `len`
   within the signed `int` magnitude bound selects `pdata` and preserves the view
   of its `-len` payload bytes.
+- [Const inline payload](string-data-const-inline-payload.click) proves that
+  `get_string_component` returns the address of `idata[0]` and preserves a byte
+  view of the `len` payload bytes in the backing allocation.
 - [Const heap payload](string-data-const-heap-payload.click) proves that
   `get_string_component` also returns `pdata` with its full readable payload.
   This contract uses a `uint64` byte range and covers negative lengths whose

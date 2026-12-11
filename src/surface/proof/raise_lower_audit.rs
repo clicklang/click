@@ -3323,6 +3323,19 @@ char *data(struct base *p) {
     }
 
     #[test]
+    fn a_displaced_inline_payload_uses_allocation_bounds_before_the_offset() {
+        let records = round_trip_records(
+            "inline_member_allocation_byte_view.md",
+            include_str!("../../../mdtests/inline_member_allocation_byte_view.md"),
+        );
+        let loadable = records
+            .iter()
+            .find(|row| row[1] == "fact" && row[2] == "MemoryLoadable")
+            .unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(loadable[0], "same", "{loadable:#?}");
+    }
+
+    #[test]
     fn a_byte_copy_round_trips_with_its_allocation_views() {
         let records = round_trip_records(
             "a_byte_view_holding_supplies_a_read_its_reader_has_bounds_for.md",
