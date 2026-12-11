@@ -3925,14 +3925,41 @@ pub(super) fn prepare_indexed_scalar_read(
     let IndexedStorage::HeldRange { base, range, wide } = plan.storage else {
         return Ok(None);
     };
+    let value_type = plan.element_type;
+    let address =
+        base.address()
+            .offset_by_typed_elements(plan.index, value_type.byte_width(), wide, wide);
+    prepare_indexed_entry_value(
+        state,
+        base,
+        range,
+        address,
+        value_type,
+        plan.bounds
+            .into_iter()
+            .map(indexed_read_requirement)
+            .collect(),
+        assumptions,
+        budget,
+    )
+}
+
+/// Read one symbolically addressed cell at its recorded entry version.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_indexed_entry_value(
+    state: &ExecutionState,
+    base: &Pointer,
+    range: &MemoryRange,
+    address: Address,
+    value_type: ProgramType,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<ExecutionValuePath>> {
     if range.has_holes() || base.access_provenance() != range.access_provenance() {
         return Ok(None);
     }
-    let value_type = plan.element_type;
     let width = value_type.byte_width();
-    let address = base
-        .address()
-        .offset_by_typed_elements(plan.index, width, wide, wide);
     let lvalue = LValue::memory_with_volatile(address.clone(), value_type, false)
         .with_bounds_of(base)
         .with_access_class(CAccessClass::of_kernel_type(value_type));
@@ -3956,10 +3983,7 @@ pub(super) fn prepare_indexed_scalar_read(
         address,
         value_type,
         ExecutionFacts::new(),
-        plan.bounds
-            .into_iter()
-            .map(indexed_read_requirement)
-            .collect(),
+        obligations,
     );
     if let ExpressionOutcome::Value(value) = &path.outcome {
         add_retained_local_range_facts(&mut path.facts, assumptions, value);
