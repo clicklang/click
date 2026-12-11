@@ -2289,6 +2289,53 @@ void *prev(void *q) {
     }
 
     #[test]
+    fn a_computed_machine_fold_bound_keeps_its_index_type() {
+        let records = round_trip_records(
+            "array_fact_does_not_survive_a_branch_that_may_write_it.md",
+            include_str!(
+                "../../../mdtests/array_fact_does_not_survive_a_branch_that_may_write_it.md"
+            ),
+        );
+        let computed_bounds = records
+            .iter()
+            .filter(|row| row[4] == "reveal" && row[6].contains("..a[0] - 1).fold("))
+            .collect::<Vec<_>>();
+        assert!(!computed_bounds.is_empty(), "{records:#?}");
+        assert!(
+            computed_bounds.iter().all(|row| row[0] == "same"),
+            "{computed_bounds:#?}"
+        );
+    }
+
+    #[test]
+    fn a_wide_comparison_keeps_the_cast_on_a_match_operand() {
+        let records = round_trip_records(
+            "proof_match_payload_identity_rejects_overwrite.md",
+            include_str!("../../../mdtests/proof_match_payload_identity_rejects_overwrite.md"),
+        );
+        let widened = records
+            .iter()
+            .filter(|row| row[4] == "rewrite" && row[6].contains("match color"))
+            .collect::<Vec<_>>();
+        assert!(!widened.is_empty(), "{records:#?}");
+        assert!(widened.iter().all(|row| row[0] == "same"), "{widened:#?}");
+    }
+
+    #[test]
+    fn a_statement_entry_names_the_read_of_a_copied_parameter() {
+        let records = round_trip_records(
+            "a_by_value_argument_is_read_at_the_function_entry.md",
+            include_str!("../../../mdtests/a_by_value_argument_is_read_at_the_function_entry.md"),
+        );
+        assert!(
+            records.iter().any(
+                |row| row[0] == "same" && row[7] == "at(statement(0).entry, p->a) == old(p->a)"
+            ),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn a_returned_pointer_names_the_resource_at_the_selected_call() {
         let records = round_trip_records(
             "named_contract_outputs_retain_the_callers_frame.md",
