@@ -2577,6 +2577,23 @@ pass
     }
 
     #[test]
+    fn a_rewritten_zero_index_keeps_the_parameter_address() {
+        let records = round_trip_records(
+            "unknown_pointer_formation_keeps_zero_offsets_one_past_and_full_aliases.md",
+            include_str!(
+                "../../../mdtests/unknown_pointer_formation_keeps_zero_offsets_one_past_and_full_aliases.md"
+            ),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[2] == "condition:AddressEqual" && row[4] == "rewrite"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_one_past_member_pointer_keeps_its_member_bounds() {
         let records = round_trip_records(
             "a_one_past_member_pointer_does_not_satisfy_a_pointer_equality.md",

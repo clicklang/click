@@ -4758,15 +4758,24 @@ impl<'a> TermRewrite<'a> {
                             let addresses = arguments.each_ref().map(|address| {
                                 let written = address.export().expect("written address operand");
                                 let updated = self.pointer(&written);
-                                // A rewritten index can become a constant displacement.
-                                // Pointer arithmetic in source lowers that displacement as bytes.
-                                if !renaming()
-                                    && updated.offset != written.offset
-                                    && let Some(bytes) = updated.offset.as_const()
-                                {
-                                    return updated
-                                        .with_offset(AddressOffset::constant(bytes))
-                                        .into_shared();
+                                // Lowering folds a literal zero index even when the
+                                // base has a symbolic offset, as a C parameter does.
+                                if !renaming() && updated.offset != written.offset {
+                                    let folded = updated
+                                        .offset
+                                        .as_const()
+                                        .map(AddressOffset::constant)
+                                        .or_else(|| match updated.offset.view() {
+                                            OffsetView::Add(base, index)
+                                                if index.as_const() == Some(0) =>
+                                            {
+                                                Some(base.clone())
+                                            }
+                                            _ => None,
+                                        });
+                                    if let Some(offset) = folded {
+                                        return updated.with_offset(offset).into_shared();
+                                    }
                                 }
                                 updated.into_shared()
                             });
