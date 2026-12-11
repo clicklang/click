@@ -3276,6 +3276,33 @@ impl<'a> Proof<'a> {
         Ok(proof)
     }
 
+    pub(in crate::surface::proof) fn retain_preservation_outcomes(
+        &self,
+        record: &ExecutionSplit<'a>,
+        ensuring: Option<Vec<ProofAssertion>>,
+        select_returned: bool,
+    ) -> Result<Self, ClickError> {
+        let [Some(returned), Some(threw)] = record.arm_branches else {
+            return Err(self.step_error("missing call outcome"));
+        };
+        let [normal, exceptional] =
+            self.partition_steps_since(&record.marker, record.split, [returned, threw])?;
+        let call = record.call_outcomes.as_ref().expect("checked call split");
+        let step = ProofStep::CallOutcomes {
+            ensuring,
+            payload_bindings: call.payload_bindings.clone(),
+            returned_proof: Box::new(ProofCertificate::from_steps(normal)?),
+            threw_proof: Box::new(ProofCertificate::from_steps(exceptional)?),
+        };
+        let mut proof = self.focus_split_arm(record, select_returned)?;
+        proof.node = ProofNode::step_child(
+            &record.marker.node,
+            proof.focused_branch_id(),
+            Arc::new(step),
+        );
+        Ok(proof)
+    }
+
     pub(in crate::surface::proof) fn focus_call_outcome_arm(
         &self,
         record: &ExecutionSplit<'a>,

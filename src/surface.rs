@@ -8920,6 +8920,7 @@ pub struct ProofInductionArm {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CertificateInductionArm {
+    leaves_join: bool,
     type_name: String,
     variant: String,
     bindings: Vec<String>,
@@ -9136,6 +9137,7 @@ impl ProofMatch {
                 .iter()
                 .zip(proofs)
                 .map(|(arm, proof)| CertificateInductionArm {
+                    leaves_join: false,
                     type_name: arm.type_name.clone(),
                     variant: arm.variant.clone(),
                     bindings: arm.bindings.clone(),

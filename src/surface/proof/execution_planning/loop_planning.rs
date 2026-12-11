@@ -1957,11 +1957,17 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             if !seen_nested_returns.insert(Arc::as_ptr(nested) as usize) {
                 continue;
             }
-            let FunctionOutcome::Return { value, state } = &pending.outcome else {
-                return Err(ClickError::new("nested loop return has no returned value"));
+            let (value, state) = match &pending.outcome {
+                FunctionOutcome::Return { value, state } => {
+                    (crate::kernel::LoopExitValue::Returned(value.clone()), state)
+                }
+                FunctionOutcome::Throw { value, state } => {
+                    (crate::kernel::LoopExitValue::Thrown(value.clone()), state)
+                }
+                _ => return Err(ClickError::new("nested loop exit has no outcome value")),
             };
             return_exits.push(
-                LoopReturnExit::from_store(value.clone(), (**state).clone(), &pending.pure_facts)
+                LoopReturnExit::from_store(value, (**state).clone(), &pending.pure_facts)
                     .with_borrow_evidence(pending.borrow_evidence.clone()),
             );
             let mut nested = (**nested).clone();
@@ -2020,6 +2026,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                     });
                 }
                 return_proofs.push(Arc::new(LoopReturnProof {
+                    call_exit: context_execution.presentation.call_exit,
                     otherwise: None,
                     loop_index,
                     source_occurrence: Some(environment.frontier_loop_source.loop_source_index),
@@ -2189,6 +2196,13 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                 &capture,
                 closer_tactics.is_empty(),
             );
+        }
+        if context_execution
+            .presentation
+            .call_exit
+            .is_some_and(|exit| exit.certified_in_sibling)
+        {
+            continue;
         }
         let (prefix, selected_offsets) =
             certificate_leaf_for_case_path(claim_label.printed(), &source_tactics, &case_path)?;

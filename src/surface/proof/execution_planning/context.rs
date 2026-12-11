@@ -505,6 +505,7 @@ fn merge_path_aligned_certificates_with_match_policy(
                     }
                 };
                 arms.push(CertificateInductionArm {
+                    leaves_join: matches!(proof.steps().first(), Some(ProofStep::Finish)),
                     type_name: arm.type_name.clone(),
                     variant: arm.variant.clone(),
                     bindings: arm.bindings.clone(),

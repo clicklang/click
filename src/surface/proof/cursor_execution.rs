@@ -2448,7 +2448,12 @@ fn execute_step_from_frontier_position_selecting_path(
             loop_index.and_then(|index| execution.presentation.loop_return_proofs.get(&index))
         && transitions
             .iter()
-            .filter(|transition| matches!(transition.outcome, StatementOutcome::Return { .. }))
+            .filter(|transition| {
+                matches!(
+                    transition.outcome,
+                    StatementOutcome::Return { .. } | StatementOutcome::Throw { .. }
+                )
+            })
             .count()
             != planned.paths.len()
     {
@@ -2526,12 +2531,17 @@ fn execute_step_from_frontier_position_selecting_path(
                 StatementOutcome::Normal(_)
                     | StatementOutcome::Jump { .. }
                     | StatementOutcome::Return { .. }
+                    | StatementOutcome::Throw { .. }
             )
         })
     {
-        let (returned, continuing): (Vec<_>, Vec<_>) = transitions
-            .into_iter()
-            .partition(|transition| matches!(transition.outcome, StatementOutcome::Return { .. }));
+        let (returned, continuing): (Vec<_>, Vec<_>) =
+            transitions.into_iter().partition(|transition| {
+                matches!(
+                    transition.outcome,
+                    StatementOutcome::Return { .. } | StatementOutcome::Throw { .. }
+                )
+            });
         transitions = continuing;
         loop_return_transitions = returned;
     }
@@ -2608,7 +2618,8 @@ fn execute_step_from_frontier_position_selecting_path(
             transitions
                 .iter()
                 .find_map(|transition| match &transition.outcome {
-                    StatementOutcome::Return { state, .. } => Some((**state).clone()),
+                    StatementOutcome::Return { state, .. }
+                    | StatementOutcome::Throw { state, .. } => Some((**state).clone()),
                     _ => None,
                 })
         });
@@ -3792,7 +3803,10 @@ fn apply_certified_statement_successor(
                 // A plain `return x;` adds nothing here and loses nothing.
                 *available_pure_facts = successor_pure_facts;
                 if let Some(loop_index) = loop_index
-                    && matches!(outcome, StatementOutcome::Return { .. })
+                    && matches!(
+                        outcome,
+                        StatementOutcome::Return { .. } | StatementOutcome::Throw { .. }
+                    )
                 {
                     // Those facts are stated over the loop's iteration
                     // identities. The loop's exit state, recorded above

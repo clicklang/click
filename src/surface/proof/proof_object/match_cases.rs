@@ -1293,7 +1293,7 @@ impl<'a> Proof<'a> {
         proofs: Vec<ProofCertificate>,
         trace: Option<crate::surface::proof_trace::TraceMatch>,
     ) -> Result<Self, ClickError> {
-        self.finish_execution_match_with_continuation(marker, source, proofs, trace, None)
+        self.finish_execution_match_with_continuation(marker, source, proofs, trace, None, &[])
     }
 
     pub(in crate::surface::proof) fn finish_execution_match_with_continuation(
@@ -1303,6 +1303,7 @@ impl<'a> Proof<'a> {
         proofs: Vec<ProofCertificate>,
         trace: Option<crate::surface::proof_trace::TraceMatch>,
         continuation: Option<ProofCertificate>,
+        finished: &[usize],
     ) -> Result<Self, ClickError> {
         if self.focused_branch_id() != marker.node.focused_branch
             || proofs.len() != source.arms.len()
@@ -1313,18 +1314,17 @@ impl<'a> Proof<'a> {
         }
         let mut step = source.certificate_step(source.ensuring.clone(), proofs);
         if let ProofStep::Match {
+            arms,
             continuation: target,
             ..
         } = &mut step
         {
             *target = continuation.map(Box::new);
+            for &index in finished {
+                arms[index].leaves_join = true;
+            }
         }
-        let successor = Self {
-            site: self.site.clone(),
-            context: marker.context.clone(),
-            state: self.state.clone(),
-            node: ProofNode::step_child(&marker.node, self.focused_branch_id(), Arc::new(step)),
-        };
+        let successor = self.record_checked_dispatch(marker, step)?;
         if let Some(trace) = trace {
             crate::surface::proof_trace::record_match(
                 crate::surface::proof_trace::trace_node_key(&successor.node),
@@ -1377,6 +1377,97 @@ impl<'a> Proof<'a> {
                 });
         })?;
         Ok(proof)
+    }
+
+    pub(in crate::surface::proof) fn enter_dispatch_case(
+        &self,
+        partition: Arc<CheckedProofCasePartition>,
+        index: usize,
+        surface: &SyntaxProposition,
+    ) -> Result<Self, ClickError> {
+        let fact = partition
+            .case_fact(index)
+            .expect("indexed dispatch case")
+            .clone();
+        let state = self
+            .state
+            .enter_dispatch_case(partition, index)
+            .map_err(|error| self.step_error(error))?;
+        let (proof, recorded) =
+            self.with_kernel_state(state)
+                .edit_execution_presentation(|presentation| {
+                    presentation
+                        .surface_propositions
+                        .record_lowering(surface, &fact)
+                })?;
+        recorded?;
+        Ok(proof)
+    }
+
+    pub(in crate::surface::proof) fn record_checked_dispatch(
+        &self,
+        marker: &ProofCheckpoint<'a>,
+        step: ProofStep,
+    ) -> Result<Self, ClickError> {
+        if self.focused_branch_id() != marker.node.focused_branch {
+            return Err(self.step_error("dispatch lost its parent branch"));
+        }
+        Ok(Self {
+            site: self.site.clone(),
+            context: marker.context.clone(),
+            state: self.state.clone(),
+            node: ProofNode::step_child(&marker.node, self.focused_branch_id(), Arc::new(step)),
+        })
+    }
+
+    pub(in crate::surface::proof) fn merge_checked_cases(
+        &self,
+        children: [Self; 2],
+        condition: SyntaxProposition,
+        ensuring: Option<&[ProofAssertion]>,
+    ) -> Result<Self, ClickError> {
+        let marker = self.checkpoint();
+        let (mut split, record) = self.split_execution_match_group(condition)?;
+        let terminal = children[0].is_at_function_exit();
+        for (index, child) in children.into_iter().enumerate() {
+            let certificate = child.certificate_since(&marker)?;
+            let mut execution = child
+                .execution()
+                .ok_or_else(|| self.step_error("case lost its execution state"))?
+                .clone();
+            if terminal {
+                execution
+                    .presentation
+                    .branch_decisions
+                    .record_route(record.route, index == 0);
+                for evidence in execution.presentation.outcome_evidence.iter_mut() {
+                    evidence
+                        .branch_decisions
+                        .record_route(record.route, index == 0);
+                }
+            }
+            let focused = split.focus_execution_if_arm(&record, index == 0)?;
+            let state = focused
+                .state
+                .publish_checked_frontier_transition(
+                    child.facts().clone(),
+                    execution,
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .map_err(|_| self.step_error("case lost its parent frontier"))?;
+            split = focused.with_kernel_state(state);
+            for step in certificate.into_steps() {
+                split.node =
+                    ProofNode::step_child(&split.node, split.focused_branch_id(), Arc::new(step));
+            }
+        }
+        if terminal {
+            split.join_focused_execution_if_terminal(&record)
+        } else {
+            split
+                .join_focused_execution_if_interface(&record, ensuring.unwrap_or_default().to_vec())
+        }
     }
 
     pub(in crate::surface::proof) fn split_execution_match_group(

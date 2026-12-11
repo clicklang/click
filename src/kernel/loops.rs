@@ -4794,10 +4794,7 @@ fn execute_program_loop_exit_paths(
         paths.push(StatementExecutionPath {
             loop_invariant_correspondence: Default::default(),
             call_result: None,
-            outcome: StatementOutcome::Return {
-                value: exit.value().clone(),
-                state: Box::new(head.restored_exit_state(exit.state(), assumptions)),
-            },
+            outcome: exit.outcome(head.restored_exit_state(exit.state(), assumptions)),
             facts: exit.pure_facts().certified_facts(),
             obligations: loop_check_obligations.clone(),
             borrow_evidence: exit.borrow_evidence().clone(),

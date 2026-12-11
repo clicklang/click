@@ -14,7 +14,6 @@ use crate::kernel::LoadKind;
 use crate::kernel::MemoryRange;
 #[cfg(test)]
 use crate::kernel::OldMachineTerm;
-use crate::kernel::StoredExecutionValue;
 use crate::kernel::population_authority::storage_creation::{
     CheckedPopulationAuthorityExchange, CheckedPopulationMemberExchange,
 };
@@ -3808,24 +3807,84 @@ impl CheckedProofCasePartition {
         if !proof_cases_are_exhaustive(root_facts, &then_fact, &else_fact) {
             return None;
         }
-        let arm_contexts: Vec<_> = [&then_fact, &else_fact]
-            .into_iter()
+        Some(Self::from_cases(root_facts, vec![then_fact, else_fact]))
+    }
+
+    pub(crate) fn from_disjunction(
+        root_facts: &PureFactStore,
+        mut proposition: Proposition,
+        width: usize,
+    ) -> Option<Arc<Self>> {
+        if width < 2 || !root_facts.contains(&proposition) {
+            return None;
+        }
+        let mut cases = Vec::with_capacity(width);
+        while cases.len() + 1 < width {
+            let Proposition::Or(left, right) = proposition else {
+                return None;
+            };
+            cases.push(*right);
+            proposition = *left;
+        }
+        cases.push(proposition);
+        cases.reverse();
+        Some(Self::from_cases(root_facts, cases))
+    }
+
+    pub(crate) fn with_default(
+        root_facts: &PureFactStore,
+        mut cases: Vec<Proposition>,
+    ) -> Option<Arc<Self>> {
+        let default = cases
+            .iter()
+            .cloned()
+            .map(|fact| Proposition::Not(Box::new(fact)))
+            .reduce(|left, right| Proposition::And(Box::new(left), Box::new(right)))?;
+        let default_excluded = cases.iter().any(|fact| root_facts.contains(fact));
+        let default_index = cases.len();
+        cases.push(default);
+        let mut partition = Self::from_cases(root_facts, cases);
+        let inner = Arc::make_mut(&mut partition);
+        for (slot, facts) in inner.arm_contexts.iter().enumerate() {
+            if facts.holds_false()
+                || (slot == default_index && default_excluded)
+                || root_facts.refutes_equality_goal(&inner.case_facts[slot])
+            {
+                inner.excluded[slot] = Some(Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::constant(false),
+                    true,
+                ));
+            }
+        }
+        if inner.excluded.iter().all(Option::is_some) {
+            inner.excluded.fill(None);
+        }
+        Some(partition)
+    }
+
+    pub(crate) fn case_is_excluded(&self, index: usize) -> bool {
+        self.excluded[index].is_some()
+    }
+
+    fn from_cases(root_facts: &PureFactStore, cases: Vec<Proposition>) -> Arc<Self> {
+        let arm_contexts: Vec<_> = cases
+            .iter()
             .map(|fact| root_facts.with_fact(fact.clone()))
             .collect();
         let arm_additions = arm_contexts
             .iter()
             .map(|facts| facts.introduced_since(root_facts).unwrap_or_default())
             .collect();
-        Some(Arc::new(Self {
+        Arc::new(Self {
             identity: Arc::new(()),
             root_facts: root_facts.clone(),
-            case_facts: vec![then_fact.clone(), else_fact.clone()],
+            arm_body_clauses: vec![Vec::new(); cases.len()],
+            excluded: vec![None; cases.len()],
+            case_facts: cases,
             arm_additions,
             arm_contexts,
-            arm_body_clauses: vec![Vec::new(), Vec::new()],
-            excluded: vec![None, None],
             witness_scope: None,
-        }))
+        })
     }
 }
 
@@ -8964,16 +9023,22 @@ impl ExecutionProofCore {
         let mut probe = parent.clone();
         let (statement_outcome, _) =
             probe.check_statement_evidence(function, arguments, theorem, context)?;
-        if !matches!(statement_outcome, StatementOutcome::Return { .. }) {
-            return Err("a loop's retained terminal path does not return".into());
-        }
         if !matches!(
-            outcome,
-            FunctionOutcome::Return { .. }
-                | FunctionOutcome::RuntimeError(_)
-                | FunctionOutcome::UndefinedBehavior(_)
+            (&statement_outcome, &outcome),
+            (
+                StatementOutcome::Return { .. },
+                FunctionOutcome::Return { .. }
+            ) | (
+                StatementOutcome::Throw { .. },
+                FunctionOutcome::Throw { .. }
+            ) | (
+                StatementOutcome::Return { .. } | StatementOutcome::Throw { .. },
+                FunctionOutcome::RuntimeError(_) | FunctionOutcome::UndefinedBehavior(_)
+            )
         ) {
-            return Err("a loop's returned path was published with a non-returning outcome".into());
+            return Err(
+                "a loop's terminal path was published with a different outcome kind".into(),
+            );
         }
         let mut trace = parent.execution_evidence[0].clone();
         trace.push(CheckedExecutionEvent::Statement(theorem.clone()));
@@ -9119,7 +9184,7 @@ impl ExecutionProofCore {
     /// included). `None` for an open frontier or one completed otherwise.
     pub(crate) fn completed_return_outcome(
         &self,
-    ) -> Option<(StoredExecutionValue, ExecutionState)> {
+    ) -> Option<(crate::kernel::LoopExitValue, ExecutionState)> {
         if !self.evidence_completed || self.execution_evidence.len() != 1 {
             return None;
         }
@@ -9135,7 +9200,11 @@ impl ExecutionProofCore {
             Proposition::ProgramStatementVerifies {
                 outcome: StatementOutcome::Return { value, .. },
                 ..
-            } => Some((value.clone(), state)),
+            } => Some((crate::kernel::LoopExitValue::Returned(value.clone()), state)),
+            Proposition::ProgramStatementVerifies {
+                outcome: StatementOutcome::Throw { value, .. },
+                ..
+            } => Some((crate::kernel::LoopExitValue::Thrown(value.clone()), state)),
             _ => None,
         }
     }
