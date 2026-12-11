@@ -541,6 +541,15 @@ impl KernelTermNode {
         }
     }
 
+    /// The retained library call a written word slot holds, when its
+    /// arguments mix retained forms.
+    pub(crate) fn written_word_mixed_call(&self) -> Option<&WrittenMixedCall> {
+        match self.written_word_slot()? {
+            WrittenWordSlot::MixedCall(call) => Some(call),
+            _ => None,
+        }
+    }
+
     /// Inspect the guard and destination of a written Boolean cast.
     pub(crate) fn written_word_boolean_cast(
         &self,
