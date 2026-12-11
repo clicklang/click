@@ -2027,6 +2027,28 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn a_call_entry_names_the_unfolded_child_supplied_to_it() {
+        let rows = round_trip_records(
+            "a_retained_word_frames_across_a_call_through_a_loop_alias.md",
+            include_str!(
+                "../../../mdtests/a_retained_word_frames_across_a_call_through_a_loop_alias.md"
+            ),
+        );
+        let separations = rows
+            .iter()
+            .filter(|row| {
+                row[2] == "ResourceSeparate" && row[6].starts_with("separate(word_at(tmp),")
+            })
+            .collect::<Vec<_>>();
+        assert!(!separations.is_empty(), "{rows:#?}");
+        assert!(
+            separations
+                .iter()
+                .all(|row| row[0] == "same" && row[7].starts_with("separate(at(")),
+            "{separations:#?}"
+        );
+    }
+
     fn rewriting_equal_signed_and_unsigned_observations_keeps_real_casts() {
         let records = round_trip_records(
             "mixed_word_rewrite.md",
