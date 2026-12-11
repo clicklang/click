@@ -3859,7 +3859,9 @@ struct node* list_prepend(int32 value, struct node* tail) {
         let cast = cast.unwrap_or_else(|| panic!("{records:#?}"));
         assert_eq!(cast[0], "same", "{cast:#?}");
         assert!(
-            cast[7].starts_with("at(statement(4).exit, ((node->word & "),
+            cast[7].starts_with(
+                "(let saved_pointer: Pointer = byte_offset(region(1).allocation, 8); "
+            ) && cast[7].contains("load<uint64>(saved_pointer) & "),
             "{cast:#?}"
         );
     }
