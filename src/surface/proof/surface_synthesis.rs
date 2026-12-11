@@ -7901,11 +7901,17 @@ fn raise_kernel_term_dispatch(
                 });
             }
         }
-        Node::ImportedScalar(input) => match term.ty() {
-            KernelType::Program(ProgramType::Bool) => {
-                synthesize_bool_word(input.value(), parameter_binding, state, bound_variables)?
+        Node::ImportedScalar(input) => match (term.ty(), input.value()) {
+            (KernelType::Program(ProgramType::Bool), word) => {
+                synthesize_bool_word(word, parameter_binding, state, bound_variables)?
             }
-            ty => {
+            // Rewrites can retain an indexed load in the legacy scalar
+            // carrier. Its read point and address still name the same cell.
+            (
+                KernelType::Program(ProgramType::Int32),
+                read @ OldMachineTerm::MemoryLoad(_, _, crate::kernel::LoadKind::Int32),
+            ) => synthesize_surface_bitvector(read, parameter_binding, state, bound_variables)?,
+            (ty, _) => {
                 return None.or_declined(|| format!("imported {ty:?} scalar: no kernel spelling"));
             }
         },
