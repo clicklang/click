@@ -6586,9 +6586,13 @@ fn raise_pointer_comparison(
                     );
                 }
                 let address = value.node().address.export().ok()?;
-                if let Some(member) =
-                    synthesize_bounded_member_pointer(value, &address, parameter_binding, state)
-                {
+                if let Some(member) = synthesize_bounded_member_pointer(
+                    value,
+                    &address,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                ) {
                     return Some(member);
                 }
                 let expression = synthesize_pointer_equality_address(
@@ -15106,6 +15110,7 @@ fn synthesize_pointer_equality_operand(
             value.address(),
             parameter_binding,
             state,
+            bound_variables,
         ) {
             return Some(member);
         }
@@ -15139,9 +15144,13 @@ fn synthesize_pointer_equality_operand(
     if let Some(local) = exact_pointer_holder(value, state) {
         return Some(SyntaxTerm::ProgramExpression(local));
     }
-    if let Some(member) =
-        synthesize_bounded_member_pointer(value.shared(), value.address(), parameter_binding, state)
-    {
+    if let Some(member) = synthesize_bounded_member_pointer(
+        value.shared(),
+        value.address(),
+        parameter_binding,
+        state,
+        bound_variables,
+    ) {
         return Some(member);
     }
     let mut expression = synthesize_pointer_equality_address(
@@ -15271,12 +15280,13 @@ fn synthesize_integer_pointer_cast(
 /// Spell a scalar member pointer through the member that supplies its bounds.
 /// A one-past pointer keeps that member even at the next member's address.
 fn synthesize_bounded_member_pointer(
-    value: &crate::kernel::SharedPointer,
+    pointer: &crate::kernel::SharedPointer,
     address: &Address,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let value = value.node();
+    let value = pointer.node();
     let bounds = value.array.bounds()?;
     let width = bounds.written_width().word32_constant()?;
     if bounds.start == value.address {
@@ -15286,7 +15296,17 @@ fn synthesize_bounded_member_pointer(
             value.program_type,
             parameter_binding,
             state,
-        );
+        )
+        .or_else(|| {
+            synthesize_cast_member_address(
+                pointer,
+                address,
+                width,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        });
     }
     let start = bounds.start.export().ok()?;
     if value.program_type.pointee_type()?.byte_width() != width
@@ -15328,6 +15348,53 @@ fn synthesize_member_subobject_address(
     synthesize_member_address_in(pointer, width, program_type, || {
         range_struct_owners(parameter_binding, state)
     })
+}
+
+/// The exact loaded owner may have acquired its field layout through a cast.
+/// Use the written cast to select the declared member and its own bounds.
+fn synthesize_cast_member_address(
+    pointer: &crate::kernel::SharedPointer,
+    address: &Address,
+    width: u32,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let value = pointer.node();
+    let source = value.qualifiers.as_ref()?.member_cast.as_ref()?;
+    let base = value.provenance.export().ok()?;
+    if !matches!(base.base, AddressBase::Load(_))
+        || !matches!(base.offset.view(), OffsetView::Constant(0))
+    {
+        return None;
+    }
+    let expression =
+        synthesize_surface_pointer_expression(&base, parameter_binding, state, bound_variables)?;
+    let character = synthesize_observation_operand(expression, source.character_view)?;
+    let character =
+        crate::surface::lowering::contract_expression_as_program_expression(&character)?;
+    let layout = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+        slot.borrow()
+            .as_ref()?
+            .structs
+            .get(source.tag.as_ref())
+            .cloned()
+    })?;
+    let owner = StructOwner {
+        base: ProgramExpression::Cast {
+            expression: Box::new(character),
+            target_type: ProgramType::Int32Pointer,
+            integer_mode: crate::kernel::IntegerCastMode::Standard,
+            pointee_struct: Some(source.tag.to_string()),
+            pointee_struct_size: source.size,
+            pointee_volatile: false,
+            pointee_constant: false,
+            explicit_qualification: false,
+        },
+        pointer: crate::kernel::Pointer::new(base, ProgramType::Int32Pointer),
+        layout,
+    };
+    synthesize_member_address_in(address, width, value.program_type, || [owner])
 }
 
 /// Name a member through the proof binder whose pointer supplied its domain.
