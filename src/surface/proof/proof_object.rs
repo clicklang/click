@@ -3596,8 +3596,9 @@ impl<'a> Proof<'a> {
                 );
                 let (mut bound_variable_names, binder_names) = self.binder_variable_names();
                 // Once the callback returns, its retained result value is
-                // the one `result` lowers to: name that variable `result`.
-                if let Some(variable) = view
+                // the one `result` lowers to. Preserve its binding identity
+                // when a C declaration also has that spelling.
+                let result_variable = view
                     .fixed_state
                     .result
                     .map(crate::surface::FixedStateResult::to_stored)
@@ -3605,15 +3606,11 @@ impl<'a> Proof<'a> {
                     .and_then(|value| diagnostic_result_variable(value))
                     // A returned parameter value keeps the parameter's own
                     // name, which also carries its declared type.
-                    && !view.parameter_binding.arguments.iter().any(|argument| {
-                        matches!(argument, ProgramExpression::Value(value)
-                            if diagnostic_value_variable(&ProgramValue::from(value.clone())) == Some(variable))
-                    })
-                {
-                    bound_variable_names
-                        .entry(variable)
-                        .or_insert_with(|| SurfaceBinder::from("result"));
-                }
+                    .filter(|variable| !bound_variable_names.contains_key(variable)
+                        && !view.parameter_binding.arguments.iter().any(|argument| {
+                            matches!(argument, ProgramExpression::Value(value)
+                                if diagnostic_value_variable(&ProgramValue::from(value.clone())) == Some(*variable))
+                        }));
                 // On a throw outcome the thrown value is the one an
                 // `exceptional ensures` clause names `exception`, as lowering
                 // binds it: name that variable `exception`, unless an arm's
@@ -3633,14 +3630,16 @@ impl<'a> Proof<'a> {
                         .entry(variable)
                         .or_insert_with(|| SurfaceBinder::from("exception"));
                 }
-                synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
-                    synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
-                        goal,
-                        view.parameter_binding,
-                        view.fixed_state.pre_state,
-                        view.fixed_state.state,
-                        &bound_variable_names,
-                    )
+                synthesis::with_synthesis_result_variable(result_variable, || {
+                    synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
+                        synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
+                            goal,
+                            view.parameter_binding,
+                            view.fixed_state.pre_state,
+                            view.fixed_state.state,
+                            &bound_variable_names,
+                        )
+                    })
                 })
             }
         })

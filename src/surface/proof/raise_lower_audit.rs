@@ -2652,6 +2652,55 @@ pass
     }
 
     #[test]
+    fn a_footprint_separation_does_not_rewrite_only_its_range_carrier() {
+        let records = round_trip_records(
+            "a_store_inside_the_copy_does_not_keep_copied_bytes.md",
+            include_str!("../../../mdtests/a_store_inside_the_copy_does_not_keep_copied_bytes.md"),
+        );
+        assert!(records.iter().any(|row| row[2] == "ResourceSeparate"));
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_logical_result_keeps_its_identity_beside_a_c_parameter() {
+        let records = round_trip_records(
+            "array_index_return_beside_program_result.md",
+            r#"
+```c filename=choose_index.c
+unsigned long choose(void);
+unsigned long choose_index(char *dst, unsigned long result) {
+    unsigned long i = choose();
+    dst[i] = 0;
+    return i;
+}
+```
+```click
+verifying "choose_index.c";
+extern uint64 choose() {
+    ensures result < 32u64;
+}
+uint64 choose_index(char *dst, uint64 result) {
+    owns dst[0u64..32u64];
+    ensures dst[result] == '\0';
+} by {
+    step_until(function.exit);
+    have dst[result] == '\0' by { close(); }
+    close();
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|row| row[7].contains("dst + result")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_guarded_read_names_its_typed_null_return_value() {
         let records = round_trip_records(
             "an_omitted_proof_folds_the_resource_its_contract_produces.md",

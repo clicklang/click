@@ -57,6 +57,7 @@ thread_local! {
     static SYNTHESIS_QUALIFIED_SOURCES: std::cell::RefCell<Option<SurfacePropositionMap>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_ENTRY_STATE: std::cell::RefCell<Option<ExecutionState>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_RESULT_POINTER: std::cell::RefCell<Option<crate::kernel::Pointer>> = const { std::cell::RefCell::new(None) };
+    static SYNTHESIS_RESULT_VARIABLE: std::cell::Cell<Option<Variable>> = const { std::cell::Cell::new(None) };
     static SYNTHESIS_PROGRAM_FUNCTIONS: std::cell::RefCell<Option<ExecutionEnvironment>> = const { std::cell::RefCell::new(None) };
     /// A second reference state, named by its own recorded program point selector
     /// rather than by `old(...)`. A loop back edge needs this: the iteration
@@ -127,6 +128,30 @@ impl Drop for SynthesisResultPointerScope {
     fn drop(&mut self) {
         SYNTHESIS_RESULT_POINTER.with(|slot| slot.replace(self.0.take()));
     }
+}
+
+pub(super) fn with_synthesis_result_variable<T>(
+    variable: Option<Variable>,
+    synthesize: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<Variable>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SYNTHESIS_RESULT_VARIABLE.with(|slot| slot.set(self.0));
+        }
+    }
+    let _restore = Restore(SYNTHESIS_RESULT_VARIABLE.with(|slot| slot.replace(variable)));
+    synthesize()
+}
+
+fn synthesis_result_variable(variable: Variable) -> Option<SyntaxTerm> {
+    SYNTHESIS_RESULT_VARIABLE
+        .with(|slot| slot.get() == Some(variable))
+        .then(|| {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::CONTRACT_RESULT,
+            ))
+        })
 }
 
 /// Name the exact function result even inside a resource viewed before the
@@ -8409,7 +8434,9 @@ fn raise_kernel_term_dispatch(
             }
         }
         Node::Variable(variable) => {
-            if let Some(name) = folds::binder_name(false, *variable)
+            if let Some(result) = synthesis_result_variable(*variable) {
+                result
+            } else if let Some(name) = folds::binder_name(false, *variable)
                 .or_else(|| bound_variables.get(variable).cloned())
             {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()))
@@ -11981,6 +12008,12 @@ fn synthesize_surface_bitvector_unaudited(
     if bitvector_frame.is_outermost() && bitvector_term_exceeds_depth_limit(term) {
         record_surface_synthesis_exhaustion("bitvector");
         return None;
+    }
+    if let Some(result) = term
+        .written_variable()
+        .and_then(|var| synthesis_result_variable(*var))
+    {
+        return Some(result);
     }
     if let Some(variable) = term.written_variable()
         && let Some(name) =
