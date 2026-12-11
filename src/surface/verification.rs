@@ -482,6 +482,11 @@ fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String
                     collect_applied_theorems(&arm.tactics, names);
                 }
             }
+            ProofTactic::SwitchBranch(branch) => {
+                for arm in &branch.arms {
+                    collect_applied_theorems(&arm.tactics, names);
+                }
+            }
             ProofTactic::Branch(proof_branch) => {
                 collect_applied_theorems(&proof_branch.then_tactics, names);
                 collect_applied_theorems(&proof_branch.else_tactics, names);
@@ -968,7 +973,7 @@ fn first_executing_tactic(tactics: &[ProofTactic]) -> Option<&'static str> {
         ProofTactic::SmartExecute => Some("implicit tail"),
         ProofTactic::ExecuteUntil(_) => Some("step_until"),
         ProofTactic::Loop(_) => Some("loop"),
-        ProofTactic::Branch(_) => Some("branch"),
+        ProofTactic::Branch(_) | ProofTactic::SwitchBranch(_) => Some("branch"),
         ProofTactic::CallOutcomes(_) => Some("outcomes"),
         ProofTactic::CloseInvariantsBy(_) => Some("close_invariants"),
         // A `have` or other obligation proves a proposition, where C cannot

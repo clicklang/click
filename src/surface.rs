@@ -8118,6 +8118,7 @@ pub enum ProofTactic {
     Both(ProofBoth),
     All(ProofAll),
     Branch(ProofBranch),
+    SwitchBranch(std::sync::Arc<ProofSwitchBranch>),
     Finish,
     CallOutcomes(ProofCallOutcomes),
     Loop(StructuralClause),
@@ -8650,6 +8651,11 @@ impl ProofTactic {
                 Continuing(Script(&both.left_tactics)),
                 Continuing(Script(&both.right_tactics)),
             ],
+            Self::SwitchBranch(branch) => branch
+                .arms
+                .iter()
+                .map(|arm| Continuing(Script(&arm.tactics)))
+                .collect(),
             Self::Branch(branch) => vec![
                 Continuing(Script(&branch.then_tactics)),
                 Continuing(Script(&branch.else_tactics)),
@@ -8762,7 +8768,7 @@ impl ProofTactic {
             Self::Match(_) => TacticClass::Control(ControlTactic::Match),
             Self::Cases(_) => TacticClass::Control(ControlTactic::Cases),
             Self::Both(_) | Self::All(_) => TacticClass::Control(ControlTactic::Both),
-            Self::Branch(_) => TacticClass::Control(ControlTactic::Branch),
+            Self::Branch(_) | Self::SwitchBranch(_) => TacticClass::Control(ControlTactic::Branch),
             Self::Finish => TacticClass::Control(ControlTactic::Finish),
             Self::CallOutcomes(_) => TacticClass::Control(ControlTactic::CallOutcomes),
             Self::Loop(_) => TacticClass::Control(ControlTactic::Loop),
@@ -9149,6 +9155,19 @@ pub struct ProofBranch {
     ensuring: Option<Vec<ProofAssertion>>,
     then_tactics: Vec<ProofTactic>,
     else_tactics: Vec<ProofTactic>,
+}
+
+/// One proof arm for each integral switch label and the unmatched path.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProofSwitchBranch {
+    ensuring: Option<Vec<ProofAssertion>>,
+    arms: Vec<ProofSwitchArm>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProofSwitchArm {
+    label: Option<i64>,
+    tactics: Vec<ProofTactic>,
 }
 
 /// Explicit proof arms for the checked edge of one potentially throwing call.

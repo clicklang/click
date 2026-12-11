@@ -260,6 +260,11 @@ impl TacticTiming {
                 index,
                 source_index,
                 ..
+            }
+            | InternalProofNode::SwitchBranch {
+                index,
+                source_index,
+                ..
             } => ("branch", *index, *source_index),
             InternalProofNode::Done
             | InternalProofNode::Linear { .. }

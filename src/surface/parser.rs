@@ -12501,6 +12501,67 @@ impl Parser {
         if name == "branch" {
             let ensuring = self.parse_optional_join_interface()?;
             self.expect(Token::LBrace)?;
+            if self.peek_ident() == Some("default")
+                || matches!(
+                    self.peek(),
+                    Some(
+                        Token::Number(_)
+                            | Token::UInt32Number(_)
+                            | Token::UnsuffixedInt64(_)
+                            | Token::Minus
+                    )
+                )
+            {
+                let mut labels = BTreeSet::new();
+                let mut arms = Vec::new();
+                while self.peek() != Some(&Token::RBrace) {
+                    let label = if self.peek_ident() == Some("default") {
+                        self.position += 1;
+                        None
+                    } else {
+                        let negative = self.peek() == Some(&Token::Minus);
+                        self.position += usize::from(negative);
+                        let magnitude = match self.next() {
+                            Some(Token::Number(value) | Token::UInt32Number(value)) => {
+                                i64::from(value)
+                            }
+                            Some(Token::UnsuffixedInt64(value)) => value,
+                            _ => {
+                                return Err(self
+                                    .error("switch `branch` needs an integer label or `default`"));
+                            }
+                        };
+                        let value = if negative { -magnitude } else { magnitude };
+                        if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&value) {
+                            return Err(self
+                                .error("switch `branch` label is outside the 32-bit case range"));
+                        }
+                        Some(value)
+                    };
+                    if !labels.insert(label.map(|value| value as u32)) {
+                        return Err(self.error(format!(
+                            "duplicate `branch` arm `{}`",
+                            label.map_or_else(|| "default".to_string(), |value| value.to_string())
+                        )));
+                    }
+                    self.expect(Token::FatArrow)?;
+                    arms.push(ProofSwitchArm {
+                        label,
+                        tactics: self.parse_possibly_empty_tactic_block()?,
+                    });
+                    if self.peek() == Some(&Token::Comma) {
+                        self.position += 1;
+                    }
+                }
+                self.expect(Token::RBrace)?;
+                if !labels.contains(&None) {
+                    return Err(self.error("switch `branch` needs a `default` arm"));
+                }
+                self.skip_redundant_semicolon();
+                return Ok(ProofTactic::SwitchBranch(std::sync::Arc::new(
+                    ProofSwitchBranch { ensuring, arms },
+                )));
+            }
             let mut then_tactics = None;
             let mut else_tactics = None;
             while self.peek() != Some(&Token::RBrace) {
