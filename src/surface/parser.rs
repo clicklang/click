@@ -18,9 +18,9 @@ use crate::kernel::constant_u32;
 mod rust_syntax;
 mod rust_trait_objects;
 mod spec_arithmetic;
-pub(in crate::surface) use spec_arithmetic::has_arithmetic_spine;
 pub(in crate::surface) use spec_arithmetic::mixed_narrow_arithmetic_message;
 pub(super) use spec_arithmetic::written_integer_parameters;
+pub(in crate::surface) use spec_arithmetic::{has_arithmetic_spine, literal_arithmetic};
 pub(super) mod tokenizer;
 use cpp_model::rewrite_model_accessors;
 use name_table::{NameKind, NameScope, NameTable, ResourceTargets, ShadowRestore};
@@ -5137,12 +5137,12 @@ impl Parser {
                         )));
                     }
                     self.bind_contract_let_operand(&binding);
-                    let substitutions = contract_let_substitutions(&contract_lets);
+                    // A let's value keeps the earlier lets it names as
+                    // bindings; each is lowered once where it is bound.
                     let kind = match binding.kind {
-                        ContractLetBindingKind::Value(value) => ContractLetBindingKind::Value(
-                            substitute_contract_expression(&value, &substitutions)
-                                .map_err(|message| self.error(message))?,
-                        ),
+                        ContractLetBindingKind::Value(value) => {
+                            ContractLetBindingKind::Value(value)
+                        }
                         ContractLetBindingKind::Where(condition) => {
                             ContractLetBindingKind::Where(condition)
                         }
@@ -5840,12 +5840,12 @@ impl Parser {
                         }
                         continue;
                     }
-                    let substitutions = contract_let_substitutions(&contract_lets);
+                    // A let's value keeps the earlier lets it names as
+                    // bindings; each is lowered once where it is bound.
                     let kind = match binding.kind {
-                        ContractLetBindingKind::Value(value) => ContractLetBindingKind::Value(
-                            substitute_contract_expression(&value, &substitutions)
-                                .map_err(|message| self.error(message))?,
-                        ),
+                        ContractLetBindingKind::Value(value) => {
+                            ContractLetBindingKind::Value(value)
+                        }
                         ContractLetBindingKind::Where(condition) => {
                             ContractLetBindingKind::Where(condition)
                         }
@@ -5998,7 +5998,8 @@ impl Parser {
                     // A parenthesized list of two or more components is a
                     // lexicographic tuple, the loop slot's syntax; a single
                     // parenthesized expression stays one expression.
-                    let substitutions = contract_let_substitutions(&contract_lets);
+                    let substitutions = contract_let_substitutions(&contract_lets)
+                        .map_err(|message| self.error(message))?;
                     let mut components = Vec::new();
                     if self.peek() == Some(&Token::LParen) {
                         let start = self.position;
@@ -6719,8 +6720,9 @@ impl Parser {
                 None => {
                     self.refuse_untyped_machine_arithmetic(&name, &value)?;
                     // An untyped `let` has its value's type, so one whose
-                    // value is an exact Integer is an Integer binding.
-                    if self.integer_operand(&value) {
+                    // value is an exact Integer is an Integer binding, as
+                    // is one of arithmetic on unsuffixed literals alone.
+                    if self.integer_operand(&value) || literal_arithmetic(&value) {
                         click_type = Some(ClickType::Integer);
                     }
                     value
