@@ -914,6 +914,27 @@ void inspect(struct cell *slot) {
         );
     }
 
+    #[test]
+    fn arithmetic_over_a_pointer_distance_keeps_its_source_operands() {
+        let rows = round_trip_records(
+            "arithmetic_on_a_pointer_difference_is_integer_arithmetic.md",
+            include_str!(
+                "../../../mdtests/arithmetic_on_a_pointer_difference_is_integer_arithmetic.md"
+            ),
+        );
+        let distance = rows
+            .iter()
+            .filter(|row| row[6].contains("e - p"))
+            .collect::<Vec<_>>();
+        assert!(!distance.is_empty(), "{rows:#?}");
+        assert!(
+            distance
+                .iter()
+                .all(|row| row[0] == "same" && row[7].contains("e - p")),
+            "{distance:#?}"
+        );
+    }
+
     /// A read through a pointer a call returned raises as a read through
     /// that call's result, at the read's own state, whether at the result
     /// or displaced from it.

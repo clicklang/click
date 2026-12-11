@@ -5906,6 +5906,16 @@ fn raise_kernel_term_unaudited(
         arguments,
     } = term.node()
     {
+        if (*format, *operator) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract)
+            && let Some(difference) = parameter_pointer_difference(
+                arguments.each_ref().map(MachineOperandView::Shared),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        {
+            return Some(difference);
+        }
         return raise_machine_binary(*format, *operator, arguments, |child| {
             raise_kernel_term(child, parameter_binding, state, bound_variables)
         });
@@ -11635,8 +11645,10 @@ fn synthesize_surface_bitvector_unaudited(
             left,
             right,
         } if let Some(difference) = parameter_pointer_difference(
-            left,
-            right,
+            [
+                MachineOperandView::Shared(left.root()),
+                MachineOperandView::Shared(right.root()),
+            ],
             parameter_binding,
             state,
             bound_variables,
@@ -12866,18 +12878,17 @@ fn direct_element_displacement<'a>(
 /// its own, and C pointer subtraction subtracts the two sign-extended
 /// coordinates: the term this spelling lowers back to.
 fn parameter_pointer_difference(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    [left, right]: [MachineOperandView<'_>; 2],
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     let naming = parameter_binding.naming?;
-    let operand = |term: &OldMachineTerm| {
-        let cast_term!(Int64From32, coordinate) = term else {
+    let operand = |term: MachineOperandView<'_>| {
+        let (MachineCastSpelling::Int64From32, _, _, coordinate) = term.cast()? else {
             return None;
         };
-        let pointer = naming.pointer_with_coordinate(*coordinate.written_variable()?)?;
+        let pointer = naming.pointer_with_coordinate(*coordinate.variable()?)?;
         let OffsetView::Int32Scaled { byte_width, .. } = pointer.offset.view() else {
             return None;
         };
