@@ -2281,6 +2281,45 @@ void by_call(int32* p) {
     }
 
     #[test]
+    fn an_unfolded_struct_range_keeps_its_declared_stride() {
+        let records = round_trip_records(
+            "struct_span.md",
+            r#"
+```c filename=span.c
+struct pair { unsigned long first; unsigned long second; };
+void inspect(struct pair *p, int32 n) { (void)p; (void)n; }
+```
+```click
+verifying "span.c";
+resource span(p: struct pair*, n: int32) {
+    owns p[0..n];
+}
+void inspect(struct pair* p, int32 n) {
+    requires 0 <= n;
+    owns span(p, n);
+} by {
+    unfold(span(p, n));
+    have viewable(p[0..n]) by close();
+    fold(span(p, n));
+    step_until(function.exit);
+    close();
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[2] == "MemoryLoadable" && row[7] == "viewable(p[0..n])"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_defined_byte_read_keeps_its_computed_index() {
         let records = round_trip_records(
             "a_wrong_snprintf_count_is_refused.md",

@@ -2400,6 +2400,12 @@ fn synthesize_viewable_segment(
     {
         return Some(saved);
     }
+    if !wide
+        && let Some(segment) =
+            synthesize_struct_range_viewable(base, bytes, parameter_binding, state, bound_variables)
+    {
+        return Some(segment);
+    }
     let segment = if wide {
         synthesize_wide_zero_based_loadable_segment(
             base,
@@ -2453,6 +2459,62 @@ fn synthesize_viewable_segment(
             state,
             bound_variables,
         )
+    })
+}
+
+/// A zero-based struct span counts the pointee's declared object size.
+/// The multiplication in its byte count retains the unscaled source end.
+fn synthesize_struct_range_viewable(
+    base: &Address,
+    bytes: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    let (MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right]) = bytes.binary()?
+    else {
+        return None;
+    };
+    let (width, count) = left
+        .word32_constant()
+        .map(|width| (width, right))
+        .or_else(|| right.word32_constant().map(|width| (width, left)))?;
+    let owner = range_struct_owners(parameter_binding, state)
+        .into_iter()
+        .find(|owner| {
+            owner.pointer.address() == base && owner.layout.size().bytes() == Some(width)
+        })?;
+    let surface_base = program_operand(owner.base.clone());
+    let start = crate::kernel::program_expression::int32_literal(0);
+    let surface_end = raise_written_word(count, parameter_binding, state, bound_variables)?;
+    let Some(end) = contract_expression_to_program_expression(&surface_end) else {
+        return Some(SyntaxProposition::ResourceViewable {
+            resource: ResourceSubject::SavedMemory {
+                base: surface_base,
+                start: SyntaxTerm::ProgramExpression(start),
+                end: Some(surface_end),
+            },
+        });
+    };
+    let layout = std::sync::Arc::new(StructRangeLayout {
+        name: owner.layout.class()?.tag().to_owned(),
+        layout: owner.layout,
+    });
+    Some(SyntaxProposition::Loadable {
+        segment: ContractSegment {
+            element_type: None,
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base: owner.base,
+            start: start.clone(),
+            end,
+            surface: ContractSegmentSurface::StructRange {
+                base: surface_base,
+                start: SyntaxTerm::ProgramExpression(start),
+                end: surface_end,
+                layout,
+            },
+        },
     })
 }
 
