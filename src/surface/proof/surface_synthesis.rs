@@ -9498,16 +9498,16 @@ pub(super) fn synthesize_surface_resource_subject(
             // the byte view of the whole allocation. A range that carries its
             // allocation where its base's own pointer would not is spelled
             // through that byte view. Other byte ranges keep the view their
-            // base already carries. The whole object of an abstract type,
-            // `[p, p + sizeof(T))`, uses its own pointer when the pointer's
-            // layout supplies the element width.
+            // base already carries. This also keeps `sizeof(T)` in byte
+            // coordinates when the base's C declaration steps by an
+            // element.
             let abstract_object = range.wide_bounds().is_some_and(|(start, end)| {
                 start.uint64_as_const() == Some(0)
                     && crate::kernel::TypeParameterName::of_size_term(end).is_some()
             });
             let element_pointer = match range.element_width() {
-                _ if abstract_object => None,
                 1 => Some(ProgramType::UInt8Pointer),
+                _ if abstract_object => None,
                 2 => Some(ProgramType::UInt16Pointer),
                 4 => Some(ProgramType::Int32Pointer),
                 8 => Some(ProgramType::UInt64Pointer),
@@ -15152,6 +15152,15 @@ fn synthesize_surface_pointer_expression_routes(
             state,
             bound_variables,
         )?;
+        // A symbolic member offset is a byte displacement inside the
+        // loaded object's view. Retype the pointer without widening it.
+        let base = if stride_type == ProgramType::UInt8Pointer
+            && crate::kernel::SymbolicLayoutName::field_displacement(&read.displacement).is_some()
+        {
+            synthesize_observation_operand(base, ProgramType::Pointer)?
+        } else {
+            base
+        };
         let base = synthesize_observation_operand(base, stride_type)?;
         return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
     }
