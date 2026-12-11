@@ -11321,12 +11321,17 @@ fn raise_integer_address_pointer(
     synthesize_integer_pointer_cast(word, ProgramType::Pointer, None, mask_on_left, None, false)
 }
 
+/// The retiring native-word raise. The `omt-census` build counts each call
+/// at its call site (`scripts/omt-census.sh`), so the report names every
+/// route that still reaches it.
+#[cfg_attr(feature = "omt-census", track_caller)]
 fn synthesize_surface_bitvector(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    crate::omt_census::count_call("surface_bitvector");
     crate::surface::proof::raise_lower_audit::spelling(
         || crate::surface::proof::raise_lower_audit::term_head("machine", &term),
         || synthesize_surface_bitvector_unaudited(term, parameter_binding, state, bound_variables),
