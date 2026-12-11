@@ -1125,7 +1125,9 @@ branch's sum is exact, even at `INT32_MAX` or `UINT32_MAX`
 `to_integer(if ...)` written out observes the C conditional instead, with
 its branches' C obligations. An
 untyped `let` of a plain machine value, such as `t`, or of arithmetic on
-Integers and literals alone, such as `k`, needs no annotation. An untyped
+Integers and literals alone, such as `k`, needs no annotation; one of
+literals alone is an Integer
+(`mdtests/an_untyped_let_of_literal_arithmetic_is_an_integer.md`). An untyped
 `let` whose value does `+`, `-`, `*` or negation on a machine value, at its
 top, under `old` or `at`, or in a branch or arm, is refused in a contract,
 a theorem, a pure function body or a specification expression alike:

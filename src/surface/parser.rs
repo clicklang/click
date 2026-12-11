@@ -18,9 +18,9 @@ use crate::kernel::constant_u32;
 mod rust_syntax;
 mod rust_trait_objects;
 mod spec_arithmetic;
-pub(in crate::surface) use spec_arithmetic::has_arithmetic_spine;
 pub(in crate::surface) use spec_arithmetic::mixed_narrow_arithmetic_message;
 pub(super) use spec_arithmetic::written_integer_parameters;
+pub(in crate::surface) use spec_arithmetic::{has_arithmetic_spine, literal_arithmetic};
 pub(super) mod tokenizer;
 use cpp_model::rewrite_model_accessors;
 use name_table::{NameKind, NameScope, NameTable, ResourceTargets, ShadowRestore};
@@ -6720,8 +6720,9 @@ impl Parser {
                 None => {
                     self.refuse_untyped_machine_arithmetic(&name, &value)?;
                     // An untyped `let` has its value's type, so one whose
-                    // value is an exact Integer is an Integer binding.
-                    if self.integer_operand(&value) {
+                    // value is an exact Integer is an Integer binding, as
+                    // is one of arithmetic on unsuffixed literals alone.
+                    if self.integer_operand(&value) || literal_arithmetic(&value) {
                         click_type = Some(ClickType::Integer);
                     }
                     value
