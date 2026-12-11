@@ -61,7 +61,10 @@ enum Origin {
 // SAFETY: `LoadNode` owns an id, a `ProgramPoint`, an `Address` and an
 // `AtomicBool`; its only interior mutability is that atomic flag, and
 // `assert_parts_thread_safe` checks that the other two parts are
-// `Send + Sync`.
+// `Send + Sync`. The flag is read and written with `Ordering::Relaxed`:
+// it publishes no other data (the node's other fields are immutable after
+// construction), loads live in a thread-local interner, and a reader needs
+// only the flag's own value, which atomicity alone makes consistent.
 unsafe impl Send for LoadNode {}
 // SAFETY: as above.
 unsafe impl Sync for LoadNode {}
