@@ -2357,6 +2357,75 @@ pass
     }
 
     #[test]
+    fn pointer_reads_and_comparisons_keep_their_written_coordinates() {
+        for (name, source) in [
+            (
+                "uint64_int32_exact_index_alias.md",
+                include_str!("../../../mdtests/uint64_int32_exact_index_alias.md"),
+            ),
+            (
+                "uint64_int32_owned_index_alias.md",
+                include_str!("../../../mdtests/uint64_int32_owned_index_alias.md"),
+            ),
+            (
+                "a_read_through_an_equal_loaded_pointer_reaches_its_uint64_index.md",
+                include_str!(
+                    "../../../mdtests/a_read_through_an_equal_loaded_pointer_reaches_its_uint64_index.md"
+                ),
+            ),
+            (
+                "a_parenthesized_update_of_a_stored_pointer.md",
+                include_str!("../../../mdtests/a_parenthesized_update_of_a_stored_pointer.md"),
+            ),
+            (
+                "an_unsigned_index_below_a_constant_bound_indexes_a_global_array.md",
+                include_str!(
+                    "../../../mdtests/an_unsigned_index_below_a_constant_bound_indexes_a_global_array.md"
+                ),
+            ),
+            (
+                "a_word_stored_through_a_byte_offset_is_the_contract_element.md",
+                include_str!(
+                    "../../../mdtests/a_word_stored_through_a_byte_offset_is_the_contract_element.md"
+                ),
+            ),
+        ] {
+            // These fixture pairs share a theorem that the in-memory verifier
+            // needs in the same source as the proof.
+            let source = source.replace(
+                "import \"uint64_int32_index_bounds.click\";",
+                include_str!("../../../mdtests/uint64_int32_index_bounds.click"),
+            );
+            let records = round_trip_records(name, &source);
+            assert!(!records.is_empty(), "{name}");
+            let failures = records
+                .iter()
+                .filter(|row| matches!(row[0].as_str(), "unraised" | "unlowered" | "differs"))
+                .collect::<Vec<_>>();
+            assert!(failures.is_empty(), "{name}: {failures:#?}");
+        }
+    }
+
+    #[test]
+    fn a_signed_conditional_keeps_its_unsigned_neighbors_conversion() {
+        let records = round_trip_records(
+            "conditional_signedness_casts.md",
+            include_str!("../../../mdtests/conditional_signedness_casts.md"),
+        );
+        for spelling in [
+            "(if flag == true { x } else { 3i64 }) == (w as int64)",
+            "(if flag == true { (w as int64) } else { 3i64 }) == (w as int64)",
+        ] {
+            assert!(
+                records
+                    .iter()
+                    .any(|row| row[0] == "same" && row[7] == spelling),
+                "{records:#?}"
+            );
+        }
+    }
+
+    #[test]
     fn rewriting_an_index_preserves_the_range_bound_type() {
         let records = round_trip_records(
             "saved_memory_indices_do_not_freeze_at_entry.md",

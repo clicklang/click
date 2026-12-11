@@ -71,6 +71,20 @@ pub(super) fn raise(
     }
 }
 
+/// Spell an unsigned wide index at the format of its retained read.
+pub(super) fn raise_unsigned_wide_read(
+    value: V<'_>,
+    parameters: ParameterBinding<'_>,
+    state: &ExecutionState,
+    names: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let (point, cell, kind) = value.written_read_point()?;
+    if crate::kernel::LoadKind::of_type(ProgramType::UInt64) != Some(kind) {
+        return None;
+    }
+    synthesize_typed_word_read(point, &cell, ProgramType::UInt64, parameters, state, names)
+}
+
 /// An indexed byte read can name the declared scalar call whose
 /// literal arguments selected the byte. No other memory read is needed.
 pub(super) fn byte_index_is_load_free(index: V<'_>) -> bool {
