@@ -37,10 +37,7 @@ int32 read_saved(struct cells* p, int32 enabled) {
     requires separate(memory(p->second), memory(p->saved));
     ensures result == old(p->saved);
 } by {
-    step() {
-        requires separate(memory(p->first), memory(p->saved)) by close();
-        requires enabled != 0 implies separate(guarded_second(p, enabled), memory(p->saved)) by close();
-    }
+    step();
 }
 ```
 

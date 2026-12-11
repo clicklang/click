@@ -409,12 +409,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let driver_proof = self.proof;
         // An obligation the implicit closer cannot spell or prove refuses the
         // step with the fast path's own diagnostic, naming that obligation.
-        let prepare =
-            if matches!(step, ProofStep::Step) && driver_proof.execution_frontier_is_switch()? {
-                Proof::prepare_bare_switch_step
-            } else {
-                Proof::prepare_step
-            };
+        let is_switch =
+            matches!(step, ProofStep::Step) && driver_proof.execution_frontier_is_switch()?;
+        let prepare = if is_switch {
+            Proof::prepare_bare_switch_step
+        } else {
+            Proof::prepare_step
+        };
         let ((probe, recorded), suppliers) =
             if matches!(step, ProofStep::Step) && !implicit_solve_disabled() {
                 crate::kernel::call_supplier_selection::capture(|| prepare(driver_proof, &step))
@@ -453,16 +454,28 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // With nothing recorded, the probe ran the ordinary checked step.
             return probe;
         }
-        let refusals = recorded.refusals;
         if implicit_solve_disabled() {
             return Err(unproved_step_requirement(
                 driver_proof,
                 &step,
                 &recorded.recorded[0],
-                refusals[0].clone(),
+                recorded.refusals[0].clone(),
             )?);
         }
+        // A call can use projected byte ranges on its bare fast path.
+        // Certificates have to prove the same separation as a written step.
+        let (probe, recorded) = if recorded.call_needs_written_separation {
+            let (probe, recorded) = driver_proof.prepare_written_step(&step);
+            probe.as_ref().map_err(Clone::clone)?;
+            (probe, recorded)
+        } else {
+            (probe, recorded)
+        };
+        let refusals = recorded.refusals;
         let recorded = recorded.recorded;
+        if recorded.is_empty() {
+            return probe;
+        }
         let open = distinct_requirements(recorded.clone());
         if retain_order_bounds && matches!(step, ProofStep::Step) {
             let timing = crate::surface::proof::timing::TacticTiming::implicit_solve();
