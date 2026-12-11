@@ -5988,6 +5988,13 @@ impl<'a> TermRewrite<'a> {
                             .with_object_type_evidence(v.object_type_evidence().cloned()),
                     );
                 }
+                if !self.source_disabled
+                    && self.pointer_value_exact.is_some_and(|(from, _)| {
+                        super::equality_rewrite::shares_address_with_distinct_bounds(v, from)
+                    })
+                {
+                    return ProgramValue::Pointer(v.clone());
+                }
                 let shifted_source = self.pointer_value_exact.filter(|(from, to)| {
                     !self.source_disabled
                         && v.address() != from.address()
