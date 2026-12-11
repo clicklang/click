@@ -10429,13 +10429,21 @@ fn four_byte_pointer_base(base: ProgramExpression) -> ProgramExpression {
     }
 }
 
-/// Keep a program binding distinguishable from a proof value of the same
-/// name when the index came through a native arithmetic expression.
-fn qualify_program_index(index: &ProgramExpression) -> Option<SyntaxTerm> {
+/// Recover a C parameter's qualification after pointer arithmetic has
+/// packaged its index as a native expression. A bare reserved name can
+/// also be the contract result of the enclosing proof.
+fn qualify_program_index(
+    index: &ProgramExpression,
+    parameters: ParameterBinding<'_>,
+) -> Option<SyntaxTerm> {
     let (left, right, operator): (_, _, fn(Box<SyntaxTerm>, Box<SyntaxTerm>) -> SyntaxTerm) =
         match index {
             ProgramExpression::Variable(name)
-                if crate::surface::is_click_value_name(name.clone()) =>
+                if crate::surface::is_click_value_name(name.clone())
+                    && name.named().is_some_and(|name| match parameters.index {
+                        Some(index) => index.position(name).is_some(),
+                        None => parameters.parameters.iter().any(|p| p.name() == name),
+                    }) =>
             {
                 return Some(SyntaxTerm::ProgramBinding(name.to_string()));
             }
@@ -10444,7 +10452,10 @@ fn qualify_program_index(index: &ProgramExpression) -> Option<SyntaxTerm> {
             ProgramExpression::Multiply(left, right) => (left, right, SyntaxTerm::Multiply),
             _ => return None,
         };
-    let (raised_left, raised_right) = (qualify_program_index(left), qualify_program_index(right));
+    let (raised_left, raised_right) = (
+        qualify_program_index(left, parameters),
+        qualify_program_index(right, parameters),
+    );
     if raised_left.is_none() && raised_right.is_none() {
         return None;
     }
@@ -10621,7 +10632,7 @@ pub(super) fn synthesize_surface_pointer_offset(
                     state,
                     bound_variables,
                 )?)?;
-                if let Some(index) = qualify_program_index(&index) {
+                if let Some(index) = qualify_program_index(&index, parameter_binding) {
                     return Some(SyntaxTerm::Add(
                         Box::new(program_operand(four_byte_pointer_base(base))),
                         Box::new(index),
@@ -15881,7 +15892,7 @@ fn synthesize_surface_pointer_expression_routes(
             return Some(result);
         }
         if pointer.base == AddressBase::ExternalArgument
-            && let Some(qualified) = qualify_program_index(&raised)
+            && let Some(qualified) = qualify_program_index(&raised, parameter_binding)
         {
             return Some(qualified);
         }
