@@ -875,6 +875,45 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    #[test]
+    fn a_typed_array_argument_keeps_the_raw_pointer_read() {
+        let records = round_trip_records(
+            "typed_call_raw_pointer_load.md",
+            r#"
+```c filename=word.c
+struct cell { unsigned long word; };
+void inspect(struct cell *slot) {}
+```
+```click
+verifying "word.c";
+
+function present(p: int32*) -> int32 {
+    if p == 0 { 0 } else { 1 }
+}
+
+void inspect(struct cell *slot) {
+    owns slot->word;
+    requires present(load<Pointer>(slot) as (int32*)) == 1;
+    ensures true;
+} by {
+    have present(load<Pointer>(slot) as (int32*)) == 1 by close();
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[7].starts_with("present(")
+                    && row[7].contains("load<Pointer>(slot)")
+                    && row[7].contains("as (int32 *)")
+            }),
+            "{records:#?}"
+        );
+    }
+
     /// A read through a pointer a call returned raises as a read through
     /// that call's result, at the read's own state, whether at the result
     /// or displaced from it.
@@ -1545,6 +1584,25 @@ pass
                 .filter(|fields| fields[0] == "unraised")
                 .all(|fields| !fields[10].is_empty()),
             "{records:#?}"
+        );
+    }
+
+    #[test]
+    fn a_rebound_loop_field_names_its_complete_constructor() {
+        let records = round_trip_records(
+            "do_while_otherwise_restates_exit_facts.md",
+            include_str!("../../../mdtests/do_while_otherwise_restates_exit_facts.md"),
+        );
+        let rebound = records
+            .iter()
+            .filter(|row| row[6].starts_with("glue(Path::Step(<pointer") && row[4] == "have")
+            .collect::<Vec<_>>();
+        assert!(!rebound.is_empty(), "{records:#?}");
+        assert!(
+            rebound
+                .iter()
+                .all(|row| row[0] == "same" && row[7].contains("glue(c.model, t.model)")),
+            "{rebound:#?}"
         );
     }
 

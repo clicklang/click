@@ -5626,6 +5626,37 @@ fn raise_call_argument(
     }
 }
 
+/// A typed pure function parameter remembers the array's element type.
+/// If the pointer is spelled as a raw load, give the array that type while
+/// leaving the load itself at its original decoding and point.
+fn raise_array_argument_pointer(
+    expression: SyntaxTerm,
+    element_type: ProgramType,
+) -> Option<SyntaxTerm> {
+    let mut value = &expression;
+    while let SyntaxTerm::At { expression, .. }
+    | SyntaxTerm::Old(expression)
+    | SyntaxTerm::Exact(expression) = value
+    {
+        value = expression;
+    }
+    let raw_load = matches!(
+        value,
+        SyntaxTerm::MemoryLoad {
+            value_type: ProgramType::Pointer,
+            ..
+        } | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
+            value_type: ProgramType::Pointer,
+            ..
+        })
+    ) || matches!(value, SyntaxTerm::CUnary { op: CUnaryOp::TypedLoad(shape), .. }
+        if shape.value_type == ProgramType::Pointer);
+    if raw_load && let Some(pointer_type) = element_type.pointer_to() {
+        return synthesize_observation_operand(expression, pointer_type);
+    }
+    Some(expression)
+}
+
 fn raise_call(
     name: &str,
     arguments: &[crate::kernel::KernelTerm],
@@ -7496,9 +7527,15 @@ fn raise_kernel_term_dispatch(
         {
             SyntaxTerm::IntegerLiteral("0".into())
         }
-        Node::ArrayReference { point, pointer, .. } => {
+        Node::ArrayReference {
+            point,
+            pointer,
+            element_type,
+        } => {
             let raise = |selected: &ExecutionState| {
-                raise_call_argument(pointer, parameter_binding, selected, bound_variables)
+                let expression =
+                    raise_call_argument(pointer, parameter_binding, selected, bound_variables)?;
+                raise_array_argument_pointer(expression, *element_type)
             };
             match point {
                 Some(point) => synthesize_at_read_origin(point, state, raise)?,
