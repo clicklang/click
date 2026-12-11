@@ -950,15 +950,17 @@ Supported C surface includes:
   potentially aliasing reads through address-exposed or static pointer objects,
   and expression updates of memory lvalues remain rejected. See
   `mdtests/c_expression_updates.md`.
-- simple expression-valued assignment `name = expression` to a modeled
-  arithmetic or supported typed data-pointer scalar variable, with C assignment precedence
-  and right associativity; lowering evaluates the right operand once into a
-  temporary of the target type, writes that converted value once, and uses the
-  same temporary as the expression result. A sequenced left operand of `&&` or
-  `||` is supported, including in reevaluated loop guards. Memory-lvalue and
-  compound assignment expressions, effectful short-circuit right operands,
-  and assignment/read combinations in unsequenced operator operands or
-  function arguments remain rejected. One combination is accepted: beside
+- simple expression-valued assignment to a modeled scalar variable or a
+  nonvolatile scalar struct field, with C assignment precedence and right
+  associativity. A field assignment evaluates and converts the value once,
+  stores it once, and uses the converted value as the expression result. In
+  `&&` and `||`, the right operand's call and store execute only when the
+  operator selects that operand
+  (`mdtests/c_field_assignment_in_short_circuit_guard.md`). The same
+  sequencing applies in reevaluated loop guards. Other memory-lvalue and
+  compound assignment expressions and assignment/read combinations in
+  unsequenced operator operands or function arguments remain rejected. One
+  combination is accepted: beside
   a chain of simple assignments `a = b = value`, the other operand may read
   named scalar locals other than the assigned ones, and nothing else (no
   load through a pointer and no call), so it cannot read or write an

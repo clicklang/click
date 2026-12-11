@@ -11461,7 +11461,7 @@ fn c_assignment_expression_preserves_unsequenced_call_read_rejection() {
 }
 
 #[test]
-fn c_assignment_expression_rejects_unlowerable_lvalue_and_short_circuit_shapes() {
+fn c_assignment_expression_rejects_unlowerable_lvalues_and_unsequenced_arguments() {
     let memory_error = syntax::parse_function(
         r#"
         int32 memory_target(int32 *p) {
@@ -11469,24 +11469,10 @@ fn c_assignment_expression_rejects_unlowerable_lvalue_and_short_circuit_shapes()
         }
         "#,
     )
-    .expect_err("memory-lvalue assignment expressions are outside the supported slice");
+    .expect_err("dereference assignment expressions are outside the supported slice");
     assert_eq!(
         memory_error.message(),
-        "assignment expressions currently require a simple scalar variable target"
-    );
-
-    let lazy_error = syntax::parse_function(
-        r#"
-        int32 lazy_assignment(int32 enabled) {
-            int32 value = 0;
-            return enabled && (value = 1);
-        }
-        "#,
-    )
-    .expect_err("the current lowering cannot hoist an assignment from a lazy right operand");
-    assert_eq!(
-        lazy_error.message(),
-        "assignment expressions in the short-circuit right operand are not supported"
+        "assignment expressions require a supported scalar variable or struct field target"
     );
 
     let argument_error = syntax::parse_functions(

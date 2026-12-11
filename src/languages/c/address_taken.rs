@@ -19,7 +19,9 @@
 
 use std::collections::BTreeSet;
 
-use super::syntax::{CExpression, CStatement, CSwitchCase, ImportedFunction, InterfaceType};
+use super::syntax::{
+    CAssignmentTarget, CExpression, CStatement, CSwitchCase, ImportedFunction, InterfaceType,
+};
 
 mod lowered;
 
@@ -250,7 +252,10 @@ pub(super) fn mentioned_names(
 ) {
     match expression {
         CExpression::Variable(name)
-        | CExpression::Assignment { name, .. }
+        | CExpression::Assignment {
+            target: CAssignmentTarget::Variable(name),
+            ..
+        }
         | CExpression::ScalarUpdate { name, .. } => {
             names.insert(name.clone());
         }
@@ -328,7 +333,10 @@ pub(crate) fn child_expressions<'a>(
             expressions.push(function);
             expressions.extend(arguments.iter());
         }
-        CExpression::Assignment { value, .. } => expressions.push(value),
+        CExpression::Assignment { target, value, .. } => {
+            expressions.extend(target.pointer());
+            expressions.push(value);
+        }
         CExpression::StatementExpression { body, value, .. } => {
             statements.push(body);
             expressions.push(value);
