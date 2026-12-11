@@ -2839,12 +2839,13 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     context.resource_values = declarations.resource_values;
     context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
-    // A proof local bound to a captured value shadows the program's name.
+    // A proof local bound to a captured value shadows older bindings of any sort.
     for (name, value) in declarations.local_values.iter() {
         context.values.insert(name.clone(), value.clone());
         context.slice_bindings.remove(name);
         context.array_refs.remove(name);
         context.algebraic_values.remove(name);
+        context.integer_values.remove(name);
     }
     context.proof_local_values = declarations.local_values;
     // Reserve captured values referenced by this proposition, including native
@@ -2888,7 +2889,8 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
                 );
             }
         }
-        if let Some(crate::kernel::SpecIntegerExpression::Term(term)) = integer_values.get(&name)
+        if let Some(crate::kernel::SpecIntegerExpression::Term(term)) =
+            context.integer_values.get(&name)
             && let Some(variable) = max_spec_integer_expression_variable(
                 &crate::kernel::SpecIntegerExpression::Term(term.clone()),
                 lowerer.quantifier_producer,
