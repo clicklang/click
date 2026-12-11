@@ -8464,7 +8464,18 @@ fn spelled_declared_type(
             spelled_declared_type(expression, parameter_binding, state)
         }
         SyntaxTerm::ProgramBinding(name) => named(name.as_str().into()),
-        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => named(name.clone()),
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
+            let lexical_type = PROOF_BINDER_VALUES.with(|slot| {
+                let slot = slot.borrow();
+                let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) =
+                    slot.get(name)?
+                else {
+                    return None;
+                };
+                Some(value.program_type())
+            });
+            lexical_type.or_else(|| named(name.clone()))
+        }
         _ => None,
     }
 }

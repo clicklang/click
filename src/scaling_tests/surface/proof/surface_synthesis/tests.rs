@@ -30,17 +30,25 @@ fn folded_constructor_raising_uses_one_live_field_lookup() {
         unreachable!("constructor type");
     };
     let identity = InstanceId::from_variable(Variable(700_000));
-    let cell = |identity, root| {
+    let cell = |identity, root, generation| {
         ResourceInstance::new_with_resource_arguments(
             identity,
             "cell".into(),
             vec![].into(),
-            ResourceFieldSchema::new(vec![(
-                "model".into(),
-                ResourceFieldType::Algebraic(ty.clone()),
-            )])
+            ResourceFieldSchema::new(vec![
+                ("model".into(), ResourceFieldType::Algebraic(ty.clone())),
+                (
+                    "generation".into(),
+                    ResourceFieldType::Program(ProgramType::Int32),
+                ),
+            ])
             .unwrap(),
-            ResourceFieldValues::from_stored([StoredResourceField::Algebraic(root)]),
+            ResourceFieldValues::from_stored([
+                StoredResourceField::Algebraic(root),
+                StoredResourceField::from_minted(AlgebraicValue::Program(crate::kernel::int32(
+                    generation,
+                ))),
+            ]),
             vec![],
         )
         .unwrap()
@@ -51,22 +59,35 @@ fn folded_constructor_raising_uses_one_live_field_lookup() {
     let work = [4u64, 16, 64, 256].map(|count| {
         let mut points = RecordedStates::new();
         points.bind_scope_name("c", identity, "cell");
-        let target_cell = cell(identity, target.clone());
+        let target_cell = cell(identity, target.clone(), 0);
         let mut state = ExecutionState::new().with_resource_context(resources(target_cell.clone()));
         state.record_folded_constructor(&target_cell, 0, "model");
         for index in 0..count {
             let other = InstanceId::from_variable(Variable(710_000 + index));
             points.bind_scope_name(&format!("other_{index}"), other, "cell");
-            state.record_folded_constructor(&cell(other, constructor(720_000 + index)), 0, "model");
+            state.record_folded_constructor(
+                &cell(other, constructor(720_000 + index), 0),
+                0,
+                "model",
+            );
         }
         let _points = SynthesisRecordedPointsScope::enter(&points);
         let (raised, work) = crate::instrumentation::measure_deterministic_work(|| {
             raise_folded_constructor_field(&target, &state)
         });
         assert!(matches!(raised, Some(SyntaxTerm::ResourceField(field)) if field.owner == "c"));
-        let replaced = state.with_resource_context(resources(cell(identity, constructor(700_002))));
+        let updated =
+            state
+                .clone()
+                .with_resource_context(resources(cell(identity, target.clone(), 1)));
+        let (raised, updated_work) = crate::instrumentation::measure_deterministic_work(|| {
+            raise_folded_constructor_field(&target, &updated)
+        });
+        assert!(matches!(raised, Some(SyntaxTerm::ResourceField(field)) if field.owner == "c"));
+        let replaced =
+            state.with_resource_context(resources(cell(identity, constructor(700_002), 0)));
         assert!(raise_folded_constructor_field(&target, &replaced).is_none());
-        work
+        (work, updated_work)
     });
     assert!(work.iter().all(|units| *units == work[0]), "{work:?}");
 }
