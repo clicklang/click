@@ -2234,6 +2234,32 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    fn an_array_index_can_name_the_contract_result() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/label-build-flags/label.click");
+        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let records = capture(|| {
+            crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["label_copy".to_owned()],
+            )
+            .unwrap();
+        });
+        let writes = records
+            .iter()
+            .map(|row| row.split('\t').collect::<Vec<_>>())
+            .filter(|row| row[4] == "have" && row[6].contains("dst[n]"))
+            .collect::<Vec<_>>();
+        assert!(
+            writes.iter().any(|row| row[7].contains("dst + result")),
+            "{writes:#?}"
+        );
+        assert!(writes.iter().all(|row| row[0] == "same"), "{writes:#?}");
+    }
+
+    #[test]
     fn a_raised_function_address_keeps_its_declared_signature() {
         let records = round_trip_records(
             "a_contract_function_address_has_its_declared_type.md",
@@ -2637,6 +2663,23 @@ pass
             records
                 .iter()
                 .any(|row| row[7].contains("load<int32>(at(function.exit, result))")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_rewritten_predicate_argument_keeps_its_declared_signedness() {
+        let records = round_trip_records(
+            "c_named_contract_refinement_unfolds_old_current_predicate.md",
+            include_str!(
+                "../../../mdtests/c_named_contract_refinement_unfolds_old_current_predicate.md"
+            ),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[2] == "predicate" && row[4] == "rewrite"),
             "{records:#?}"
         );
         assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");

@@ -5019,7 +5019,7 @@ impl<'a> TermRewrite<'a> {
                 name: name.clone(),
                 arguments: arguments
                     .iter()
-                    .map(|argument| self.term(argument))
+                    .map(|argument| self.rewrite_predicate_argument(argument))
                     .collect(),
             },
             // Binder-bearing and compound propositions require their own explicit
@@ -5039,6 +5039,29 @@ impl<'a> TermRewrite<'a> {
             }
         }
     }
+
+    fn rewrite_predicate_argument(&mut self, argument: &Term) -> Term {
+        let rewritten = self.term(argument);
+        if let Term::ProgramValue(value) = &rewritten
+            && let Some((destination, MachineOperandView::Shared(root))) = value.value().machine()
+            && let KernelTermNode::MachineBinary { format: source, .. } = root.node()
+            && matches!(
+                (*source, destination),
+                (MachineIntegerType::UInt32, MachineIntegerType::Int32)
+                    | (MachineIntegerType::Int32, MachineIntegerType::UInt32)
+            )
+            && &rewritten != argument
+        {
+            // A word substitution can change the operation's signedness while
+            // the predicate parameter still reads the bits in its declared type.
+            // Retain the conversion applied when that argument is written again.
+            let operand = root.with_machine_observation_type(*source);
+            let cast = operand.checking_machine_cast_preserving_sign_pairs(*source, destination);
+            return Term::ProgramValue(ExecutionValue::Shared(cast).into());
+        }
+        rewritten
+    }
+
     fn visit(&mut self) {
         if self.integer_variables.is_some()
             || self.typed_variables.is_some()
