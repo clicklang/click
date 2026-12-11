@@ -8463,8 +8463,9 @@ fn raise_kernel_term_dispatch(
             }
             let mut expression = recurse(operand)?;
             if *encoding == MachineCastSpelling::UInt64FromInt64
-                && spelled_declared_type(&expression, parameter_binding, state)
+                && (spelled_declared_type(&expression, parameter_binding, state)
                     == Some(ProgramType::UInt64)
+                    || unsigned_pointer_difference(MachineOperandView::Shared(operand)))
             {
                 expression = synthesize_observation_operand(expression, ProgramType::Int64)?;
             }
@@ -8672,6 +8673,16 @@ enum WideOperandSign {
     Signed,
 }
 
+/// A pointer difference retains its unsigned address subtraction underneath
+/// the signed `ptrdiff_t` observation.
+fn unsigned_pointer_difference(operand: MachineOperandView<'_>) -> bool {
+    matches!(
+        operand.binary(),
+        Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, parts))
+            if parts.into_iter().all(|part| part.integer_address().is_some())
+    )
+}
+
 fn wide_operand_sign(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
@@ -8689,6 +8700,11 @@ fn wide_operand_sign(
             }
         }
         OldMachineTerm::IntegerAddress(..) => WideOperandSign::Either,
+        cast_term!(UInt64FromInt64, difference)
+            if unsigned_pointer_difference(MachineOperandView::Old(difference)) =>
+        {
+            WideOperandSign::Unsigned
+        }
         // An operation the source wrote at `uint64` (`word | 1u64`,
         // `address(p) + tag`): its spelling is that unsigned operation.
         OldMachineTerm::RetainedBinary {
@@ -8915,6 +8931,17 @@ fn synthesize_unsigned_wide_operand(
         }
         OldMachineTerm::IntegerAddress(..) => {
             synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
+        }
+        cast_term!(UInt64FromInt64, difference)
+            if unsigned_pointer_difference(MachineOperandView::Old(difference)) =>
+        {
+            raise_kernel_term(
+                &crate::kernel::KernelTermImport::default()
+                    .machine(MachineIntegerType::UInt64, term),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
         }
         // The operation at its written `uint64` format, as the source wrote it.
         OldMachineTerm::RetainedBinary {

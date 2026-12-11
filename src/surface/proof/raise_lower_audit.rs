@@ -2240,6 +2240,12 @@ void caller(struct node* child, int32* slot) {
                 "c_pointer_distance_wide_index.md",
                 include_str!("../../../mdtests/c_pointer_distance_wide_index.md"),
             ),
+            (
+                "a_raised_size_t_pointer_difference_lowers_to_the_stored_value.md",
+                include_str!(
+                    "../../../mdtests/a_raised_size_t_pointer_difference_lowers_to_the_stored_value.md"
+                ),
+            ),
         ] {
             let records = round_trip_records(name, fixture);
             assert!(!records.is_empty(), "{name}");
