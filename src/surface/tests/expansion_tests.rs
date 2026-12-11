@@ -14009,6 +14009,31 @@ fn computed_sequence_negations_expand_to_known() {
 }
 
 #[test]
+fn bare_unsigned_conditional_divisors_expand_checked_only() {
+    let (source, sources) = mdtest_sources("mdtests/unsigned_conditional_divisors.md");
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    for declaration in [
+        "uint32 divide32(uint32 n, uint32 d) { ‸ensures true;",
+        "uint64 divide64(uint64 n, uint64 d) { ‸ensures true;",
+        "uint32 remain32(uint32 n, uint32 d) { ‸ensures true;",
+    ] {
+        let claim = crate::surface::claim_labels::claim(&source, &sources, declaration);
+        let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+        crate::surface::check_audit_claim(
+            &crate::surface::claim_labels::claim_after_expansion(
+                &source, &expanded, &sources, &claim,
+            ),
+            true,
+            || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: unsigned remainder expansion and cold replay took 2.5s"]
 fn unsigned_remainder_dividend_bound_expands_to_known() {

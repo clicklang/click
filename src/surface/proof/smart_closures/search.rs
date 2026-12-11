@@ -3329,6 +3329,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_solve_closure_strategies");
         let mut scope = attempt::search_scope("solve closure");
+        if let Some(proof) = Self::try_conditional_disequality_cases(search_input) {
+            scope.succeed();
+            return Ok(Some(proof));
+        }
         // Prefer the whole `close()` closure, including computation, before
         // decomposing the goal or searching for another derivation.
         if !direct_logical_missed
@@ -6830,6 +6834,49 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         Self::try_local_checked_closure(search_input, Some(premises))
             .ok()
             .flatten()
+    }
+
+    /// Split only the written outer conditional. Each arm rewrites through
+    /// its guard and must close using the checked facts at that arm.
+    fn try_conditional_disequality_cases(input: &Proof<'a>) -> Option<Proof<'a>> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_conditional_disequality_cases");
+        let SyntaxProposition::Comparison {
+            left,
+            operator: ComparisonOperator::NotEqual,
+            right,
+        } = input.surface_goal()?
+        else {
+            return None;
+        };
+        let guard = match (left, right) {
+            (SyntaxTerm::If { .. }, SyntaxTerm::If { .. }) => return None,
+            (SyntaxTerm::If { condition, .. }, _) | (_, SyntaxTerm::If { condition, .. }) => {
+                condition.as_ref()
+            }
+            _ => return None,
+        };
+        if input.facts().contains(input.goal()?) {
+            return None;
+        }
+        let (mut proof, split, ids) = input.split_focused_if(guard.clone()).ok()?;
+        let marker = proof.checkpoint();
+        let negation = SyntaxProposition::Not(Box::new(guard.clone()));
+        for (id, guard) in ids.into_iter().zip([guard, &negation]) {
+            let arm = proof.focus_branch(id).ok()?;
+            let guard = arm
+                .cite_premise(guard.clone(), "conditional comparison guard")
+                .ok()?;
+            let (rewritten, _) = Self::rewrite_conditional_arms_using(&arm, &[guard]).ok()??;
+            proof = if rewritten.focused_discharged() {
+                rewritten
+            } else {
+                rewritten.driver().apply_step(ProofStep::CloseByFact).ok()?
+            };
+        }
+        proof
+            .join_focused_if(&marker, split, ids, guard.clone())
+            .ok()
     }
 
     /// Establish the first outcome conditional's written guard when its
