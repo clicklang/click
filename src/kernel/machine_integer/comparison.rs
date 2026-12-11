@@ -1027,6 +1027,38 @@ fn comparison_atoms(
     (operands, atoms)
 }
 
+/// A C promotion of a narrow variable, or a signedness cast of a word
+/// variable: a comparison atom whose bound source replay files.
+pub(in crate::kernel) fn is_promotion_atom(root: &KernelTerm) -> bool {
+    let KernelTermNode::MachineCast {
+        encoding: crate::kernel::MachineCastSpelling::Generic,
+        source,
+        destination,
+        operand,
+    } = root.node()
+    else {
+        return false;
+    };
+    let sign_cast = crate::kernel::is_sign_cast32(*source, *destination);
+    if !sign_cast && !crate::kernel::is_narrow_widening32(*source, *destination) {
+        return false;
+    }
+    match operand.node() {
+        KernelTermNode::Variable(_) => true,
+        KernelTermNode::MachineCast {
+            encoding: crate::kernel::MachineCastSpelling::UInt32From64,
+            operand,
+            ..
+        } => {
+            sign_cast
+                && crate::kernel::MachineOperandView::Shared(operand)
+                    .variable()
+                    .is_some()
+        }
+        _ => false,
+    }
+}
+
 fn observation_comparison(
     format: MachineIntegerType,
     relation: crate::kernel::CompareRelation,
