@@ -265,8 +265,12 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have rb_old->__rb_parent_color == address(parent) + (rb_old->__rb_parent_color & 1) by { close(); }
                                         have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
                                             have old(rb_old->__rb_parent_color) == at(before_rotate, rb_old->__rb_parent_color) by { close(); }
-                                            rewrite(rb_old->__rb_parent_color, old(rb_old->__rb_parent_color));
-                                            rewrite(old(rb_old->__rb_parent_color), at(before_rotate, rb_old->__rb_parent_color));
+                                            have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) ==
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                                            rewrite(
+                                                ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)),
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)))
+                                            );
                                             close();
                                         }
                                         have metadata.value == 1 by { close(); }
@@ -491,8 +495,12 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have rb_old->__rb_parent_color == address(parent) + (rb_old->__rb_parent_color & 1) by { close(); }
                                         have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
                                             have old(rb_old->__rb_parent_color) == at(before_rotate, rb_old->__rb_parent_color) by { close(); }
-                                            rewrite(rb_old->__rb_parent_color, old(rb_old->__rb_parent_color));
-                                            rewrite(old(rb_old->__rb_parent_color), at(before_rotate, rb_old->__rb_parent_color));
+                                            have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) ==
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                                            rewrite(
+                                                ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)),
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)))
+                                            );
                                             close();
                                         }
                                         have metadata.value == 1 + rv by { close(); }
@@ -728,8 +736,12 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have rb_old->__rb_parent_color == address(parent) + (rb_old->__rb_parent_color & 1) by { close(); }
                                         have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
                                             have old(rb_old->__rb_parent_color) == at(before_rotate, rb_old->__rb_parent_color) by { close(); }
-                                            rewrite(rb_old->__rb_parent_color, old(rb_old->__rb_parent_color));
-                                            rewrite(old(rb_old->__rb_parent_color), at(before_rotate, rb_old->__rb_parent_color));
+                                            have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) ==
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                                            rewrite(
+                                                ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)),
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)))
+                                            );
                                             close();
                                         }
                                         have metadata.value == 1 + lv by { close(); }
@@ -1003,8 +1015,12 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have rb_old->__rb_parent_color == address(parent) + (rb_old->__rb_parent_color & 1) by { close(); }
                                         have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
                                             have old(rb_old->__rb_parent_color) == at(before_rotate, rb_old->__rb_parent_color) by { close(); }
-                                            rewrite(rb_old->__rb_parent_color, old(rb_old->__rb_parent_color));
-                                            rewrite(old(rb_old->__rb_parent_color), at(before_rotate, rb_old->__rb_parent_color));
+                                            have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) ==
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                                            rewrite(
+                                                ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)),
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)))
+                                            );
                                             close();
                                         }
                                         have metadata.value == 1 + lv + rv by { close(); }
@@ -1340,8 +1356,12 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have rb_old->__rb_parent_color == address(parent) + (rb_old->__rb_parent_color & 1) by { close(); }
                                         have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
                                             have old(rb_old->__rb_parent_color) == at(before_rotate, rb_old->__rb_parent_color) by { close(); }
-                                            rewrite(rb_old->__rb_parent_color, old(rb_old->__rb_parent_color));
-                                            rewrite(old(rb_old->__rb_parent_color), at(before_rotate, rb_old->__rb_parent_color));
+                                            have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) ==
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                                            rewrite(
+                                                ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)),
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)))
+                                            );
                                             close();
                                         }
                                         have metadata.value == 1 by { close(); }
@@ -1566,8 +1586,12 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have rb_old->__rb_parent_color == address(parent) + (rb_old->__rb_parent_color & 1) by { close(); }
                                         have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
                                             have old(rb_old->__rb_parent_color) == at(before_rotate, rb_old->__rb_parent_color) by { close(); }
-                                            rewrite(rb_old->__rb_parent_color, old(rb_old->__rb_parent_color));
-                                            rewrite(old(rb_old->__rb_parent_color), at(before_rotate, rb_old->__rb_parent_color));
+                                            have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) ==
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                                            rewrite(
+                                                ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)),
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)))
+                                            );
                                             close();
                                         }
                                         have metadata.value == 1 + rv by { close(); }
@@ -1803,8 +1827,12 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have rb_old->__rb_parent_color == address(parent) + (rb_old->__rb_parent_color & 1) by { close(); }
                                         have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
                                             have old(rb_old->__rb_parent_color) == at(before_rotate, rb_old->__rb_parent_color) by { close(); }
-                                            rewrite(rb_old->__rb_parent_color, old(rb_old->__rb_parent_color));
-                                            rewrite(old(rb_old->__rb_parent_color), at(before_rotate, rb_old->__rb_parent_color));
+                                            have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) ==
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                                            rewrite(
+                                                ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)),
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)))
+                                            );
                                             close();
                                         }
                                         have metadata.value == 1 + lv by { close(); }
@@ -2078,8 +2106,12 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have rb_old->__rb_parent_color == address(parent) + (rb_old->__rb_parent_color & 1) by { close(); }
                                         have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) == parent by {
                                             have old(rb_old->__rb_parent_color) == at(before_rotate, rb_old->__rb_parent_color) by { close(); }
-                                            rewrite(rb_old->__rb_parent_color, old(rb_old->__rb_parent_color));
-                                            rewrite(old(rb_old->__rb_parent_color), at(before_rotate, rb_old->__rb_parent_color));
+                                            have ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)) ==
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                                            rewrite(
+                                                ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)),
+                                                at(before_rotate, ((rb_old->__rb_parent_color & ~3) as (struct rb_node *)))
+                                            );
                                             close();
                                         }
                                         have metadata.value == 1 + lv + rv by { close(); }
