@@ -89,8 +89,6 @@ pub(in crate::surface) struct OpenObligationProbe {
     pub(in crate::surface) refusals: Vec<ClickError>,
     /// A lowering refusal which has no requirement for the planner to prove.
     pub(in crate::surface) terminal_lowering_refusal: Option<ClickError>,
-    /// A recorded call proof must use the written bounds of its write effects.
-    pub(in crate::surface::proof) call_needs_written_separation: bool,
     collect_step_requirements: bool,
     collect_written_statement_domains: bool,
 }
@@ -647,20 +645,6 @@ pub(in crate::surface) fn certified_statement_transitions(
         context,
         &executed_under,
     )?;
-    OPEN_OBLIGATION_PROBE.with(|slot| {
-        if let Some(probe) = slot.borrow_mut().as_mut()
-            && probe.collect_step_requirements
-            && !probe.collect_written_statement_domains
-            && !probe.recorded.is_empty()
-            && !probe.call_needs_written_separation
-            && state
-                .borrow_ledger()
-                .is_some_and(|ledger| ledger.has_active_memory_borrows())
-            && statement_contains_call(statement)
-        {
-            probe.call_needs_written_separation = true;
-        }
-    });
     Ok((transitions, loop_rule))
 }
 

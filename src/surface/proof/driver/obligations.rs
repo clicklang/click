@@ -462,9 +462,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 recorded.refusals[0].clone(),
             )?);
         }
-        // A call can use projected byte ranges on its bare fast path.
-        // Certificates have to prove the same separation as a written step.
-        let (probe, recorded) = if recorded.call_needs_written_separation {
+        // When the fast check needs a proof, prepare the same obligations
+        // a written step proof will check during expansion replay.
+        let (probe, recorded) = if !is_switch
+            && matches!(
+                step,
+                ProofStep::Step
+                    | ProofStep::StepBind(_)
+                    | ProofStep::StepContract(_)
+                    | ProofStep::StepCall(_)
+            ) {
             let (probe, recorded) = driver_proof.prepare_written_step(&step);
             probe.as_ref().map_err(Clone::clone)?;
             (probe, recorded)

@@ -1006,6 +1006,9 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_local_checked_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_typed_atomic_solve_from_selected_premises	try_local_checked_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	try_prove_outcome_conditional_guard	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_conditional_disequality_cases	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_conditional_disequality_cases	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_conditional_disequality_cases	rewrite_conditional_arms_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_prove_outcome_conditional_guard	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_prove_outcome_conditional_guard	try_solve_closure	1
 src/surface/proof/driver/scripts.rs	driver	ProofScope::check_join_interface	driver	1
