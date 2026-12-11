@@ -1155,6 +1155,44 @@ impl SelectedFacts<'_> {
         proposition: &Proposition,
         extended_rules: bool,
     ) -> (Option<AtomicPropositionDerivationEvidence>, u64) {
+        self.atomic_derivation_with_id(proposition, extended_rules, true)
+    }
+
+    /// Whether this ambient context certainly cannot prove `proposition` by
+    /// the retained atomic route, for a search that rejects a candidate
+    /// before selecting its premises. The route runs as it does over
+    /// selected premises, except that its last step answers a condition by
+    /// exact lookup instead of reading every stated fact
+    /// ([`Self::proves_atomic_from_premises`]), so facts unconnected to the
+    /// goal cost nothing. A rejection is not memoized: the premise route
+    /// may still prove what the lookup does not.
+    pub(crate) fn ambient_atomic_derivation_rejects(
+        &self,
+        proposition: &Proposition,
+        extended_rules: bool,
+    ) -> bool {
+        self.atomic_derivation_with_id(proposition, extended_rules, false)
+            .0
+            .is_none()
+    }
+
+    /// The last step of the retained atomic route: over selected premises,
+    /// a condition may follow from any stated fact; over an ambient
+    /// context, by exact lookup only.
+    fn stated_atomic(&self, proposition: &Proposition, read_premises: bool) -> bool {
+        if read_premises {
+            self.proves_atomic_from_premises(proposition)
+        } else {
+            self.proves_atomic_without_search(proposition)
+        }
+    }
+
+    fn atomic_derivation_with_id(
+        &self,
+        proposition: &Proposition,
+        extended_rules: bool,
+        read_premises: bool,
+    ) -> (Option<AtomicPropositionDerivationEvidence>, u64) {
         let domain = crate::kernel::machine_integer::definedness::range_domain_query(proposition)
             .filter(|query| query.format == MachineIntegerType::Int32);
         let id_scope = PureFactContextIdScope::enter(self);
@@ -1818,14 +1856,16 @@ impl SelectedFacts<'_> {
                             }
                             _ => self.prop_facts.contains(proposition),
                         },
-                        _ => self.proves_atomic_from_premises(proposition),
+                        _ => self.stated_atomic(proposition, read_premises),
                     }
                 } else {
-                    self.proves_atomic_from_premises(proposition)
+                    self.stated_atomic(proposition, read_premises)
                 };
                 proved.then_some(AtomicPropositionDerivationEvidence::Legacy)
             });
-        if result.is_some() || INCOMPLETE_REASONING_EPOCH.with(Cell::get) == epoch_before {
+        if result.is_some()
+            || read_premises && INCOMPLETE_REASONING_EPOCH.with(Cell::get) == epoch_before
+        {
             remember_atomic_derivation(premises_id, extended_rules, proposition, &result);
         }
         (result, premises_id)

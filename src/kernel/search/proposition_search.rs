@@ -704,8 +704,9 @@ impl super::ProofSearch<PureFactContext> {
         let mut condition_sources = Vec::new();
         // Speculative equality rewrites often leave an unprovable Integer or
         // machine equality. Query the existing indexes before rebuilding the
-        // facts connected through its operands. A positive answer still needs
-        // the ordinary selected-premise derivation below.
+        // facts connected through its operands; the ambient query reads no
+        // fact unconnected to the goal. A positive answer still needs the
+        // ordinary selected-premise derivation below.
         let is_equality_comparison = matches!(
             proposition.written_integer_comparison().as_ref(),
             Some((crate::kernel::IntegerComparisonOperator::Equal, _, _))
@@ -716,9 +717,7 @@ impl super::ProofSearch<PureFactContext> {
         if !exclude_exact_goal
             && is_equality_comparison
             && crate::kernel::SelectedFacts::for_search(context, SearchPermission::new())
-                .proves_atomic_for_derivation_with_id(proposition, extended_rules)
-                .0
-                .is_none()
+                .ambient_atomic_derivation_rejects(proposition, extended_rules)
         {
             return None;
         }
@@ -962,9 +961,7 @@ impl super::ProofSearch<PureFactContext> {
                             CompareRelation::Equal, _)))
                 })
                 && crate::kernel::SelectedFacts::for_search(context, SearchPermission::new())
-                    .proves_atomic_for_derivation_with_id(proposition, extended_rules)
-                    .0
-                    .is_none()
+                    .ambient_atomic_derivation_rejects(proposition, extended_rules)
             {
                 return None;
             }
