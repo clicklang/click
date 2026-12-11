@@ -563,8 +563,8 @@ fn rewrite_with_admitted_equality(
     exact
 }
 
-/// A residue equality has one comparison format. If it came from two
-/// different interpretations of 32-bit words, keep the replacement's
+/// A residue equality has one comparison format. When one side was a
+/// literal or a differently interpreted word, keep the replacement's
 /// original format so it can be converted at the destination expression.
 fn mixed_word_replacement_format(
     equality: &Proposition,
@@ -574,11 +574,16 @@ fn mixed_word_replacement_format(
         return None;
     }
     let (_, [left, right], _) = equality.written_integer_comparison()?;
-    let (IntegerTerm::Machine(left), IntegerTerm::Machine(right)) = (left.as_ref(), right.as_ref())
-    else {
+    let IntegerTerm::Machine(right) = right.as_ref() else {
         return None;
     };
-    crate::kernel::is_sign_cast32(left.ty(), right.ty()).then_some(right.ty())
+    match left.as_ref() {
+        IntegerTerm::Constant(_) if right.ty() == MachineIntegerType::Int32 => Some(right.ty()),
+        IntegerTerm::Machine(left) if crate::kernel::is_sign_cast32(left.ty(), right.ty()) => {
+            Some(right.ty())
+        }
+        _ => None,
+    }
 }
 
 /// The native comparison an Integer comparison of two computed observations

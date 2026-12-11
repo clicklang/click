@@ -1920,6 +1920,45 @@ void increment(uint32* p, int32 done) {
     }
 
     #[test]
+    fn rewriting_a_word_literal_to_a_signed_sum_preserves_the_cast() {
+        let records = round_trip_records(
+            "signed_sum_rewrite.md",
+            r#"
+```c filename=increment.c
+void increment(uint32 *p, int32 done, int32 slack) { *p = *p + 2u; }
+```
+```click
+verifying "increment.c";
+void increment(uint32* p, int32 done, int32 slack) {
+    owns *p;
+    requires to_integer(*p) == to_integer(done);
+    requires to_integer(done + slack) == 2;
+    requires 0 <= done;
+    requires done <= 1;
+    requires 1 <= slack;
+    requires slack <= 2;
+    ensures to_integer(*p) == to_integer(done + 1);
+} by {
+    step_until(function.exit);
+    have to_integer(old(*p) + 2u32) == to_integer(done + 1) by {
+        rewrite(to_integer(2u32), to_integer(done + slack));
+        close();
+    }
+}
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[4] == "rewrite"
+                    && row[7].contains("(done + slack) as uint32")
+            }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn discarded_memcpy_result_keeps_the_destination_byte_view() {
         let records = raised_round_trips(
             "memcpy_character_view.md",
