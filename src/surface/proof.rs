@@ -304,6 +304,10 @@ mod certificate_tests {
                 coordinates.extend(linear_tactic_coordinates(continuation));
                 coordinates
             }
+            // Switch arms are built only after resolving the C switch at the frontier.
+            InternalProofNode::SwitchBranch { continuation, .. } => {
+                linear_tactic_coordinates(continuation)
+            }
             InternalProofNode::Done => Vec::new(),
             InternalProofNode::Linear {
                 tactics,
