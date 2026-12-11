@@ -177,14 +177,27 @@ fn shared_goal_machine_comparison(
     condition: &StoredConditionTerm,
     [from, to]: [MachineOperandView<'_>; 2],
 ) -> Option<Result<StoredConditionTerm, AtomicRewriteRefusal>> {
-    let (format, relation, [left, right]) = condition.producer_view().comparison()?;
-    let (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) = (left, right)
-    else {
-        return None;
-    };
+    let (format, relation, operands) = condition.producer_view().comparison()?;
     if format.format().bits() == 64 && relation == CompareRelation::Equal {
         return None;
     }
+    // A stored old-tree operand enters the shared walker through its
+    // written import. An algebraic match keeps its native rewrite.
+    if operands.iter().any(|operand| {
+        matches!(
+            operand,
+            MachineOperandView::Old(OldMachineTerm::AlgebraicMatch { .. })
+        )
+    }) {
+        return None;
+    }
+    let [left, right] = operands.map(|operand| match operand {
+        MachineOperandView::Shared(root) => std::borrow::Cow::Borrowed(root),
+        MachineOperandView::Old(_) => {
+            std::borrow::Cow::Owned(KernelTerm::written_machine_operand_view(format, operand))
+        }
+    });
+    let (left, right) = (left.as_ref(), right.as_ref());
     let leaf = written_leaf_rewrite(from, to);
     let (Some(mut new_left), Some(mut new_right)) = (
         shared::rewrite(left, from, to, &leaf),
@@ -194,6 +207,14 @@ fn shared_goal_machine_comparison(
             "`rewrite` cannot substitute this native equality in the selected condition".into(),
         ));
     };
+    // An imported operand the substitution left alone keeps the goal as
+    // written, so an absent equality is still reported absent.
+    let imported = operands
+        .iter()
+        .any(|operand| matches!(operand, MachineOperandView::Old(_)));
+    if imported && &new_left == left && &new_right == right {
+        return Some(Ok(condition.clone()));
+    }
     let narrow = matches!(
         format,
         MachineIntegerType::Int32 | MachineIntegerType::UInt32
