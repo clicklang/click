@@ -6034,7 +6034,7 @@ fn written_call_write_guard(
     let Ok([path]) = <[_; 1]>::try_from(paths) else {
         return Ok(None);
     };
-    Ok(path.obligations.is_empty().then_some(path.proposition))
+    Ok((path.obligations.is_empty() && path.facts.is_empty()).then_some(path.proposition))
 }
 
 fn call_borrow_requirement(
