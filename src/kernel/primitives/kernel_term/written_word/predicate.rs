@@ -202,6 +202,23 @@ impl<'a> PredicateWord<'a> {
     }
 }
 
+impl PredicateWord<'_> {
+    /// Whether comparing these two words reaches the `Root` fallback that
+    /// exports a typed root: neither exact keys nor promotion ranks decide.
+    #[cfg(feature = "omt-census")]
+    pub(in crate::kernel) fn compares_by_export(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Root(left), Self::Root(right)) if left == right => false,
+            (Self::Root(root), word) | (word, Self::Root(root)) => {
+                !(Self::Root(root).exact_written_key().is_some()
+                    && word.exact_written_key().is_some())
+                    && Self::promotion_rank_order(root, word).is_none()
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Ord for PredicateWord<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
         match (*self, *other) {
