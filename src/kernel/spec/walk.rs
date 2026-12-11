@@ -132,6 +132,10 @@ impl<'a> SpecNode<'a> {
                     visit(N::Expression(data));
                     visit(N::Expression(count));
                 }
+                SpecExpression::PointerWithAddress { pointer, address } => {
+                    visit(N::Expression(pointer));
+                    visit(N::Expression(address));
+                }
                 SpecExpression::If {
                     condition,
                     then_branch,

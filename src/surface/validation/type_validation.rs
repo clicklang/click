@@ -5852,11 +5852,12 @@ fn validate_contract_expression_calls(
             "the method `{method}` was not resolved by its receiver's type"
         ))),
         SyntaxTerm::Call { name, arguments } => {
-            let builtin_arity = if is_integer_truncation(name) {
-                Some(2)
-            } else {
-                (is_integer_conversion(name) || name == "to_nat").then_some(1)
-            };
+            let builtin_arity =
+                if is_integer_truncation(name) || name == crate::surface::WITH_ADDRESS {
+                    Some(2)
+                } else {
+                    (is_integer_conversion(name) || name == "to_nat").then_some(1)
+                };
             let Some(arity) = builtin_arity.as_ref().or_else(|| click_functions.get(name)) else {
                 return Err(ClickError::new(format!(
                     "unknown function `{name}` in {context}{}",
