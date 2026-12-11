@@ -1064,6 +1064,23 @@ void inspect(struct cell *slot, struct cell *replacement) {
     }
 
     #[test]
+    fn an_initialized_range_keeps_its_signed_bound_comparison() {
+        let records = round_trip_records(
+            "an_extern_allocator_states_a_bounded_64_bit_size_as_int32.md",
+            include_str!(
+                "../../../mdtests/an_extern_allocator_states_a_bounded_64_bit_size_as_int32.md"
+            ),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[2] == "forall/implies/MemoryReadDefined" && row[4] == "step"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_call_reads_through_a_forward_declared_record_pointer() {
         let records = round_trip_records(
             "forward_declared_record_pointer.md",

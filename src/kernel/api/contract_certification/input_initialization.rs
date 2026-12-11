@@ -88,7 +88,9 @@ pub(in crate::kernel) fn initialized_scalar_range_fact(
     let (lo, hi) = range.retained_bounds();
     let condition = |relation, operands| {
         Proposition::condition_is(
-            crate::kernel::machine_integer::comparison::condition_for_operand_views(
+            // The bounds are encoded at the range's index type. Keep the
+            // comparison that a proof writes at that type for computed bounds.
+            crate::kernel::machine_integer::comparison::logical_condition_for_operand_views(
                 format, relation, operands,
             ),
             true,
