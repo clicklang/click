@@ -56,6 +56,7 @@ thread_local! {
     static STRUCTURAL_GOAL_SYNTHESIS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SYNTHESIS_QUALIFIED_SOURCES: std::cell::RefCell<Option<SurfacePropositionMap>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_ENTRY_STATE: std::cell::RefCell<Option<ExecutionState>> = const { std::cell::RefCell::new(None) };
+    static SYNTHESIS_RESULT_POINTER: std::cell::RefCell<Option<crate::kernel::Pointer>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_PROGRAM_FUNCTIONS: std::cell::RefCell<Option<ExecutionEnvironment>> = const { std::cell::RefCell::new(None) };
     /// A second reference state, named by its own recorded program point selector
     /// rather than by `old(...)`. A loop back edge needs this: the iteration
@@ -111,6 +112,42 @@ pub(in crate::surface::proof) fn with_structural_goal_synthesis<T>(f: impl FnOnc
     }
     let _restore = Restore(STRUCTURAL_GOAL_SYNTHESIS.with(|slot| slot.replace(true)));
     f()
+}
+
+pub(super) struct SynthesisResultPointerScope(Option<crate::kernel::Pointer>);
+
+impl SynthesisResultPointerScope {
+    pub(super) fn enter(pointer: Option<&crate::kernel::Pointer>) -> Self {
+        let pointer = pointer.filter(|pointer| !pointer.is_wide()).cloned();
+        Self(SYNTHESIS_RESULT_POINTER.with(|slot| slot.replace(pointer)))
+    }
+}
+
+impl Drop for SynthesisResultPointerScope {
+    fn drop(&mut self) {
+        SYNTHESIS_RESULT_POINTER.with(|slot| slot.replace(self.0.take()));
+    }
+}
+
+/// Name the exact function result even inside a resource viewed before the
+/// return. The inner selector makes the result independent of that view.
+fn function_result_pointer_name(
+    matches: impl FnOnce(&crate::kernel::Pointer) -> bool,
+) -> Option<SyntaxTerm> {
+    SYNTHESIS_RESULT_POINTER
+        .with(|slot| slot.borrow().as_ref().is_some_and(matches))
+        .then_some(())?;
+    let selector = ProgramPointSelector::from(ProgramPointRef {
+        region: CodeRegionRef::Function,
+        kind: ProgramPointKind::Exit,
+    });
+    // Lowering resolves `function.exit` from the completed path's frame.
+    Some(SyntaxTerm::At {
+        selector,
+        expression: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            "result".into(),
+        ))),
+    })
 }
 
 /// Runs `synthesize` with `names` as the written names of kernel quantifier
@@ -2870,11 +2907,21 @@ fn synthesize_zero_based_loadable_segment(
             },
         });
     }
-    if let Some(saved_base) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+    let saved_base = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
         let points = slot.as_ref()?;
         let region = points.call_result_naming_pointer(base)?;
         recorded_result_range_base(points, &region, base, width)
+    });
+    if let Some(saved_base) = saved_base.or_else(|| {
+        function_result_pointer_name(|pointer| {
+            pointer.address() == base
+                && pointer
+                    .program_type()
+                    .pointee_type()
+                    .map(ProgramType::byte_width)
+                    == Some(width)
+        })
     }) {
         return Some(SyntaxProposition::ResourceViewable {
             resource: ResourceSubject::SavedMemory {
@@ -7733,6 +7780,15 @@ fn raise_kernel_term_dispatch(
                 )?
             } else if let Some(address) = observation.written_address() {
                 raise_integer_address(&address, parameter_binding, state, bound_variables)?
+            } else if let Some(root) = observation.written_root()
+                && matches!(root.node(), Node::BoolCast { .. })
+            {
+                recurse(root)?
+            } else if let Some((destination, guard)) = observation
+                .written_root()
+                .and_then(|root| root.node().written_word_boolean_cast())
+            {
+                synthesize_observation_operand(recurse(guard.root()?)?, destination.program_type())?
             } else {
                 return None.or_declined(|| {
                     format!("observation {format:?}: not a retained call or address")
@@ -8700,6 +8756,13 @@ fn synthesize_resource_argument(
     {
         return Some(SyntaxTerm::ProgramExpression(binding));
     }
+    if let Some(pointer) = arguments.pointer(index)
+        && let Some(result) = function_result_pointer_name(|result| {
+            result.shared().same_source_payload(pointer.shared())
+        })
+    {
+        return Some(result);
+    }
     let written_argument = || {
         arguments.get(index).and_then(|argument| {
             synthesize_surface_resource_argument(
@@ -9195,6 +9258,39 @@ pub(super) fn synthesize_surface_resource_subject(
     }
     if let Some(subject) = prepared_parameter_memory(range) {
         return Some(subject);
+    }
+    if !range.has_wide_bounds() {
+        let (start, end) = range.bound_terms();
+        let width = range.element_width();
+        if let Some(base) = function_result_pointer_name(|result| {
+            result
+                .program_type()
+                .pointee_type()
+                .map(ProgramType::byte_width)
+                == Some(width)
+                && crate::kernel::MemoryRange::from_pointer_value(
+                    result,
+                    start.clone(),
+                    end.clone(),
+                    width,
+                ) == *range
+        }) {
+            return Some(ResourceSubject::SavedMemory {
+                base,
+                start: synthesize_surface_bitvector(
+                    start,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?,
+                end: Some(synthesize_surface_bitvector(
+                    end,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?),
+            });
+        }
     }
     let member_base = synthesize_named_member_range_base(range, state);
     let mut base_names_object = true;

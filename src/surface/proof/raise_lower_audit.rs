@@ -2067,6 +2067,115 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn a_returned_pointer_names_the_resource_at_the_selected_call() {
+        let records = round_trip_records(
+            "named_contract_outputs_retain_the_callers_frame.md",
+            include_str!("../../../mdtests/named_contract_outputs_retain_the_callers_frame.md"),
+        );
+        for (kind, expected) in [
+            (
+                "MemoryLoadable",
+                "viewable(memory(at(function.exit, result)[0..1]))",
+            ),
+            (
+                "ResourceContains",
+                "contains(cell(at(function.exit, result)), memory(at(function.exit, result)[0..1]))",
+            ),
+        ] {
+            assert!(
+                records
+                    .iter()
+                    .any(|row| { row[0] == "same" && row[2] == kind && row[7].contains(expected) }),
+                "{records:#?}"
+            );
+        }
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_loop_entry_names_the_resource_model_produced_by_a_tactic() {
+        let records = round_trip_records(
+            "rebound-model.md",
+            r#"
+```c filename=program.c
+void walk(int n) { while (n > 0) { break; } }
+```
+```click
+verifying "program.c";
+spec enum Walk { Active, Done }
+function pending(w: Walk) -> int32 { match w { Walk::Active => 1, Walk::Done => 0, } }
+resource ghost(id: int32) { field model: Walk; }
+tactic keep() {
+    owns state: ghost(0);
+    ensures state.model == old(state.model);
+} by { have state.model == old(state.model) by close(); }
+void walk(int32 n) {
+    owns state: ghost(0);
+    requires n > 0;
+    requires state.model == Walk::Active;
+    ensures state.model == Walk::Active;
+} by {
+    keep({ state: state });
+    loop {
+        owns state: ghost(0);
+        decreases n;
+        invariant n >= 0;
+        invariant state.model == Walk::Active;
+        initialize by close();
+        maintain by {
+            have pending(state.model) == pending(at(loop(0).entry, state.model))
+                implies state.model == Walk::Active by { intro() { close(); } }
+            step();
+        }
+    }
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[4] == "intro()"
+                    && row[7] == "pending(state.model) == pending(at(loop(0).entry, state.model))"
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn an_integer_observation_of_c_boolean_arithmetic_keeps_the_casts() {
+        let records = round_trip_records(
+            "sum.md",
+            r#"
+```c filename=sum.c
+#include <stdbool.h>
+int bool_sum(bool a, bool b) { return a + b; }
+```
+```click
+verifying "sum.c";
+int32 bool_sum(bool a, bool b) {
+    ensures 0 <= result and result <= 2;
+    ensures (a and b) implies result == 2;
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[7] == "to_integer(a as int32 + b as int32) <= 2"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_mark_names_the_original_mutex_acquisition() {
         let records = round_trip_records(
             "a_saved_mutex_guard_does_not_name_a_later_acquisition.md",
