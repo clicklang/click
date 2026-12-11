@@ -1878,6 +1878,7 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
         integer_values,
         algebraic_values,
         values,
+        proof_local_values: values,
         contract_result_in_scope: result_in_scope,
         contract_exception_type: None,
         retained_states,

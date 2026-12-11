@@ -16,6 +16,10 @@ pub(super) struct DeclaredScope<'a> {
     /// The program values the context binds: a proof's generated binder is
     /// typed by its value, which carries the type its binder declared.
     pub(super) values: &'a PersistentBinderMap<SpecExpression>,
+    /// The proof locals bound to captured machine values: Click names, typed
+    /// by their values, that shadow the C names and theorem parameters
+    /// declared here.
+    pub(super) proof_local_values: &'a PersistentBinderMap<SpecExpression>,
     /// Whether bare `result` names the function's return value here.
     pub(super) contract_result_in_scope: bool,
     /// The type of the exception bare `exception` names here.
@@ -43,6 +47,7 @@ impl<'a> DeclaredScope<'a> {
             integer_values: &context.integer_values,
             algebraic_values: &context.algebraic_values,
             values: &context.values,
+            proof_local_values: &context.proof_local_values,
             contract_result_in_scope: context.contract_result_in_scope,
             contract_exception_type: TypeScope::contract_exception_type(context),
             retained_states,
@@ -134,6 +139,12 @@ impl DeclaredScope<'_> {
 }
 
 impl TypeScope for DeclaredScope<'_> {
+    fn proof_local_pointee_type(
+        &self,
+        name: &dyn crate::surface::binders::BinderKey,
+    ) -> Option<ProgramType> {
+        super::bound_value_pointee_type(self.proof_local_values.get(name)?)
+    }
     fn binding_click_type(
         &self,
         name: &dyn crate::surface::binders::BinderKey,
@@ -164,6 +175,9 @@ impl TypeScope for DeclaredScope<'_> {
         &self,
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ProgramType> {
+        if self.proof_local_values.contains_key(name) {
+            return None;
+        }
         self.declared_type(name)?.array_element_type()
     }
     fn bound_pointer_pointee_type(
@@ -175,6 +189,9 @@ impl TypeScope for DeclaredScope<'_> {
         if let Some(crate::surface::binders::BinderKeyRef::Generated(_)) = name.binder_key() {
             return super::bound_value_pointee_type(self.values.get(name)?);
         }
+        if let Some(value) = self.proof_local_values.get(name) {
+            return super::bound_value_pointee_type(value);
+        }
         self.declared_type(name)
             .filter(|ty| ty.is_pointer())?
             .pointee_type()
@@ -183,6 +200,16 @@ impl TypeScope for DeclaredScope<'_> {
         &self,
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ProgramType> {
+        if let Some(value) = self.proof_local_values.get(name) {
+            return match value {
+                SpecExpression::Value(value)
+                    if matches!(value.program_type(), ProgramType::Parameter(_)) =>
+                {
+                    Some(value.program_type())
+                }
+                _ => None,
+            };
+        }
         self.declared_type(name)
             .filter(|ty| matches!(ty, ProgramType::Parameter(_)))
             .or_else(|| match self.values.get(name)? {
@@ -201,6 +228,9 @@ impl TypeScope for DeclaredScope<'_> {
         &self,
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ClickType> {
+        if let Some(value) = self.proof_local_values.get(name) {
+            return spec_expression_click_type(value);
+        }
         // A theorem's native parameter has the type the theorem declares.
         if let Some(crate::surface::binders::BinderKeyRef::Written(spelling)) = name.binder_key()
             && let Some(declared) = self.declarations.click_parameter_types.get(spelling)
@@ -255,6 +285,9 @@ impl TypeScope for DeclaredScope<'_> {
         ))
     }
     fn bound_pointer_element(&self, name: &crate::kernel::BindingName) -> Option<PointerElement> {
+        if let Some(SpecExpression::Value(value)) = name.named_in(self.proof_local_values) {
+            return value.value().pointer().map(PointerElement::of);
+        }
         let name = self.declarations.source_binding(name.clone());
         // A name with no C declaration of its own steps as its value does:
         // a theorem's parameter by the pointer it is bound to, and a

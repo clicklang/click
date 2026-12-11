@@ -104,6 +104,14 @@ pub(super) trait TypeScope {
     fn hides_declarations(&self) -> bool {
         false
     }
+    /// The pointee of a proof local bound to a captured pointer value: the
+    /// local shadows any declaration of its name.
+    fn proof_local_pointee_type(
+        &self,
+        _name: &dyn crate::surface::binders::BinderKey,
+    ) -> Option<ProgramType> {
+        None
+    }
     /// The pointee of the contract result's value, where it is bound to a
     /// pointer.
     fn contract_result_pointee_type(&self) -> Option<ProgramType> {
@@ -239,6 +247,12 @@ impl TypeScope for SpecElaborationContext {
     }
     fn hides_declarations(&self) -> bool {
         self.hides_declarations
+    }
+    fn proof_local_pointee_type(
+        &self,
+        name: &dyn crate::surface::binders::BinderKey,
+    ) -> Option<ProgramType> {
+        super::bound_value_pointee_type(self.proof_local_values.get(name)?)
     }
     /// A local of the state this context reads, as the declarations' scope
     /// answers it: an object local's declared type, or the type of the
@@ -685,6 +699,17 @@ impl<'a> TypingEnvironment<'a> {
     /// Whether the outer scope is closed to the function's C declarations.
     pub(super) fn hides_declarations(&self) -> bool {
         self.outer.hides_declarations()
+    }
+
+    /// The pointee of a proof local the outer scope binds to a pointer.
+    pub(super) fn proof_local_pointee_type<Q: crate::surface::binders::BinderKey + ?Sized>(
+        &self,
+        name: &Q,
+    ) -> Option<ProgramType> {
+        match self.binders.get(name) {
+            Some(_) => None,
+            None => self.outer.proof_local_pointee_type(&name),
+        }
     }
 
     /// The pointee of the contract result's value, where the outer scope

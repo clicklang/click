@@ -2837,11 +2837,16 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     let mut context = context;
     context.at_exceptional_exit = declarations.at_exceptional_exit;
     context.resource_values = declarations.resource_values;
-    for (name, value) in declarations.local_values.iter() {
-        context.values.insert(name.clone(), value.clone());
-    }
     context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
+    // A proof local bound to a captured value shadows the program's name.
+    for (name, value) in declarations.local_values.iter() {
+        context.values.insert(name.clone(), value.clone());
+        context.slice_bindings.remove(name);
+        context.array_refs.remove(name);
+        context.algebraic_values.remove(name);
+    }
+    context.proof_local_values = declarations.local_values;
     // Reserve captured values referenced by this proposition, including native
     // machine values supplied as predicate arguments. This one source walk
     // keeps nested binders from rescanning the context.
@@ -3534,6 +3539,7 @@ pub(in crate::surface) fn elaborate_structural_clause_range_types(
         integer_values: &context.integer_values,
         algebraic_values: &context.algebraic_values,
         values: &values,
+        proof_local_values: &values,
         contract_result_in_scope: false,
         contract_exception_type: None,
         retained_states: None,
@@ -3579,6 +3585,7 @@ pub(in crate::surface) fn elaborate_proof_resource_range_types(
         integer_values: &integer_values,
         algebraic_values: &algebraic_values,
         values: &values,
+        proof_local_values: &values,
         contract_result_in_scope: result_in_scope,
         contract_exception_type: None,
         retained_states,
@@ -10169,6 +10176,10 @@ fn point_environment(
                 }),
         );
     }
+    // A proof local's captured value is the same in every state.
+    for (name, value) in environment.proof_local_values.iter() {
+        values.insert(name.clone(), value.clone());
+    }
     let mut array_refs = environment
         .array_refs
         .iter()
@@ -10211,6 +10222,9 @@ fn point_environment(
             },
         ));
     }
+    for (name, _) in environment.proof_local_values.iter() {
+        array_refs.remove(name);
+    }
     Ok(Some(SpecElaborationContext {
         values,
         slice_bindings: environment.slice_bindings.clone(),
@@ -10233,6 +10247,7 @@ fn point_environment(
         contract_exception_type: environment.contract_exception_type,
         checking_definedness: environment.checking_definedness,
         hides_declarations: environment.hides_declarations,
+        proof_local_values: environment.proof_local_values.clone(),
     }))
 }
 
