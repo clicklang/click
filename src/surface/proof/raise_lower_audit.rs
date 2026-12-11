@@ -1926,6 +1926,28 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn a_mark_names_the_original_mutex_acquisition() {
+        let records = round_trip_records(
+            "a_saved_mutex_guard_does_not_name_a_later_acquisition.md",
+            include_str!(
+                "../../../mdtests/a_saved_mutex_guard_does_not_name_a_later_acquisition.md"
+            ),
+        );
+        let guards = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[6].contains("mutex_guard("))
+            .collect::<Vec<_>>();
+        assert!(!guards.is_empty(), "{records:#?}");
+        assert!(guards.iter().all(|row| row[0] == "same"), "{guards:#?}");
+        assert!(
+            guards
+                .iter()
+                .any(|row| row[7].contains("at(first_acquisition, mutex_guard(")),
+            "{guards:#?}"
+        );
+    }
+
+    #[test]
     fn rewriting_equal_signed_and_unsigned_observations_keeps_real_casts() {
         let records = round_trip_records(
             "mixed_word_rewrite.md",
@@ -2546,6 +2568,38 @@ pass
     }
 
     #[test]
+    fn a_thin_pointer_rewrite_preserves_an_unrelated_slice_value() {
+        let records = round_trip_records(
+            "rewrite_slice_provenance.md",
+            r#"
+```click
+import click::rust::slice;
+function extent(s: Slice<uint8>) -> Integer { to_integer(slice::len(s)) }
+function probe(p: uint8*) -> Integer { 0 }
+theorem unrelated_origin(s: Slice<uint8>, q: uint8*) {
+    requires 2u64 <= slice::len(s);
+    requires slice::as_ptr(s) + 1u64 == q;
+    requires extent(s) == probe(q);
+    ensures extent(s) == probe(slice::as_ptr(s) + 1u64) by {
+        rewrite(slice::as_ptr(s) + 1u64, q);
+        close();
+    }
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        let rewritten = records
+            .iter()
+            .find(|row| row[1] == "goal" && row[4] == "rewrite");
+        let rewritten = rewritten.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(rewritten[0], "same", "{rewritten:#?}");
+        assert_eq!(rewritten[7], "extent(s) == probe(q)", "{rewritten:#?}");
+    }
+
+    #[test]
     fn rewrite_of_a_masked_word_to_null_raises_as_true() {
         let records = round_trip_records(
             "rewrite_masked_word_null.md",
@@ -2717,6 +2771,26 @@ void inspect(struct node* p) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: audits a complete tree traversal proof"]
+    fn a_constructor_pointer_cast_can_name_a_saved_word_address() {
+        let records = round_trip_records(
+            "rb_next_rejects_a_dropped_context.md",
+            include_str!("../../../mdtests/rb_next_rejects_a_dropped_context.md"),
+        );
+        let casts = records
+            .iter()
+            .filter(|row| {
+                row[2] == "equal:algebraic"
+                    && row[7].contains("RbTree::Node(")
+                    && row[7].contains("let saved_pointer: Pointer")
+            })
+            .collect::<Vec<_>>();
+        assert!(!casts.is_empty(), "{records:#?}");
+        assert!(casts.iter().all(|row| row[0] == "same"), "{casts:#?}");
+    }
+
+    #[test]
     fn a_refold_binds_the_closed_bodys_private_witness() {
         let records = round_trip_records(
             "named_witness_only_resource_refolds.md",
@@ -2728,6 +2802,21 @@ void inspect(struct node* p) {
         let refold = refold.unwrap_or_else(|| panic!("{records:#?}"));
         assert_eq!(refold[0], "same", "{refold:#?}");
         assert!(refold[7].contains("exists (cell:"), "{refold:#?}");
+    }
+
+    #[test]
+    fn an_aggregate_containment_range_uses_the_declared_record_stride() {
+        let records = round_trip_records(
+            "aggregate_array_view_explicit_transport_crosses_a_separated_store.md",
+            include_str!(
+                "../../../mdtests/aggregate_array_view_explicit_transport_crosses_a_separated_store.md"
+            ),
+        );
+        let contains = records
+            .iter()
+            .find(|row| row[2] == "ResourceContains" && row[6].contains("memory(owner[0..2])"));
+        let contains = contains.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(contains[0], "same", "{contains:#?}");
     }
 
     #[test]
@@ -3770,7 +3859,9 @@ struct node* list_prepend(int32 value, struct node* tail) {
         let cast = cast.unwrap_or_else(|| panic!("{records:#?}"));
         assert_eq!(cast[0], "same", "{cast:#?}");
         assert!(
-            cast[7].starts_with("at(statement(4).exit, ((node->word & "),
+            cast[7].starts_with(
+                "(let saved_pointer: Pointer = byte_offset(region(1).allocation, 8); "
+            ) && cast[7].contains("load<uint64>(saved_pointer) & "),
             "{cast:#?}"
         );
     }

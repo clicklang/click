@@ -6529,7 +6529,7 @@ fn raise_whole_pointer(
                     parameter_binding,
                     state,
                     bound_variables,
-                    false,
+                    true,
                 )
             })
             .or_else(|| {
@@ -8796,13 +8796,30 @@ pub(super) fn synthesize_surface_resource_subject(
                 resource: Box::new(subject),
             });
         }
+        // An author's mark can name an earlier acquisition or initialization
+        // at this address. Its recorded resource must have the same identity.
+        let points = SYNTHESIS_RECORDED_POINTS.with(|slot| slot.borrow().clone());
+        if let Some(points) = points
+            && let Some(subject) = points.marked_states().find_map(|(selector, marked)| {
+                crate::instrumentation::record_deterministic_work(1);
+                if !names_resource(marked) {
+                    return None;
+                }
+                Some(ResourceSubject::At {
+                    selector: selector.clone(),
+                    resource: Box::new(raise(marked)?),
+                })
+            })
+        {
+            return Some(subject);
+        }
         crate::surface::proof::raise_lower_audit::note_reason(|| {
             let identity = match kind {
                 SpecMutexResourceKind::Guard => "acquisition",
                 SpecMutexResourceKind::Live => "initialization",
             };
             format!(
-                "{}: the current state and the named entries do not spell this {identity}",
+                "{}: the current state, entries and marks do not spell this {identity}",
                 kind.name()
             )
         });
@@ -9226,6 +9243,31 @@ pub(super) fn synthesize_surface_resource_subject(
             end: Some(surface_end),
         });
     };
+    let width = range.element_width();
+    // A record range with no scalar of its stride needs the layout that
+    // parsing its written range would retain.
+    let layout = if width > 8 && !wide {
+        range_struct_owners(parameter_binding, state)
+            .into_iter()
+            .find_map(|owner| {
+                if owner.base != semantic_base || owner.layout.size().bytes() != Some(width) {
+                    return None;
+                }
+                let named_range = crate::kernel::MemoryRange::from_pointer_value(
+                    &owner.pointer,
+                    range_start.clone(),
+                    range_end.clone(),
+                    width,
+                );
+                (named_range == *range).then_some(())?;
+                Some(std::sync::Arc::new(StructRangeLayout {
+                    name: owner.layout.class()?.tag().to_owned(),
+                    layout: owner.layout,
+                }))
+            })
+    } else {
+        None
+    };
     Some(ResourceSubject::Memory(ContractSegment {
         element_type: None,
         uninitialized: false,
@@ -9233,10 +9275,18 @@ pub(super) fn synthesize_surface_resource_subject(
         base: semantic_base,
         start,
         end,
-        surface: ContractSegmentSurface::Range {
-            base: surface_base,
-            start: surface_start,
-            end: surface_end,
+        surface: match layout {
+            Some(layout) => ContractSegmentSurface::StructRange {
+                base: surface_base,
+                start: surface_start,
+                end: surface_end,
+                layout,
+            },
+            None => ContractSegmentSurface::Range {
+                base: surface_base,
+                start: surface_start,
+                end: surface_end,
+            },
         },
     }))
 }
@@ -13733,11 +13783,18 @@ fn synthesize_integer_pointer_cast(
         // Comparisons of two pointers at the same address can distinguish
         // their complete C representations. They require the cast's
         // original read and keep the existing spelling path.
-        while allow_saved_address
-            && mask.is_some()
-            && let SyntaxTerm::MemoryLoad { pointer, .. } = place
-        {
-            if matches!(pointer.as_ref(), SyntaxTerm::At { .. } | SyntaxTerm::Old(_)) {
+        while allow_saved_address && mask.is_some() {
+            let pointer = match place {
+                SyntaxTerm::MemoryLoad { pointer, .. } => pointer,
+                SyntaxTerm::CUnary {
+                    operand,
+                    op: CUnaryOp::TypedLoad(_) | CUnaryOp::Load,
+                } => operand,
+                _ => break,
+            };
+            if crate::surface::lowering::contract_expression_as_program_expression(pointer)
+                .is_none()
+            {
                 saved_pointer = Some(std::mem::replace(
                     pointer.as_mut(),
                     SyntaxTerm::Binding(name.into()),
@@ -13751,10 +13808,11 @@ fn synthesize_integer_pointer_cast(
             Some((mask, false)) => SyntaxTerm::BitwiseAnd(Box::new(read), mask),
             None => read,
         };
-        let operand = crate::surface::lowering::contract_expression_as_program_expression(&word)?;
         // The node the parser builds for the written cast, so the raised
         // cast lowers as the written one does.
         let cast = if let Some(pointee_struct) = pointee_struct {
+            let operand =
+                crate::surface::lowering::contract_expression_as_program_expression(&word)?;
             crate::surface::lowering::contract_c_unary(
                 word,
                 ProgramExpression::Cast {
