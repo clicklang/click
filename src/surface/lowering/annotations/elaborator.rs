@@ -1862,6 +1862,7 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
     scope: Option<&syntax::CSourceBindings>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
+    values: &PersistentBinderMap<SpecExpression>,
     result_in_scope: bool,
     retained_states: Option<&RecordedStates>,
     current_state: Option<&ExecutionState>,
@@ -1872,12 +1873,12 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
     // A proof clause reads a statement's locals from the state its proof
     // recorded there; it builds no source layout of its own.
     declarations.statement_declarations = None;
-    let values = PersistentBinderMap::default();
     let declared = super::declared_scope::DeclaredScope {
         declarations: &declarations,
         integer_values,
         algebraic_values,
-        values: &values,
+        values,
+        proof_local_values: values,
         contract_result_in_scope: result_in_scope,
         contract_exception_type: None,
         retained_states,

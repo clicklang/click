@@ -7551,6 +7551,9 @@ struct SpecElaborationContext {
     /// lowered, as an inlined predicate's body is: its names are the
     /// parameters it binds.
     hides_declarations: bool,
+    /// The proof locals bound to captured machine values: Click names that
+    /// shadow the program's names in every state the context reads.
+    proof_local_values: PersistentBinderMap<SpecExpression>,
 }
 
 impl Default for SpecElaborationContext {
@@ -7575,6 +7578,7 @@ impl Default for SpecElaborationContext {
             contract_exception_type: None,
             checking_definedness: false,
             hides_declarations: false,
+            proof_local_values: PersistentBinderMap::default(),
         }
     }
 }
@@ -7655,6 +7659,7 @@ impl SpecElaborationContext {
                 contract_exception_type: self.contract_exception_type,
                 checking_definedness: self.checking_definedness,
                 hides_declarations: self.hides_declarations,
+                proof_local_values: self.proof_local_values.clone(),
             });
         }
         let entry = entry.ok_or_else(|| "`old(..)` has no entry state here".to_string())?;
@@ -7672,6 +7677,10 @@ impl SpecElaborationContext {
             if !values.contains_key(&name) {
                 values.insert(name.clone(), value.clone());
             }
+        }
+        // A proof local's captured value is the same in every state.
+        for (name, value) in self.proof_local_values.iter() {
+            values.insert(name.clone(), value.clone());
         }
 
         Ok(Self {
@@ -7699,6 +7708,7 @@ impl SpecElaborationContext {
             contract_exception_type: self.contract_exception_type,
             checking_definedness: self.checking_definedness,
             hides_declarations: self.hides_declarations,
+            proof_local_values: self.proof_local_values.clone(),
         })
     }
 }

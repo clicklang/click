@@ -128,6 +128,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_assumptions(
         spec_definitions,
         &Default::default(),
         &PersistentBinderMap::default(),
+        &PersistentBinderMap::default(),
         None,
     )
     .map(|(proposition, _)| proposition)
@@ -152,6 +153,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_algebraic_va
     fixed_state: FixedStateFrame<'_>,
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     spec_definitions: SpecDefinitions<'_>,
     elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
 ) -> Result<Proposition, String> {
@@ -162,6 +164,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_algebraic_va
         fixed_state,
         algebraic_values,
         integer_values,
+        local_values,
         spec_definitions,
         false,
         elaborated,
@@ -176,6 +179,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
     fixed_state: FixedStateFrame<'_>,
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     spec_definitions: SpecDefinitions<'_>,
     is_conjunct_label: bool,
     elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
@@ -195,6 +199,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
             elaborated,
             algebraic_values: Some(algebraic_values),
             integer_values: Some(integer_values),
+            local_values: Some(local_values),
             pointer_element_widths: parameter_pointer_element_widths_named(
                 parameter_binding,
                 &names,
@@ -247,6 +252,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_assumptions_
     spec_definitions: SpecDefinitions<'_>,
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
 ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
     let names = proposition_referenced_names(proposition);
@@ -260,6 +266,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_assumptions_
         fixed_state,
         spec_definitions,
         FixedStateLoweringOptions {
+            local_values: Some(local_values),
             algebraic_values: Some(algebraic_values),
             integer_values: Some(integer_values),
             pointer_element_widths: parameter_pointer_element_widths_named(
@@ -308,6 +315,11 @@ pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     /// to.
     pub(in crate::surface) resource_values:
         Option<&'a PersistentBinderMap<crate::kernel::Resource>>,
+    /// Proof-local machine values the written proposition names, bound as
+    /// lexical values: a match arm's fields, `unfold` and `choose`
+    /// witnesses, and `step` results, each captured where it was introduced.
+    pub(in crate::surface) local_values:
+        Option<&'a PersistentBinderMap<crate::kernel::SpecExpression>>,
     /// Array-valued names bound to array references of their own, as a theorem
     /// application binds its parameters. An argument that names another state
     /// (`old(a)`, `at(mark, a)`) binds the parameter to that state's memory;
@@ -514,6 +526,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         algebraic_values,
         integer_values,
         resource_values,
+        local_values,
         bound_array_memories,
         opaque_click_functions,
         pointer_element_widths,
@@ -559,6 +572,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
                 .cloned()
                 .unwrap_or_default(),
             resource_values: resource_values.cloned().unwrap_or_default(),
+            local_values: local_values.cloned().unwrap_or_default(),
         },
         elaborated,
     ).map_err(StatedPropositionRefusal::Elaboration)?;
