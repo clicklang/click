@@ -3,10 +3,13 @@
 This directory pins the inputs of one real compilation: `lib/rbtree.c` from
 Linux v6.8.12, `x86_64_defconfig`, GCC 13.3.0, and the compiler-import lock
 for it. The lock and artifact load offline. Verified contracts against the
-pinned translation unit live beside `rbtree.click` (`rbtree_helpers.click`,
-`rbtree_postorder.click`, `rbtree_replace.click`, `rbtree_rotate.click`,
-`rbtree_traversal.click`, `rbtree_insert_helpers.click`, and
-`rbtree_insert.click`); the gate pins both the import frontier and those
+pinned translation unit live beside `rbtree.click`, covering all 26 projected
+functions (`rbtree_helpers.click`, `rbtree_postorder.click`,
+`rbtree_replace.click`, `rbtree_rotate.click`, `rbtree_traversal.click`,
+`rbtree_insert_helpers.click`, `rbtree_insert.click`,
+`rbtree_erase_callbacks.click`, `rbtree_change_child.click`,
+`rbtree_erase_augmented.click`, `rbtree_erase_color.click`, and
+`rbtree_erase.click`); the gate pins both the import frontier and those
 proofs.
 
 It is sized for this one translation unit. It is not a strategy for importing
@@ -43,6 +46,10 @@ a whole kernel tree.
   - `rbtree_traversal.click`: `rb_first`, `rb_last`, `rb_next`, and `rb_prev`.
   - `rbtree_insert_helpers.click` and `rbtree_insert.click`: `__rb_insert`,
     `rb_insert_color`, and `__rb_insert_augmented`.
+  - `rbtree_erase_callbacks.click`, `rbtree_change_child.click`,
+    `rbtree_erase_augmented.click`, `rbtree_erase_color.click`, and
+    `rbtree_erase.click`: `__rb_erase_augmented`, `____rb_erase_color`,
+    `__rb_erase_color`, and `rb_erase`.
 - [`.click/captures/manifest.json`](.click/captures/manifest.json) and
   [`.click/captures/linux/lib/rbtree.c.i`](.click/captures/linux/lib/rbtree.c.i): the lock and
   the preprocessed artifact that `click capture` produced. The artifact is

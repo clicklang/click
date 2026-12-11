@@ -203,17 +203,33 @@ fn walk_statement(statement: &CStatement, summary: &mut AddressTakenSummary) {
 ///
 /// The three address-forming nodes are `&e` and the two aggregate-place nodes
 /// the parser uses to carry a struct or union place through member selection.
-/// Every name under one of them is refused whatever its shape, so `&x`,
-/// `&a[i]`, `&s.f` and `&*p` are all caught, and so is the index in `&a[i]`.
-/// The `AddressOf(Variable(_))` test in `src/kernel/termination.rs` catches
-/// only the first of those.
+/// Dereferencing a pointer under `&` — `&(p->f)` (`Field` / `UnionField`) or
+/// `&(*p)` (`Load`) — forms the address of the pointee by reading `p` as a
+/// value and never takes the address of a local named in `p` (unless `p`
+/// itself embeds an address-forming node, such as `&*(&x)` or `&s.f` via
+/// `AggregateAddress`, which the recursive walk still catches). Every other
+/// shape under `&` refuses every mentioned name (`&x`, `&a[i]`, `&s.f`, and
+/// the index in `&a[i]`).
 fn walk_expression(expression: &CExpression, summary: &mut AddressTakenSummary) {
-    if let CExpression::AddressOf(inner)
-    | CExpression::AggregateAddress { pointer: inner, .. }
-    | CExpression::UnionAddress { pointer: inner, .. } = expression
-    {
-        mentioned_names(inner, &mut summary.taken);
-        return;
+    match expression {
+        CExpression::AddressOf(inner) => match inner.as_ref() {
+            CExpression::Field { pointer, .. }
+            | CExpression::UnionField { pointer, .. }
+            | CExpression::Load(pointer, _) => {
+                walk_expression(pointer, summary);
+                return;
+            }
+            _ => {
+                mentioned_names(inner, &mut summary.taken);
+                return;
+            }
+        },
+        CExpression::AggregateAddress { pointer: inner, .. }
+        | CExpression::UnionAddress { pointer: inner, .. } => {
+            mentioned_names(inner, &mut summary.taken);
+            return;
+        }
+        _ => {}
     }
     let mut expressions = Vec::new();
     let mut statements = Vec::new();
@@ -593,6 +609,45 @@ mod tests {
             parameter
         )));
         assert!(!scalar_or_pointer(InterfaceType::Parameter(parameter)));
+    }
+
+    #[test]
+    fn field_and_deref_address_of_pointer_local_does_not_mark_pointer_taken() {
+        // Linux's expanded `WRITE_ONCE(p->next, v)` writes
+        // `*(volatile typeof(p->next) *)&(p->next) = v`. Taking `&(p->next)` or
+        // `&(*p)` reads `p`'s value without ever forming `&p`, while `&*(&x)`
+        // and `&s.next` still mark `x` and `s` as taken.
+        let summary = summary(
+            "struct node { struct node *next; };
+             void f(struct node *head, struct node *other, int32 *ip) {
+                 struct node *p = head;
+                 struct node s;
+                 int32 x = 0;
+                 int32 *xp;
+                 *(volatile typeof(p->next) *)&(p->next) = other;
+                 xp = &(*ip);
+                 xp = &*(&x);
+                 s.next = other;
+                 p = &s;
+             }\n",
+        );
+        let never = summary.never_taken();
+        assert!(
+            never.iter().any(|binding| binding.source_name() == "p"),
+            "pointer local `p` used only in `&(p->next)` should remain never-taken: {never:?}"
+        );
+        assert!(
+            never.iter().any(|binding| binding.source_name() == "ip"),
+            "pointer parameter `ip` used in `&(*ip)` should remain never-taken: {never:?}"
+        );
+        assert!(
+            !never.iter().any(|binding| binding.source_name() == "x"),
+            "`x` in `&*(&x)` must remain taken"
+        );
+        assert!(
+            !never.iter().any(|binding| binding.source_name() == "s"),
+            "struct local `s` must remain taken"
+        );
     }
 
     #[test]
