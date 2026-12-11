@@ -4628,8 +4628,8 @@ mod typed_loop_binding_tests {
 /// lowering of one loop statement without nested loops reads no other, and
 /// elaborating every bound clause there made each later loop pay for all the
 /// loops before it.
-fn elaborate_loop_invariants<'a>(
-    clauses: &'a StructuralClauses,
+fn elaborate_loop_invariants(
+    clauses: &StructuralClauses,
     parsed_function: &crate::languages::interface::ImportedFunction,
     spec_definitions: SpecDefinitions<'_>,
     source_layout: Option<&SourceExecutionLayout>,
@@ -6637,10 +6637,8 @@ impl AnnotationLowerer<'_> {
             );
         });
         let lowered = self.lower_surface_proposition(body, &predicate_environment);
-        if unfolding {
-            if let Some(unfolding) = self.unfolding_predicates.as_mut() {
-                unfolding.active.remove(definition.name());
-            }
+        if unfolding && let Some(unfolding) = self.unfolding_predicates.as_mut() {
+            unfolding.active.remove(definition.name());
         }
         lowered
     }

@@ -24776,11 +24776,11 @@ fn call_outcome_payload_bindings_expand_and_replay() {
         changed.replace_range(offset..offset + "have value == 5".len(), "have value == 6");
         assert!(verify_c_sources(&changed, &sources).is_err());
     }
-    let discarded = owned_sources[0]
-        .1
-        .replacen("return helper(5) + 1;", "helper(5); return 6;", 1);
-    let bad_sources = [(owned_sources[0].0.as_str(), discarded.as_str())];
-    let error = verify_c_sources(&source, &bad_sources).expect_err("the call discards its result");
+    let (void_call, void_call_sources) =
+        mdtest_sources("mdtests/outcomes_rejects_named_void_return.md");
+    let void_call_sources = crate::cli::source_refs(&void_call_sources);
+    let error = verify_c_sources(&void_call, &void_call_sources)
+        .expect_err("a void call has no return value to bind");
     assert!(error.message().contains("no bindable payload"), "{error}");
     let (nested, nested_sources) =
         mdtest_sources("mdtests/outcomes_routes_a_throw_that_leaves_the_function.md");

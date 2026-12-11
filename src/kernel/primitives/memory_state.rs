@@ -14395,7 +14395,7 @@ impl StepResults {
         let mut at = key.map(|key| (key, None::<u32>));
         std::iter::from_fn(move || {
             let (key, after) = at.take()?;
-            let probe = (key, after.map_or(0, |call| call));
+            let probe = (key, after.unwrap_or(0));
             let next = match after {
                 None => self
                     .by_key

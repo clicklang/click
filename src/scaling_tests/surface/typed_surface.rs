@@ -12,7 +12,7 @@ fn conjunction(size: usize) -> super::super::SyntaxProposition {
 }
 
 /// The atoms of a connective chain, visited iteratively.
-fn atoms<'a, 's>(proposition: &'a SurfaceProposition) -> Vec<&'a SurfaceProposition> {
+fn atoms(proposition: &SurfaceProposition) -> Vec<&SurfaceProposition> {
     let mut pending = vec![proposition];
     let mut atoms = Vec::new();
     while let Some(node) = pending.pop() {

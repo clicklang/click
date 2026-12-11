@@ -796,7 +796,7 @@ mod tests {
                     normalized
                         .root()
                         .and_then(|root| MachineOperandView::Shared(root).written_literal_bits()),
-                    Some((format, u128::from(expected))),
+                    Some((format, expected)),
                     "{format:?} {op:?}"
                 );
             }
