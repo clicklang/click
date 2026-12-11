@@ -6529,7 +6529,7 @@ fn raise_whole_pointer(
                     parameter_binding,
                     state,
                     bound_variables,
-                    false,
+                    true,
                 )
             })
             .or_else(|| {
@@ -13733,11 +13733,18 @@ fn synthesize_integer_pointer_cast(
         // Comparisons of two pointers at the same address can distinguish
         // their complete C representations. They require the cast's
         // original read and keep the existing spelling path.
-        while allow_saved_address
-            && mask.is_some()
-            && let SyntaxTerm::MemoryLoad { pointer, .. } = place
-        {
-            if matches!(pointer.as_ref(), SyntaxTerm::At { .. } | SyntaxTerm::Old(_)) {
+        while allow_saved_address && mask.is_some() {
+            let pointer = match place {
+                SyntaxTerm::MemoryLoad { pointer, .. } => pointer,
+                SyntaxTerm::CUnary {
+                    operand,
+                    op: CUnaryOp::TypedLoad(_) | CUnaryOp::Load,
+                } => operand,
+                _ => break,
+            };
+            if crate::surface::lowering::contract_expression_as_program_expression(pointer)
+                .is_none()
+            {
                 saved_pointer = Some(std::mem::replace(
                     pointer.as_mut(),
                     SyntaxTerm::Binding(name.into()),
@@ -13751,10 +13758,11 @@ fn synthesize_integer_pointer_cast(
             Some((mask, false)) => SyntaxTerm::BitwiseAnd(Box::new(read), mask),
             None => read,
         };
-        let operand = crate::surface::lowering::contract_expression_as_program_expression(&word)?;
         // The node the parser builds for the written cast, so the raised
         // cast lowers as the written one does.
         let cast = if let Some(pointee_struct) = pointee_struct {
+            let operand =
+                crate::surface::lowering::contract_expression_as_program_expression(&word)?;
             crate::surface::lowering::contract_c_unary(
                 word,
                 ProgramExpression::Cast {
