@@ -503,6 +503,13 @@ pub(in crate::kernel::primitives) fn owned_atom_from_root(
         KernelTermNode::IntegerAddress { address, .. } => {
             ExactWrittenKey::ProjectedAddress(address.written().ok()?.clone())
         }
+        // An owned read interned as its typed descriptor keys by the read
+        // its written slot would hold.
+        KernelTermNode::MemoryLoad { .. } => {
+            let read = root.owned_integer_read()?;
+            let (load, kind) = read.borrowed_identity();
+            ExactWrittenKey::Read(load.clone(), kind)
+        }
         KernelTermNode::IntegerToMachine {
             destination,
             operand,
@@ -724,6 +731,52 @@ mod tests {
             assert!(!root.has_cached_native_argument());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn uint64_descriptor_read_keys_as_its_written_read_without_export() {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let reads = [997_571, 997_572].map(|variable| {
+            WrittenMachineRead::named(
+                point.clone().for_exact_read(),
+                Box::new(Address::symbolic(Variable(variable))),
+                LoadKind::Bits64,
+            )
+        });
+        let values = reads
+            .clone()
+            .map(|read| RetainedUInt64::from_read(read).expect("registered UInt64"));
+        let roots = values.each_ref().map(RetainedUInt64::operand_root);
+        let words = reads.map(WrittenMachineRead::into_word);
+        let others = [
+            OldMachineTerm::uint64_constant(3),
+            OldMachineTerm::var(Variable(997_573)),
+        ];
+        let exports = KernelTermExport::machine_export_count();
+        for (word, root) in words.iter().zip(&roots) {
+            assert!(matches!(root.node(), KernelTermNode::MemoryLoad { .. }));
+            let predicate = PredicateWord::Root(*root);
+            assert_eq!(hash_writes(word), hash_writes(&predicate));
+            for (right, other_root) in words.iter().zip(&roots) {
+                assert_eq!(
+                    predicate.cmp(&PredicateWord::Root(*other_root)),
+                    word.cmp(right)
+                );
+            }
+            for other in &others {
+                assert_eq!(
+                    predicate.cmp(&PredicateWord::Native(other)),
+                    word.cmp(other)
+                );
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        for root in roots {
+            assert!(!root.has_cached_machine_leaf());
+        }
     }
 
     #[test]
