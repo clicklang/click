@@ -2872,6 +2872,7 @@ pass
                 "../../../mdtests/a_one_past_member_pointer_does_not_satisfy_a_pointer_equality.md"
             ),
         );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
         let member_comparisons = records
             .iter()
             .filter(|row| {
@@ -2883,10 +2884,6 @@ pass
                 .iter()
                 .any(|row| row[7].ends_with("== &(pair->second)")),
             "{records:#?}"
-        );
-        assert!(
-            member_comparisons.iter().all(|row| row[0] == "same"),
-            "{member_comparisons:#?}"
         );
     }
 
