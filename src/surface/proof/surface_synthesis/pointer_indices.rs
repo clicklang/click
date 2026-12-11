@@ -24,17 +24,22 @@ impl SourceIndex {
     }
 }
 
-/// Structural inverse of the existing uint32 index widening. A signed-wide
-/// index and every other cast retain their exact original carrier.
+/// Recover the source index from an unsigned wide offset. Its coordinate
+/// is held as an int64, even when the source was a uint64 call.
 pub(super) fn source_index(
     value: &SharedMachineIntegerTerm,
     unsigned: bool,
 ) -> SharedMachineIntegerTerm {
-    if unsigned
-        && let Some((MachineCastSpelling::UInt64From32, MachineIntegerType::UInt32, _, index)) =
-            value.operand_view().cast()
-    {
-        return index.retain(MachineIntegerType::UInt32);
+    if unsigned {
+        let operand = value.operand_view();
+        if let Some((MachineCastSpelling::UInt64From32, MachineIntegerType::UInt32, _, index)) =
+            operand.cast()
+        {
+            return index.retain(MachineIntegerType::UInt32);
+        }
+        if matches!(operand, V::Shared(root) if matches!(root.node(), N::Call { .. })) {
+            return operand.retain(MachineIntegerType::UInt64);
+        }
     }
     value.clone()
 }
@@ -64,6 +69,14 @@ pub(super) fn raise(
         V::Shared(root) => raise_kernel_term(root, parameters, state, names),
         V::Old(value) => synthesize_surface_bitvector(value, parameters, state, names),
     }
+}
+
+/// An indexed byte read can name the declared scalar call whose
+/// literal arguments selected the byte. No other memory read is needed.
+pub(super) fn byte_index_is_load_free(index: V<'_>) -> bool {
+    let direct_call = matches!(index, V::Shared(root) if matches!(root.node(), N::Call { arguments, .. }
+        if arguments.iter().all(|argument| literal(V::Shared(argument)).is_some())));
+    direct_call || load_free(index)
 }
 
 /// Preserve the native local-index reader's policy, including opaque-call

@@ -1959,6 +1959,54 @@ void increment(uint32* p, int32 done, int32 slack) {
     }
 
     #[test]
+    fn rewriting_a_literal_to_an_integer_sum_keeps_unsigned_word_arithmetic() {
+        let records = round_trip_records(
+            "integer_sum_rewrite.md",
+            r#"
+# Unsigned arithmetic observed after replacing an equal signed value
+
+```c filename=increment.c
+void increment(uint32 *p, int32 done, int32 slack) { *p = *p + 2u; }
+```
+
+```click
+verifying "increment.c";
+
+void increment(uint32* p, int32 done, int32 slack) {
+    owns *p;
+    requires to_integer(*p) == to_integer(done);
+    requires to_integer(done) + to_integer(slack) == 2;
+    requires 0 <= done;
+    requires done <= 1;
+    requires 1 <= slack;
+    requires slack <= 2;
+    ensures to_integer(*p) == to_integer(done + 1);
+} by {
+    step_until(function.exit);
+    have to_integer(old(*p) + 2u32) == to_integer(done + 1) by {
+        rewrite(2, to_integer(done) + to_integer(slack));
+        close();
+    }
+}
+```
+
+```expect
+fail: could not establish
+```
+"#,
+        );
+        let sum_rewrites = records
+            .iter()
+            .filter(|row| row[4] == "rewrite" && row[7].contains("slack as uint32"))
+            .collect::<Vec<_>>();
+        assert!(!sum_rewrites.is_empty(), "{records:#?}");
+        assert!(
+            sum_rewrites.iter().all(|row| row[0] == "same"),
+            "{sum_rewrites:#?}"
+        );
+    }
+
+    #[test]
     fn an_algebraic_rewrite_raises_the_arm_selected_by_its_constructor() {
         let records = round_trip_records(
             "an_application_over_an_arm_binding_outside_its_arm_is_unbound.md",
@@ -2269,6 +2317,62 @@ void by_call(int32* p) {
     }
 
     #[test]
+    fn an_unfolded_struct_range_keeps_its_declared_stride() {
+        let records = round_trip_records(
+            "struct_span.md",
+            r#"
+```c filename=span.c
+struct pair { unsigned long first; unsigned long second; };
+void inspect(struct pair *p, int32 n) { (void)p; (void)n; }
+```
+```click
+verifying "span.c";
+resource span(p: struct pair*, n: int32) {
+    owns p[0..n];
+}
+void inspect(struct pair* p, int32 n) {
+    requires 0 <= n;
+    owns span(p, n);
+} by {
+    unfold(span(p, n));
+    have viewable(p[0..n]) by close();
+    fold(span(p, n));
+    step_until(function.exit);
+    close();
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[2] == "MemoryLoadable" && row[7] == "viewable(p[0..n])"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_defined_byte_read_keeps_its_computed_index() {
+        let records = round_trip_records(
+            "a_wrong_snprintf_count_is_refused.md",
+            include_str!("../../../mdtests/a_wrong_snprintf_count_is_refused.md"),
+        );
+        let indexed = records
+            .iter()
+            .filter(|row| {
+                row[2] == "implies/MemoryReadDefined"
+                    && row[6].contains("defined(buffer[click::c::stdio::decimal_length(42u64)])")
+            })
+            .collect::<Vec<_>>();
+        assert!(!indexed.is_empty(), "{records:#?}");
+        assert!(indexed.iter().all(|row| row[0] == "same"), "{indexed:#?}");
+    }
+
+    #[test]
     fn a_disjoint_address_or_uses_the_base_as_written() {
         let records = round_trip_records(
             "disjoint_address.md",
@@ -2338,6 +2442,34 @@ pass
                 && record[7].contains("Label::At")),
             "{records:#?}"
         );
+    }
+
+    #[test]
+    fn rewriting_the_boolean_guard_selects_the_cast_result() {
+        let records = round_trip_records(
+            "rewritten_boolean_guard.md",
+            r#"
+```click
+theorem cast_guard(a: int32*, b: int32*, other: Bool) {
+    requires address(a) == address(b);
+    ensures 1 == (if address(a) == address(b) { true } else { other }) as int32 by {
+        rewrite(address(a), address(b));
+        close();
+    }
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[4] == "rewrite" && row[7] == "true"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]

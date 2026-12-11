@@ -202,11 +202,19 @@ impl TermRewrite<'_> {
                     (KernelTermNode::BoolEqual { .. }, [left, right]) if raw => {
                         KernelTerm::boolean_equal_raw([left.clone(), right.clone()])
                     }
-                    (KernelTermNode::BoolIf { .. }, [guard, yes, no]) => KernelTerm::boolean_if([
-                        common_boolean::folded_shared_machine_condition(guard.clone()),
-                        yes.clone(),
-                        no.clone(),
-                    ]),
+                    (KernelTermNode::BoolIf { arguments }, [guard, yes, no]) => {
+                        let guard = common_boolean::folded_shared_machine_condition(guard.clone());
+                        let selected = (guard != arguments[0])
+                            .then(|| StoredConditionTerm::from_root(guard.clone()))
+                            .flatten()
+                            .as_ref()
+                            .and_then(crate::kernel::spec::logical_spec_if_arm);
+                        match selected {
+                            Some(true) => yes.clone(),
+                            Some(false) => no.clone(),
+                            None => KernelTerm::boolean_if([guard, yes.clone(), no.clone()]),
+                        }
+                    }
                     (KernelTermNode::BoolEqual { .. }, [left, right]) => {
                         KernelTerm::boolean_equal([left.clone(), right.clone()])
                     }
