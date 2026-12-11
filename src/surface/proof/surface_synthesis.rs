@@ -8116,10 +8116,9 @@ fn call_result_type(term: &OldMachineTerm, state: &ExecutionState) -> Option<Pro
         return None;
     }
     if let Some((_, value)) = state.step_results.as_ref().and_then(|results| {
-        results.iter().find(|(_, value)| {
-            crate::instrumentation::record_deterministic_work(1);
-            value.matches_written_integer(term)
-        })
+        results
+            .keyed_by_written_integer(term)
+            .find(|(_, value)| value.matches_written_integer(term))
     }) {
         return Some(value.program_type());
     }
@@ -10909,7 +10908,11 @@ fn synthesize_surface_bitvector_unaudited(
     }) {
         return Some(SyntaxTerm::RegionResult(region));
     }
-    if let Some(result) = state_call_result(state, |value| value.matches_written_integer(term)) {
+    if let Some(results) = &state.step_results
+        && let Some(result) = state_call_result(results.keyed_by_written_integer(term), |value| {
+            value.matches_written_integer(term)
+        })
+    {
         return Some(result);
     }
     if let Some(region) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
@@ -12408,11 +12411,13 @@ fn call_result_pointer_expression(
 ) -> Option<SyntaxTerm> {
     // A slice result names its data pointer only as `R.as_ptr()`
     // (`slices::slice_data_pointer`).
-    if let Some(expression) = state_call_result(state, |value| {
-        value
-            .pointer()
-            .is_some_and(|held| held.address() == pointer && !held.is_wide())
-    }) {
+    if let Some(results) = &state.step_results
+        && let Some(expression) = state_call_result(results.keyed_by_address(pointer), |value| {
+            value
+                .pointer()
+                .is_some_and(|held| held.address() == pointer && !held.is_wide())
+        })
+    {
         return Some(expression);
     }
     if let Some(expression) = SYNTHESIS_RECORDED_POINTS.with(|points| {
@@ -13445,15 +13450,14 @@ fn synthesize_surface_pointer_in_frame(
 
 /// `<call>.result` for the result of one of the running statement's call
 /// steps that `matches`: the state holds only that statement's calls.
-fn state_call_result(
-    state: &ExecutionState,
+/// The call step whose result `matches` accepts, among the candidates an
+/// index bucket of the running statement's step results selected.
+fn state_call_result<'s>(
+    mut candidates: impl Iterator<Item = (u32, &'s crate::kernel::StoredExecutionValue)>,
     matches: impl Fn(&crate::kernel::ExecutionValue) -> bool,
 ) -> Option<SyntaxTerm> {
-    let (step, _) = state.step_results.as_ref()?.iter().find(|(_, value)| {
-        crate::instrumentation::record_deterministic_work(1);
-        matches(value)
-    })?;
-    crate::surface::diagnostics::step_result_expression(*step)
+    let (step, _) = candidates.find(|(_, value)| matches(value))?;
+    crate::surface::diagnostics::step_result_expression(step)
 }
 
 /// A pointer equality already fixes its operands' types. Preserve that type
@@ -15271,7 +15275,12 @@ fn synthesize_surface_algebraic_unaudited(
                 )));
             }
             // A value a call returned is spelled by its call.
-            if let Some(result) = state_call_result(state, matches_variable) {
+            if let Some(results) = &state.step_results
+                && let Some(result) = state_call_result(
+                    results.keyed_by_algebraic_variable(variable),
+                    matches_variable,
+                )
+            {
                 return Some(result);
             }
             if let Some(region) = SYNTHESIS_RECORDED_POINTS

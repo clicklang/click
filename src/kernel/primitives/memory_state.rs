@@ -2578,6 +2578,10 @@ fn held_algebraic_value(binding: &LocalBinding) -> Option<&AlgebraicTerm> {
     let LocalBinding::Object { value, .. } = binding else {
         return None;
     };
+    held_algebraic_payload(value)
+}
+
+fn held_algebraic_payload(value: &StoredExecutionValue) -> Option<&AlgebraicTerm> {
     match value.native_payload()?.numeric_value() {
         ProgramValue::Parameter(term) if matches!(term.node, AlgebraicTermNode::Variable(_)) => {
             Some(term)
@@ -2600,22 +2604,28 @@ fn held_algebraic_fingerprint(term: &AlgebraicTerm) -> Option<u64> {
 /// The index key of what a binding holds: an integer term's fingerprint or
 /// a named specification value's. A lookup compares what it finds.
 fn held_fingerprint(binding: &LocalBinding) -> Option<u64> {
-    if let LocalBinding::Object { value, .. } = binding {
-        if let Some(root) = value.shared() {
-            return held_kernel_term_fingerprint(root);
-        }
-        if let Some(fingerprint) = value.held_word_fingerprint() {
-            return Some(fingerprint);
-        }
-        if let Some(fingerprint) = value
-            .native_payload()
-            .and_then(recorded_integer_operand)
-            .and_then(recorded_operand_fingerprint)
-        {
-            return Some(fingerprint);
-        }
+    let LocalBinding::Object { value, .. } = binding else {
+        return None;
+    };
+    held_value_fingerprint(value)
+}
+
+/// The index key of a held value, shared by locals and call results.
+fn held_value_fingerprint(value: &StoredExecutionValue) -> Option<u64> {
+    if let Some(root) = value.shared() {
+        return held_kernel_term_fingerprint(root);
     }
-    held_algebraic_value(binding).and_then(held_algebraic_fingerprint)
+    if let Some(fingerprint) = value.held_word_fingerprint() {
+        return Some(fingerprint);
+    }
+    if let Some(fingerprint) = value
+        .native_payload()
+        .and_then(recorded_integer_operand)
+        .and_then(recorded_operand_fingerprint)
+    {
+        return Some(fingerprint);
+    }
+    held_algebraic_payload(value).and_then(held_algebraic_fingerprint)
 }
 
 fn recorded_operand_fingerprint(operand: MachineOperandView<'_>) -> Option<u64> {
@@ -14278,5 +14288,219 @@ mod named_local_binding_tests {
         }
         let global = SymbolicMemory::global_pointer(named("slot"));
         assert_eq!(SymbolicMemory::named_local_binding(&global.base), None);
+    }
+}
+
+/// The results of the calls a running statement makes, by call number, with
+/// an index from each result's value key to its calls. A lookup reads the
+/// bucket of the key built from its input and compares only those
+/// candidates; the index is maintained where a result is set or ended.
+#[derive(Clone, Default)]
+pub(crate) struct StepResults {
+    values: crate::persistent::PersistentMap<u32, StoredExecutionValue>,
+    by_key: crate::persistent::PersistentMap<(u64, u32), ()>,
+}
+
+impl StepResults {
+    pub(crate) fn get(&self, call: &u32) -> Option<&StoredExecutionValue> {
+        self.values.get(call)
+    }
+
+    pub(crate) fn contains_key(&self, call: &u32) -> bool {
+        self.values.contains_key(call)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&u32, &StoredExecutionValue)> {
+        self.values.iter()
+    }
+
+    pub(crate) fn insert(&mut self, call: u32, value: StoredExecutionValue) {
+        self.remove(&call);
+        for key in step_result_keys(&value) {
+            self.by_key.insert((key, call), ());
+        }
+        self.values.insert(call, value);
+    }
+
+    pub(crate) fn remove(&mut self, call: &u32) {
+        if let Some(old) = self.values.get(call).cloned() {
+            for key in step_result_keys(&old) {
+                self.by_key.remove(&(key, *call));
+            }
+            self.values.remove(call);
+        }
+    }
+
+    /// The results whose integer key is `term`'s, in call order.
+    pub(crate) fn keyed_by_written_integer<'a>(
+        &'a self,
+        term: &OldMachineTerm,
+    ) -> impl Iterator<Item = (u32, &'a StoredExecutionValue)> + 'a {
+        self.bucket(Some(held_term_fingerprint(term)))
+    }
+
+    /// The pointer results at `address`, in call order.
+    pub(crate) fn keyed_by_address<'a>(
+        &'a self,
+        address: &Address,
+    ) -> impl Iterator<Item = (u32, &'a StoredExecutionValue)> + 'a {
+        self.bucket(Some(step_result_address_key(address)))
+    }
+
+    /// The specification-value results that are `variable`, in call order.
+    pub(crate) fn keyed_by_algebraic_variable<'a>(
+        &'a self,
+        variable: &Variable,
+    ) -> impl Iterator<Item = (u32, &'a StoredExecutionValue)> + 'a {
+        self.bucket(Some(algebraic_variable_fingerprint(variable)))
+    }
+
+    fn bucket<'a>(
+        &'a self,
+        key: Option<u64>,
+    ) -> impl Iterator<Item = (u32, &'a StoredExecutionValue)> + 'a {
+        let mut at = key.map(|key| (key, None::<u32>));
+        std::iter::from_fn(move || {
+            let (key, after) = at.take()?;
+            let probe = (key, after.map_or(0, |call| call));
+            let next = match after {
+                None => self
+                    .by_key
+                    .get_key_value(&probe)
+                    .or_else(|| self.by_key.get_greater_than(&probe)),
+                Some(_) => self.by_key.get_greater_than(&probe),
+            };
+            let (&(found, call), ()) = next?;
+            if found != key {
+                return None;
+            }
+            crate::instrumentation::record_deterministic_work(1);
+            at = Some((key, Some(call)));
+            Some((call, self.values.get(&call).expect("indexed step result")))
+        })
+    }
+}
+
+impl FromIterator<(u32, StoredExecutionValue)> for StepResults {
+    fn from_iter<I: IntoIterator<Item = (u32, StoredExecutionValue)>>(values: I) -> Self {
+        let mut results = Self::default();
+        for (call, value) in values {
+            results.insert(call, value);
+        }
+        results
+    }
+}
+
+// The index is a function of the values: compare, order and hash only them.
+impl PartialEq for StepResults {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
+}
+
+impl Eq for StepResults {}
+
+impl PartialOrd for StepResults {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for StepResults {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.values.cmp(&other.values)
+    }
+}
+
+impl std::hash::Hash for StepResults {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.values.hash(state);
+    }
+}
+
+impl std::fmt::Debug for StepResults {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.values.fmt(formatter)
+    }
+}
+
+fn algebraic_variable_fingerprint(variable: &Variable) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    ("algebraic", variable).hash(&mut hasher);
+    hasher.finish()
+}
+
+fn step_result_address_key(address: &Address) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    ("step result address", address).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The keys a call result is found under: what a local holding it is
+/// indexed by, its address if it is a pointer, and its variable if it is a
+/// named specification value.
+fn step_result_keys(value: &StoredExecutionValue) -> impl Iterator<Item = u64> + use<> {
+    let held = held_value_fingerprint(value);
+    let address = value
+        .pointer()
+        .map(|pointer| step_result_address_key(pointer.address()));
+    let algebraic = step_result_algebraic_variable(value).map(algebraic_variable_fingerprint);
+    let mut keys = [held, address, algebraic];
+    keys.sort();
+    let mut previous = None;
+    keys.into_iter().flatten().filter(move |key| {
+        let fresh = previous != Some(*key);
+        previous = Some(*key);
+        fresh
+    })
+}
+
+/// The variable a parameter-typed result is: its native term, its shared
+/// root under a program-parameter envelope, or its written argument.
+fn step_result_algebraic_variable(value: &StoredExecutionValue) -> Option<&Variable> {
+    if !matches!(value.program_type(), ProgramType::Parameter(_)) {
+        return None;
+    }
+    fn variable(term: &AlgebraicTerm) -> Option<&Variable> {
+        match &term.node {
+            AlgebraicTermNode::Variable(variable) => Some(variable),
+            _ => None,
+        }
+    }
+    if let Some(root) = value.shared() {
+        let root = match root.node() {
+            KernelTermNode::ProgramParameter { operand } => operand,
+            _ => root,
+        };
+        if let (KernelType::Algebraic(_), KernelTermNode::Variable(held)) = (root.ty(), root.node())
+        {
+            return Some(held);
+        }
+        return match root.written_argument() {
+            Some(crate::kernel::PureFunctionArgument::Value(ProgramValue::Parameter(term))) => {
+                variable(term)
+            }
+            _ => None,
+        };
+    }
+    match value.native_payload()? {
+        ProgramValue::Parameter(term) => variable(term),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod step_result_index_tests {
+    use super::*;
+
+    #[cfg(test)]
+    mod scaling_tests {
+        include!("../../scaling_tests/kernel/primitives/memory_state/step_result_index_tests.rs");
     }
 }
