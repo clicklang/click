@@ -1358,7 +1358,63 @@ fn collect_integer_shared_carriers(
             collect_machine_carriers(&machine, variables);
         }
     } else {
-        collect_integer_carriers(term, variables, seen);
+        collect_integer_root_carriers(term, variables, seen);
+    }
+}
+
+/// Walk a non-mathematical Integer root by its node, as its compatibility
+/// `IntegerTerm` would be walked, without building that term. Folds, matches
+/// and calls keep the compatibility walk.
+fn collect_integer_root_carriers(
+    term: &SharedIntegerTerm,
+    variables: &mut CarrierVariables,
+    seen: &mut BTreeSet<u64>,
+) {
+    let child = |root: &KernelTerm| SharedIntegerTerm::from_root(root.clone());
+    match term.root().node() {
+        KernelTermNode::IntegerLiteral(_) => {
+            variables.visit();
+        }
+        KernelTermNode::Variable(variable) => {
+            if variables.visit() {
+                variables.integer.insert(*variable);
+            }
+        }
+        KernelTermNode::IntegerOperation { arguments, .. } => {
+            if !variables.visit() {
+                return;
+            }
+            for argument in arguments {
+                collect_integer_shared_carriers(&child(argument), variables, seen);
+                if variables.exhausted() {
+                    return;
+                }
+            }
+        }
+        KernelTermNode::MachineObservation { .. } => {
+            if variables.visit()
+                && let Some(machine) = term.root().exact_shared_integer_observation()
+            {
+                collect_machine_carriers(&machine, variables);
+            }
+        }
+        KernelTermNode::IntegerIf {
+            arguments: [guard, yes, no],
+        } => {
+            if !variables.visit() {
+                return;
+            }
+            let condition =
+                StoredConditionTerm::from_root(guard.clone()).expect("Integer conditional guard");
+            collect_stored_condition_carriers(&condition, variables);
+            for branch in [yes, no] {
+                if variables.exhausted() {
+                    return;
+                }
+                collect_integer_shared_carriers(&child(branch), variables, seen);
+            }
+        }
+        _ => collect_integer_carriers(term, variables, seen),
     }
 }
 
@@ -13509,6 +13565,58 @@ mod tests {
             assert_eq!(carriers.read_terms, expected.read_terms);
             // The term, field and value checkpoints come before the word's own.
             assert_eq!(carriers.nodes, expected.nodes + 3);
+        }
+    }
+
+    #[test]
+    fn integer_roots_walk_their_nodes_without_a_compatibility_term() {
+        use crate::kernel::KernelType;
+        let _session = VerificationSession::enter();
+        let [machine, integer, compared, other] =
+            [1_007_510, 1_007_511, 1_007_512, 1_007_513].map(Variable);
+        let observed = SharedIntegerTerm::from(IntegerTerm::Machine(
+            SharedMachineIntegerTerm::from_shared(
+                MachineIntegerType::Int32,
+                KernelTerm::variable(KernelType::Program(ProgramType::Int32), machine),
+            )
+            .unwrap(),
+        ));
+        let variable = SharedIntegerTerm::from(IntegerTerm::Variable(integer));
+        let sum = SharedIntegerTerm::from(IntegerTerm::Add(observed.clone(), variable.clone()));
+        let chosen = SharedIntegerTerm::from(IntegerTerm::If {
+            condition: StoredConditionTerm::signed_less_equal(
+                OldMachineTerm::constant(4),
+                OldMachineTerm::var(compared),
+            ),
+            then_term: sum.clone(),
+            else_term: SharedIntegerTerm::from(IntegerTerm::Negate(SharedIntegerTerm::from(
+                IntegerTerm::Variable(other),
+            ))),
+        });
+        for term in [observed, sum, chosen] {
+            assert!(term.mathematical_root().is_none());
+            let walked = [None, Some(Vec::new())].map(|pointer_terms| {
+                let mut carriers = CarrierVariables::for_rewrite(false);
+                carriers.pointer_terms = pointer_terms;
+                collect_integer_shared_carriers(&term, &mut carriers, &mut BTreeSet::new());
+                carriers
+            });
+            assert!(
+                !term.root().has_cached_native_argument(),
+                "{term:?} built its compatibility term"
+            );
+            for carriers in walked {
+                let pointer_terms = carriers.pointer_terms.as_ref().map(|_| Vec::new());
+                let mut expected = CarrierVariables::for_rewrite(false);
+                expected.pointer_terms = pointer_terms;
+                collect_integer_carriers(&term, &mut expected, &mut BTreeSet::new());
+                assert!(carriers.program_values.contains(&machine));
+                assert_eq!(carriers.program_values, expected.program_values);
+                assert_eq!(carriers.integer, expected.integer);
+                assert_eq!(carriers.algebraic, expected.algebraic);
+                assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+                assert_eq!(carriers.nodes, expected.nodes);
+            }
         }
     }
 
