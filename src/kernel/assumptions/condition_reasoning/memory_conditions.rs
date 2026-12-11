@@ -370,7 +370,10 @@ impl PureFactContext {
         };
         let value = if let Some(read) = named {
             let canonical = crate::kernel::eval::canonical_term(&value);
-            if MachineOperandView::Old(&canonical).held_read_identity()
+            if MachineOperandView::Old(&canonical)
+                .held_read_identity()
+                .as_ref()
+                .map(|(load, kind)| (load, *kind))
                 == Some(read.borrowed_identity())
             {
                 return None;

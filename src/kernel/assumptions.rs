@@ -12770,7 +12770,7 @@ fn generated_load_binding_matches_proposition(
     {
         return retained_state == &MemoryStateIdentity::of(memory.seen_memory().memory())
             && address == pointer
-            && load.borrowed_identity() == identity;
+            && load.borrowed_identity() == (&identity.0, identity.1);
     }
     if let Some(name) = operand.variable() {
         // A registered name refers to its defining descriptor. Match the
