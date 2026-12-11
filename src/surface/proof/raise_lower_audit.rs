@@ -2546,6 +2546,42 @@ pass
     }
 
     #[test]
+    fn rewrite_of_a_masked_word_to_null_raises_as_true() {
+        let records = round_trip_records(
+            "rewrite_masked_word_null.md",
+            r#"
+```c filename=returns.c
+struct node { unsigned long word; };
+int returns(struct node *p) { return 0; }
+```
+```click
+verifying "returns.c";
+int32 returns(struct node* p) {
+    views p->word;
+    requires p->word == 0u64;
+    ensures result == 0;
+} by {
+    step_until(function.exit);
+    have ((p->word & ~3) as (struct node *)) == 0 by {
+        rewrite(p->word, 0u64);
+        close();
+    }
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        let rewritten = records
+            .iter()
+            .find(|row| row[1] == "goal" && row[4] == "rewrite");
+        let rewritten = rewritten.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(rewritten[0], "same", "{rewritten:#?}");
+        assert_eq!(rewritten[7], "true", "{rewritten:#?}");
+    }
+
+    #[test]
     fn a_numeric_pointer_address_raises_from_the_masked_word() {
         let c = include_str!("../../../examples/marked-linked-list/list_next.c");
         let source = r#"

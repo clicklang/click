@@ -4686,8 +4686,18 @@ impl<'a> TermRewrite<'a> {
                             if self.checked_work_exhausted() {
                                 return exhausted_proposition();
                             }
-                            // Written address equality keeps even a reflexive pair as evidence.
-                            KernelTerm::address_equal_raw(addresses)
+                            // Lowering a null test on the null pointer produces
+                            // a truth literal. Use that form when substitution
+                            // turns a symbolic null test into this literal case.
+                            if !renaming()
+                                && !arguments.iter().all(SharedAddress::is_null)
+                                && addresses.iter().all(SharedAddress::is_null)
+                            {
+                                KernelTerm::address_equal(addresses)
+                            } else {
+                                // Written address equality keeps even a reflexive pair as evidence.
+                                KernelTerm::address_equal_raw(addresses)
+                            }
                         }
                         PointerEquality::Offset(arguments) => {
                             let offsets = arguments.each_ref().map(|offset| {
