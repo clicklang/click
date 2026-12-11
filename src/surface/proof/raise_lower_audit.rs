@@ -2067,6 +2067,90 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn rewriting_a_pointer_cell_address_names_the_complete_read() {
+        for (name, text) in [
+            (
+                "model_pointer_fold_rejects_wrong_back_link.md",
+                include_str!("../../../mdtests/model_pointer_fold_rejects_wrong_back_link.md"),
+            ),
+            (
+                "a_pointer_field_fact_is_not_carried_across_a_store_to_the_field.md",
+                include_str!(
+                    "../../../mdtests/a_pointer_field_fact_is_not_carried_across_a_store_to_the_field.md"
+                ),
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            assert!(
+                records.iter().any(|row| row[2] == "condition:PointerEqual"),
+                "{records:#?}"
+            );
+            assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+        }
+    }
+
+    #[test]
+    fn an_opened_witness_can_name_the_address_of_an_entry_read() {
+        let records = round_trip_records(
+            "refold_rechecks_the_opened_witness_fact.md",
+            include_str!("../../../mdtests/refold_rechecks_the_opened_witness_fact.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[4] == "rewrite"
+                    && row[7].contains("let saved_pointer")
+                    && row[7].contains("r.base")
+                    && row[7].contains("old(")
+            }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
+    fn a_callback_result_names_the_pointer_in_its_postcondition() {
+        let records = round_trip_records(
+            "c_contract_executes_return_pointer.md",
+            include_str!("../../../mdtests/c_contract_executes_return_pointer.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[2] == "condition:PointerEqual" && row[7].contains("at(function.exit, result)")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_range_of_static_storage_uses_the_scalar_address() {
+        let records = round_trip_records(
+            "program_entry_resource_bindings.md",
+            include_str!("../../../mdtests/program_entry_resource_bindings.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same" && row[2] == "MemoryLoadable" && row[7].contains("&state")
+            }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
+    fn rewriting_a_widened_word_keeps_the_replacements_signedness_conversion() {
+        let records = round_trip_records(
+            "wide_read_model_arm_rejects_changed_word.md",
+            include_str!("../../../mdtests/wide_read_model_arm_rejects_changed_word.md"),
+        );
+        let widened = records
+            .iter()
+            .filter(|row| row[4] == "rewrite" && row[6].starts_with("side as uint32 as uint64 =="))
+            .collect::<Vec<_>>();
+        assert!(!widened.is_empty(), "{records:#?}");
+        assert!(widened.iter().all(|row| row[0] == "same"), "{widened:#?}");
+    }
+
+    #[test]
     fn a_returned_pointer_names_the_resource_at_the_selected_call() {
         let records = round_trip_records(
             "named_contract_outputs_retain_the_callers_frame.md",

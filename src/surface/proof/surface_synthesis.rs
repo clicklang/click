@@ -2871,6 +2871,28 @@ fn synthesize_zero_based_loadable_segment(
     } else {
         4
     };
+    if base.base.is_static_storage_block() && bytes.word32_constant() == Some(width) {
+        let origin = base.with_offset(AddressOffset::constant(0));
+        if let Some(name) = state.locals().name_for_slot(&origin)
+            && state.global_object_type(name) == element_pointer_type.pointee_type()
+            && base
+                .shared_element_index_from_base_with_width(&origin, width)
+                .is_some_and(|start| start.operand_view().word32_constant() == Some(0))
+        {
+            // The scalar's address is the base of the range. Adding a
+            // second zero index to the recorded base changes its spelling.
+            let name = ProgramExpression::Variable(surface_local_name(name));
+            return Some(SyntaxProposition::ResourceViewable {
+                resource: ResourceSubject::SavedMemory {
+                    base: SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(Box::new(
+                        name,
+                    ))),
+                    start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+                    end: Some(element_count),
+                },
+            });
+        }
+    }
     if let Some(named) = named_range_bases(parameter_binding, Some(state), state)
         .into_iter()
         .find(|named| {
@@ -6013,6 +6035,11 @@ fn synthesize_pointer_equality_proposition(
 
     let [left, right] = match pair {
         PointerEquality::Address(pair) => operands(pair, |address| {
+            if let Some(result) = function_result_pointer_name(|pointer| {
+                pointer.address().shared().syntax_equal(address)
+            }) {
+                return Some(result);
+            }
             // In a null test the other operand supplies only its address.
             // A numeric pointer's stored word can spell that address even
             // when no source name holds the pointer value.
@@ -10622,8 +10649,34 @@ fn synthesize_spelled_point_read(
     if let Some(entry) = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
         && selects_version(&entry)
     {
-        let (expression, ty) = expression(&entry)?;
-        return Some((SyntaxTerm::Old(Box::new(expression)), ty));
+        if let Some((expression, ty)) = expression(&entry) {
+            return Some((SyntaxTerm::Old(Box::new(expression)), ty));
+        }
+        if pointer_place || needs_boolean_declaration {
+            return None;
+        }
+        // An opened resource can name the cell now. Bind its witness in
+        // this scope, then read through the saved pointer at entry.
+        let witness = synthesize_open_witness(pointer, None, state)?;
+        let SyntaxTerm::ResourceField(field) = &witness else {
+            return None;
+        };
+        let name = "saved_pointer";
+        let read = synthesize_memory_load(SyntaxTerm::Binding(name.into()), value_type);
+        let read = if version.is_exact_read() && !selects_at(&entry, value_type) {
+            SyntaxTerm::Exact(Box::new(read))
+        } else {
+            read
+        };
+        return Some((
+            SyntaxTerm::Let {
+                name: name.into(),
+                click_type: field.click_type.clone(),
+                value: Box::new(witness),
+                body: Box::new(SyntaxTerm::Old(Box::new(read))),
+            },
+            value_type,
+        ));
     }
     // A checked read of a caller's cell the path leaves unchanged reads it at
     // the function-entry version (`ProgramPoint::entry_integer_version`): it
@@ -13772,6 +13825,11 @@ fn synthesize_pointer_equality_operand(
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             name.into(),
         )));
+    }
+    if let Some(result) =
+        function_result_pointer_name(|result| result.shared().same_source_payload(value.shared()))
+    {
+        return Some(result);
     }
     let binder_addressed = binder_addressed_pointer(value, bound_variables);
     match binder_addressed {
