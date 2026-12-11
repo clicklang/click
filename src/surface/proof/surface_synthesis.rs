@@ -2971,19 +2971,22 @@ fn synthesize_zero_based_loadable_segment(
             },
         });
     }
+    let saved_range = |base, count| {
+        Some(SyntaxProposition::ResourceViewable {
+            resource: ResourceSubject::SavedMemory {
+                base: synthesize_observation_operand(base, element_pointer_type)?,
+                start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+                end: Some(count),
+            },
+        })
+    };
     if (native_count.is_none() || matches!(base.base, AddressBase::PureFunctionApplication(_)))
         && let Some(base) =
             synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)
     {
-        return Some(SyntaxProposition::ResourceViewable {
-            resource: ResourceSubject::SavedMemory {
-                base: synthesize_observation_operand(base, element_pointer_type)?,
-                start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-                end: Some(element_count),
-            },
-        });
+        return saved_range(base, element_count);
     }
-    let element_count = native_count?;
+    let native_count = native_count?;
     let semantic_base = synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
         .or_else(|| {
             // Preserve the declaration that already names the origin.
@@ -3005,13 +3008,20 @@ fn synthesize_zero_based_loadable_segment(
                 pointer: Box::new(pointer),
                 bytes: bytes.into(),
             })
-        })
-        .or_else(|| {
-            crate::surface::proof::raise_lower_audit::note_reason(|| {
-                "loadability: its base pointer has no spelling".to_string()
-            });
-            None
-        })?;
+        });
+    let Some(semantic_base) = semantic_base else {
+        // The pointer can come from an earlier point while the range is
+        // viewable in the memory selected for the enclosing proposition.
+        if let Some(base @ (SyntaxTerm::Old(_) | SyntaxTerm::At { .. })) =
+            synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)
+        {
+            return saved_range(base, element_count);
+        }
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "loadability: its base pointer has no spelling".to_string()
+        });
+        return None;
+    };
     // These counts use scalar units, regardless of the named pointer's
     // pointee (including a struct-valued proof binder). Spell those units
     // explicitly instead of relying on its historical four-byte carrier.
@@ -3033,11 +3043,11 @@ fn synthesize_zero_based_loadable_segment(
             state: ContractSegmentState::Current,
             base: semantic_base,
             start: ProgramExpression::value(int32(0)),
-            end: element_count.clone(),
+            end: native_count.clone(),
             surface: ContractSegmentSurface::Range {
                 base: surface_base,
                 start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-                end: SyntaxTerm::ProgramExpression(element_count),
+                end: SyntaxTerm::ProgramExpression(native_count),
             },
         },
     })
