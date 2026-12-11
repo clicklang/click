@@ -4015,7 +4015,8 @@ fn resource_types_compatible(
     {
         return matches!(
             actual,
-            InterfaceType::Int8Pointer
+            InterfaceType::VoidPointer
+                | InterfaceType::Int8Pointer
                 | InterfaceType::Int16Pointer
                 | InterfaceType::UInt16Pointer
                 | InterfaceType::Int32Pointer
