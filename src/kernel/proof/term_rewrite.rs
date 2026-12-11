@@ -7400,24 +7400,24 @@ impl<'a> TermRewrite<'a> {
         {
             return index;
         }
-        // Root atoms retain the cheap native rewrite path without exporting.
-        if let Some(atom) = operand
-            .literal()
-            .or_else(|| operand.variable().map(|v| OldMachineTerm::var(*v)))
-        {
-            return SharedMachineIntegerTerm::index(value.ty(), self.bits(&atom));
+        // A stored old-tree index enters the shared walker through its
+        // written import, which keeps a registered load variable as written.
+        let imported;
+        let root = match value.shared_operand() {
+            Some(root) => root,
+            None => {
+                imported = KernelTerm::written_machine_operand(value.ty(), value.value());
+                &imported
+            }
+        };
+        match self.shared_machine_operand(root) {
+            Some(rewritten) => SharedMachineIntegerTerm::from_shared(value.ty(), rewritten)
+                .expect("rewritten index retains its machine carrier"),
+            None => {
+                self.unsupported_integer_scope = true;
+                value.clone()
+            }
         }
-        if let Some(root) = value.shared_operand() {
-            return match self.shared_machine_operand(root) {
-                Some(rewritten) => SharedMachineIntegerTerm::from_shared(value.ty(), rewritten)
-                    .expect("rewritten index retains its machine carrier"),
-                None => {
-                    self.unsupported_integer_scope = true;
-                    value.clone()
-                }
-            };
-        }
-        SharedMachineIntegerTerm::index(value.ty(), self.bits(value.value()))
     }
 
     fn rewrite_plain_index_atom(
