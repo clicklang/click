@@ -260,13 +260,14 @@ fn fixed_value_type_matches(ty: ProgramType, pointer: bool, interface_type: Inte
 /// The built-in allocation authority is byte-addressed independently of the
 /// pointer type used by the C caller. Its public declaration keeps the
 /// historical `int32*` spelling, but allocator contracts may name any
-/// modeled data pointer (including pointer-to-pointer storage).
+/// modeled data pointer (including `void *` and pointer-to-pointer storage).
 pub(in crate::surface) fn resource_value_matches_allocation_pointer(
     value: &crate::kernel::ExecutionValue,
 ) -> bool {
-    value
-        .pointer()
-        .is_some_and(|pointer| pointer.program_type().pointee_type().is_some())
+    value.pointer().is_some_and(|pointer| {
+        let ty = pointer.program_type();
+        ty == ProgramType::VoidPointer || ty.pointee_type().is_some()
+    })
 }
 
 /// An `allocation` byte count: an `int32` or a `uint64` allocation size

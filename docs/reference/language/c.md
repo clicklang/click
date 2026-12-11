@@ -2640,12 +2640,11 @@ import "external_alloc.interface.click";
 verifying "external_allocator_contract.c";
 ```
 
-The allocation authority's base is pointer-type independent; the owned range
-uses the returned pointer's logical element width. The declaration therefore
-also works for any modeled data pointer, pointer-to-pointer, or supported
-struct pointer result when the byte size and owned range match that type.
-This is a contract for a compatible allocator boundary, not a general
-`void*` allocator interface. The `allocation` byte count is the block's
+The allocation authority accepts a modeled data pointer, including `void *`,
+independently of how the caller views the storage. The owned range uses the
+pointer's logical element width. An interface returning `void *` can cast its
+result to `uint8 *` in the owned range to describe the bytes
+(`mdtests/an_allocates_result_can_be_a_void_pointer.md`). The `allocation` byte count is the block's
 size, an `int32` or a `uint64`. An allocator that takes a `size_t` states
 its block's 64-bit size with that count, and owns the block with 64-bit
 indices:
