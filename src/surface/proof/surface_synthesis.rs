@@ -8796,13 +8796,30 @@ pub(super) fn synthesize_surface_resource_subject(
                 resource: Box::new(subject),
             });
         }
+        // An author's mark can name an earlier acquisition or initialization
+        // at this address. Its recorded resource must have the same identity.
+        let points = SYNTHESIS_RECORDED_POINTS.with(|slot| slot.borrow().clone());
+        if let Some(points) = points
+            && let Some(subject) = points.marked_states().find_map(|(selector, marked)| {
+                crate::instrumentation::record_deterministic_work(1);
+                if !names_resource(marked) {
+                    return None;
+                }
+                Some(ResourceSubject::At {
+                    selector: selector.clone(),
+                    resource: Box::new(raise(marked)?),
+                })
+            })
+        {
+            return Some(subject);
+        }
         crate::surface::proof::raise_lower_audit::note_reason(|| {
             let identity = match kind {
                 SpecMutexResourceKind::Guard => "acquisition",
                 SpecMutexResourceKind::Live => "initialization",
             };
             format!(
-                "{}: the current state and the named entries do not spell this {identity}",
+                "{}: the current state, entries and marks do not spell this {identity}",
                 kind.name()
             )
         });

@@ -7220,10 +7220,19 @@ impl RecordedStates {
     /// after every program point, so they lead the newest-first walk and
     /// the walk stops at the first program point.
     fn marks(&self, limit: usize) -> Vec<(&ProgramPointSelector, &ExecutionState)> {
-        self.iter_newest_first()
-            .take_while(|(selector, _)| matches!(selector, ProgramPointSelector::Mark(_)))
-            .take(limit)
-            .collect()
+        self.marked_states().take(limit).collect()
+    }
+
+    fn marked_states(&self) -> impl Iterator<Item = (&ProgramPointSelector, &ExecutionState)> {
+        let root = match &self.interface_marks {
+            Some(marks) => &marks.root,
+            None => &self.version.root,
+        };
+        let mut entries = RecordedStatesNewestFirst {
+            pending: Vec::new(),
+        };
+        entries.push_right_spine(root.as_deref());
+        entries.take_while(|(selector, _)| matches!(selector, ProgramPointSelector::Mark(_)))
     }
 }
 

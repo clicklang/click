@@ -1926,6 +1926,28 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn a_mark_names_the_original_mutex_acquisition() {
+        let records = round_trip_records(
+            "a_saved_mutex_guard_does_not_name_a_later_acquisition.md",
+            include_str!(
+                "../../../mdtests/a_saved_mutex_guard_does_not_name_a_later_acquisition.md"
+            ),
+        );
+        let guards = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[6].contains("mutex_guard("))
+            .collect::<Vec<_>>();
+        assert!(!guards.is_empty(), "{records:#?}");
+        assert!(guards.iter().all(|row| row[0] == "same"), "{guards:#?}");
+        assert!(
+            guards
+                .iter()
+                .any(|row| row[7].contains("at(first_acquisition, mutex_guard(")),
+            "{guards:#?}"
+        );
+    }
+
+    #[test]
     fn rewriting_equal_signed_and_unsigned_observations_keeps_real_casts() {
         let records = round_trip_records(
             "mixed_word_rewrite.md",
