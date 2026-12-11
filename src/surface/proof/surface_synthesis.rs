@@ -9505,9 +9505,10 @@ pub(super) fn synthesize_surface_resource_subject(
             // value), except a conversion to a character pointer, which forms
             // the byte view of the whole allocation. A range that carries its
             // allocation where its base's own pointer would not is spelled
-            // through that byte view; otherwise the base already carries the
-            // range's carrier and is cast only to the element type. The whole object of an abstract type, `[p, p + sizeof(T))`,
-            // is spelled over its own pointer, which lowers back to that object.
+            // through that byte view. Other byte ranges keep the view their
+            // base already carries. The whole object of an abstract type,
+            // `[p, p + sizeof(T))`, uses its own pointer when the pointer's
+            // layout supplies the element width.
             let abstract_object = range.wide_bounds().is_some_and(|(start, end)| {
                 start.uint64_as_const() == Some(0)
                     && crate::kernel::TypeParameterName::of_size_term(end).is_some()
@@ -9535,14 +9536,25 @@ pub(super) fn synthesize_surface_resource_subject(
                         cast(bytes, element_pointer)?
                     }
                 }
-                // A base that already carries the allocation keeps it: a
-                // character view goes through `void *`, whose conversion to a
-                // character pointer keeps the value, rather than forming the
-                // byte view of the base's own root.
+                // Keep the allocation view when the base already has it.
                 Some(ProgramType::UInt8Pointer) if range.carrier_has_known_bounds() => cast(
                     cast(surface_base, ProgramType::VoidPointer)?,
                     ProgramType::UInt8Pointer,
                 )?,
+                // A character pointer already counts bytes. Retype any other
+                // base through Click's untyped `Pointer` to keep its view.
+                Some(ProgramType::UInt8Pointer) => {
+                    if spelled_declared_type(&surface_base, parameter_binding, state)
+                        .is_some_and(ProgramType::is_character_pointer)
+                    {
+                        surface_base
+                    } else {
+                        cast(
+                            cast(surface_base, ProgramType::Pointer)?,
+                            ProgramType::UInt8Pointer,
+                        )?
+                    }
+                }
                 Some(element_pointer) => cast(surface_base, element_pointer)?,
             }
         };

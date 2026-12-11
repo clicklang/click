@@ -26,6 +26,23 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
     facts: &ExecutionFacts,
     inherited: &[ProofObligation],
 ) -> Option<ExpressionPath> {
+    // Adding a zero tag discards the pointer carrier, as in C execution.
+    // Use the logical operator on its numeric word so the written sum
+    // survives in a specification, including after contract substitution.
+    let zero_tag = |value: &ProgramValue| {
+        !matches!(value, ProgramValue::PointerInteger(_))
+            && super::super::pointer_tags::tag_word(value)
+                .is_some_and(|bits| MachineOperandView::Shared(&bits).uint64_constant() == Some(0))
+    };
+    let (left, right) = match (op, left, right) {
+        (MachineBinaryOp::Add, ProgramValue::PointerInteger(_), tag) if zero_tag(tag) => {
+            (left.numeric_value(), right)
+        }
+        (MachineBinaryOp::Add, tag, ProgramValue::PointerInteger(_)) if zero_tag(tag) => {
+            (left, right.numeric_value())
+        }
+        _ => (left, right),
+    };
     if matches!(
         left,
         ProgramValue::Pointer(_) | ProgramValue::PointerInteger(_)
