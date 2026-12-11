@@ -15696,8 +15696,7 @@ mod shared_load_atom_comparison_tests {
         assert!(!resources_equal_ignoring_memories(&first, &other_kind));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         for root in [&first_root, &later_root] {
-            let Some(crate::kernel::WrittenWordSlot::Read(_, cache)) =
-                root.node().written_word_slot()
+            let Some(crate::kernel::IntegerReadForm::Slot(_, cache)) = root.integer_read_form()
             else {
                 panic!("expected the original held read");
             };

@@ -676,8 +676,8 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
                 term.node().written_word_slot(),
                 Some(WrittenWordSlot::MixedCall(_))
             );
-        let held_read = match (term.node(), term.node().written_word_slot()) {
-            (KernelTermNode::WrittenMachine(_), Some(WrittenWordSlot::Read(read, _)))
+        let held_read = match term.integer_read_form() {
+            Some(crate::kernel::IntegerReadForm::Slot(read, _))
                 if read.is_registered_at_format(format(term)) =>
             {
                 Some(read)
@@ -811,8 +811,8 @@ pub(in crate::kernel) fn canonical_index(
     // operand view would open its word just to check for those two forms.
     if shared.is_none_or(|root| {
         !matches!(
-            root.node().written_word_slot(),
-            Some(WrittenWordSlot::Read(..))
+            root.integer_read_form(),
+            Some(crate::kernel::IntegerReadForm::Slot(..))
         )
     }) {
         let operand = value.operand_view();
@@ -1908,8 +1908,8 @@ mod tests {
         let (values, loads) = canonical(&root).unwrap();
         assert!(loads[&root.id()]);
         assert!(matches!(
-            root.node().written_word_slot(),
-            Some(WrittenWordSlot::Read(_, word)) if word.get().is_none()
+            root.integer_read_form(),
+            Some(crate::kernel::IntegerReadForm::Slot(_, word)) if word.get().is_none()
         ));
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -1931,8 +1931,8 @@ mod tests {
         let selected = canonical_index(&index).unwrap();
         assert_eq!(selected.shared_operand(), Some(&root));
         assert!(matches!(
-            root.node().written_word_slot(),
-            Some(WrittenWordSlot::Read(_, word)) if word.get().is_none()
+            root.integer_read_form(),
+            Some(crate::kernel::IntegerReadForm::Slot(_, word)) if word.get().is_none()
         ));
         assert!(!root.has_cached_machine_leaf());
     }

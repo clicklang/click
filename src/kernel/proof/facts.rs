@@ -3893,7 +3893,7 @@ mod integer_equality_fact_index_tests {
         assert!(!raw.has_cached_machine_leaf());
 
         let held = KernelTerm::from_owned_machine_read(format, read);
-        let Some(WrittenWordSlot::Read(_, legacy)) = held.node().written_word_slot() else {
+        let Some(crate::kernel::IntegerReadForm::Slot(_, legacy)) = held.integer_read_form() else {
             panic!("held read");
         };
         assert_eq!(

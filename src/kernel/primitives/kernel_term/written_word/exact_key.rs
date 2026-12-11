@@ -857,7 +857,8 @@ mod tests {
             assert!(!compound.has_native_output());
         }
         for (root, exact) in [(&operands[9], true), (&operands[10], false)] {
-            let Some(WrittenWordSlot::Read(read, output)) = root.node().written_word_slot() else {
+            let Some(crate::kernel::IntegerReadForm::Slot(read, output)) = root.integer_read_form()
+            else {
                 panic!("read slot");
             };
             assert_eq!(read.written_read_parts().0.is_exact_read(), exact);

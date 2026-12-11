@@ -1519,8 +1519,8 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
                 && let MachineOperandView::Shared(root) = operand
                 && (matches!(root.node(), KernelTermNode::MemoryLoad { .. })
                     || matches!(
-                        root.node().written_word_slot(),
-                        Some(WrittenWordSlot::Read(..))
+                        root.integer_read_form(),
+                        Some(crate::kernel::IntegerReadForm::Slot(..))
                     ))
             {
                 // A direct written read contributes its occurrence. A boxed

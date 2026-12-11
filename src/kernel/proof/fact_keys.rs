@@ -5239,8 +5239,8 @@ mod memory_state_alpha_tests {
             compare::<false>(&word, &retained, true, true);
 
             let held = KernelTerm::from_owned_machine_read(MachineIntegerType::Int64, read);
-            let Some(crate::kernel::WrittenWordSlot::Read(_, compatibility)) =
-                held.node().written_word_slot()
+            let Some(crate::kernel::IntegerReadForm::Slot(_, compatibility)) =
+                held.integer_read_form()
             else {
                 panic!("held read");
             };

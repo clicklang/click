@@ -395,13 +395,13 @@ fn execution_cast_keeps_the_registered_word_slot_cold() {
     };
     assert_eq!(operand.ty(), &KernelType::Program(ProgramType::Int64));
     assert!(matches!(
-        operand.node().written_word_slot(),
-        Some(crate::kernel::WrittenWordSlot::Read(held, output))
+        operand.integer_read_form(),
+        Some(crate::kernel::IntegerReadForm::Slot(held, output))
             if held.identity() == read.identity() && output.get().is_none()
     ));
     assert!(matches!(
-        root.node().written_word_slot(),
-        Some(crate::kernel::WrittenWordSlot::Read(held, output))
+        root.integer_read_form(),
+        Some(crate::kernel::IntegerReadForm::Slot(held, output))
             if held.identity() == read.identity() && output.get().is_none()
     ));
     assert_eq!(KernelTermExport::machine_export_count(), exports);

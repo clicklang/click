@@ -3,7 +3,7 @@
 use super::*;
 use crate::kernel::{
     KernelTerm, KernelTermNode, KernelType, MachineBinaryOp, MachineOperandView,
-    SharedMachineIntegerTerm, WrittenWordSlot,
+    SharedMachineIntegerTerm,
 };
 use std::collections::HashMap;
 
@@ -26,9 +26,7 @@ pub(super) fn transport_framed_index(
 /// A selected index read can be imported at either signed reading of its
 /// width without opening its written word.
 fn held_index_read(root: &KernelTerm) -> Option<&WrittenMachineRead> {
-    let (KernelTermNode::WrittenMachine(_), Some(WrittenWordSlot::Read(read, _))) =
-        (root.node(), root.node().written_word_slot())
-    else {
+    let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() else {
         return None;
     };
     let KernelType::Program(ty) = root.ty() else {
@@ -519,8 +517,8 @@ mod tests {
             let offset = transported_scaled_index(held, 12, wide);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(matches!(
-                root.node().written_word_slot(),
-                Some(WrittenWordSlot::Read(_, word)) if word.get().is_none()
+                root.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Slot(_, word)) if word.get().is_none()
             ));
             assert!(!root.has_cached_machine_leaf());
             let (index, width) = match offset.view() {
@@ -659,7 +657,7 @@ mod tests {
                 .map(|after| transport_framed_index(&input, after, None).unwrap());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!root.has_cached_machine_leaf());
-            if let Some(WrittenWordSlot::Read(_, word)) = root.node().written_word_slot() {
+            if let Some(crate::kernel::IntegerReadForm::Slot(_, word)) = root.integer_read_form() {
                 assert!(word.get().is_none());
             }
             assert_eq!(outcomes[1], input);

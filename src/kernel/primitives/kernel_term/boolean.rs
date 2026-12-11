@@ -697,8 +697,8 @@ fn graph_predicate_operand(
 fn written_predicate_operand(root: &KernelTerm) -> MachineOperandView<'_> {
     if root.ty() == &KernelType::Program(ProgramType::UInt64)
         && matches!(
-            root.node().written_word_slot(),
-            Some(WrittenWordSlot::Read(..))
+            root.integer_read_form(),
+            Some(crate::kernel::IntegerReadForm::Slot(..))
         )
     {
         return MachineOperandView::Shared(root);

@@ -763,7 +763,7 @@ fn matching_signed_store_values_borrow_the_read_across_carriers() {
     assert!(store_values_proven_equal(&retained, &native, &assumptions));
     assert!(store_values_proven_equal(&native, &retained, &assumptions));
 
-    let Some(WrittenWordSlot::Read(_, output)) = root.node().written_word_slot() else {
+    let Some(crate::kernel::IntegerReadForm::Slot(_, output)) = root.integer_read_form() else {
         panic!("retained read");
     };
     assert!(output.get().is_none());

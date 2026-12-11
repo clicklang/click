@@ -2539,7 +2539,8 @@ impl<'a> RecordedInteger<'a> {
                     KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
                 ) =>
             {
-                let WrittenWordSlot::Read(read, _) = root.node().written_word_slot()? else {
+                let crate::kernel::IntegerReadForm::Slot(read, _) = root.integer_read_form()?
+                else {
                     return None;
                 };
                 let (load, kind) = read.identity();
@@ -2768,8 +2769,8 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
         return Some(());
     }
     if matches!(
-        term.node().written_word_slot(),
-        Some(WrittenWordSlot::Read(..))
+        term.integer_read_form(),
+        Some(crate::kernel::IntegerReadForm::Slot(..))
     ) {
         HeldMachineShape::Read.hash(hash);
         return Some(());
@@ -2832,7 +2833,7 @@ fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) 
     };
     if let Some(root) = held.shared() {
         if root.ty() == &KernelType::Program(ProgramType::Int64)
-            && let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot()
+            && let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form()
         {
             return read.is_registered_at_format(MachineIntegerType::Int64)
                 && (root.with_machine_observation_type(format) == *term
@@ -2855,8 +2856,8 @@ fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) 
                     ) {
                         (Some(left), Some(right)) => left == right,
                         _ if matches!(
-                            root.node().written_word_slot(),
-                            Some(WrittenWordSlot::Read(..))
+                            root.integer_read_form(),
+                            Some(crate::kernel::IntegerReadForm::Slot(..))
                         ) =>
                         {
                             false
@@ -3045,7 +3046,7 @@ impl LocalEnvironment {
             }
             if let Some(root) = held.shared() {
                 if root.ty() == &KernelType::Program(ProgramType::Int64)
-                    && matches!(root.node().written_word_slot(), Some(WrittenWordSlot::Read(..)))
+                    && matches!(root.integer_read_form(), Some(crate::kernel::IntegerReadForm::Slot(..)))
                 {
                     return RecordedInteger::from_operand(MachineOperandView::Shared(root))
                         == Some(RecordedInteger::from(term));
@@ -3061,7 +3062,7 @@ impl LocalEnvironment {
                     return recorded == RecordedInteger::from(term);
                 }
                 matches!(operand, MachineOperandView::Shared(root)
-                    if root.node().written_word_slot().is_none_or(|slot| !matches!(slot, WrittenWordSlot::Read(..)))
+                    if !matches!(root.integer_read_form(), Some(crate::kernel::IntegerReadForm::Slot(..)))
                     && MachineIntegerType::from_program_type(held.program_type())
                         .is_some_and(|format| KernelTermImport::default().machine(format, term) == *root))
             }
@@ -13807,8 +13808,8 @@ mod local_variable_spelling_tests {
                 .collect::<Vec<_>>(),
             [&name]
         );
-        assert!(matches!(root.node().written_word_slot(),
-            Some(WrittenWordSlot::Read(_, output)) if output.get().is_none()));
+        assert!(matches!(root.integer_read_form(),
+            Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none()));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
