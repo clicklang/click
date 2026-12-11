@@ -605,17 +605,22 @@ fn linux_rbtree_locked_contracts_verify_offline() {
         ("rbtree_replace.click", 5usize),
         ("rbtree_rotate.click", 2usize),
         ("rbtree_traversal.click", 13usize),
+        ("rbtree_insert_helpers.click", 7usize),
+        ("rbtree_insert.click", 25usize),
     ];
     let layout = import_layout(
         &manifest,
         &[
             SIDECAR,
             "rbtree_base.click",
+            "rbtree_model.click",
             "rbtree_helpers.click",
             "rbtree_postorder.click",
             "rbtree_replace.click",
             "rbtree_rotate.click",
             "rbtree_traversal.click",
+            "rbtree_insert_helpers.click",
+            "rbtree_insert.click",
             project::FILE_NAME,
             project::LOCK_NAME,
             ARTIFACT,

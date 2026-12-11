@@ -82,8 +82,13 @@ fn measured_join(exits: &[ExecutionState]) -> (ExecutionState, usize) {
         KernelVariableGenerator::fresh_for_execution(BTreeSet::from([Variable(30000000)]));
     let mut budget = ExecutionBudget::default();
     let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-        let bookkeeping =
-            join_loop_exit_storage_bookkeeping(&mut successor, exits, &mut variables, &mut budget)?;
+        let bookkeeping = join_loop_exit_storage_bookkeeping(
+            &mut successor,
+            exits,
+            &BTreeSet::new(),
+            &mut variables,
+            &mut budget,
+        )?;
         let abstracted = LoopExitAbstraction {
             locals: &[],
             uninitialized: &[],
@@ -357,6 +362,83 @@ fn joined_call_epochs_do_not_transport_uncached_loads_or_hide_real_blocks() {
         )
         .unwrap()
         .contains("memory")
+    );
+}
+
+#[test]
+fn exit_join_drops_forgotten_local_slot_and_intersects_initialized_bytes() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cur_slot = SymbolicMemory::local_pointer("cur");
+    let saved_slot = SymbolicMemory::local_pointer("saved");
+    let shared_memory = SymbolicMemory::new()
+        .with_block(cur_slot.base.clone(), 4)
+        .with_block(saved_slot.base.clone(), 4)
+        .store(cur_slot.clone(), int32(1));
+    let mut shared = ExecutionState::new()
+        .with_local("cur", int32(1))
+        .with_local("saved", int32(0))
+        .with_memory(shared_memory.clone());
+    assert!(shared.locals.forget_initialization("saved"));
+
+    // Exit 0 keeps `cur` cached in memory and leaves `saved` uninitialized.
+    let exit0 = shared.clone();
+
+    // Exit 1 reassigned `cur` and initialized `saved`, then an aliasing store
+    // forgot both cached local cells and recorded them in `heap.initialized`.
+    let mut exit1_memory = shared_memory
+        .clone()
+        .store(cur_slot.clone(), int32(2))
+        .store(saved_slot.clone(), int32(9));
+    std::sync::Arc::make_mut(&mut exit1_memory.cells).remove(&cur_slot);
+    std::sync::Arc::make_mut(&mut exit1_memory.cells).remove(&saved_slot);
+    let init = &mut std::sync::Arc::make_mut(&mut exit1_memory.heap).initialized;
+    init.record(&cur_slot, 4);
+    init.record(&saved_slot, 4);
+    let exit1 = shared
+        .clone()
+        .with_local("cur", int32(2))
+        .with_local("saved", int32(9))
+        .with_memory(exit1_memory);
+
+    let head = LoopHead {
+        top: shared.clone(),
+        body: shared.clone(),
+        guard: shared.clone(),
+        entry: shared,
+        iterations: IntegerTerm::Constant(0.into()),
+        resource_failures: Vec::new(),
+        borrow_requirements: Vec::new(),
+        effect_checks: Vec::new(),
+    };
+    let facts = ExecutionFacts::new();
+    let mut requirements = Vec::new();
+    let (joined, restatements) = abstract_loop_exit_states(
+        &head,
+        &ProgramStatement::Skip,
+        &[],
+        &[&exit0, &exit1],
+        &[&facts, &facts],
+        &[],
+        &PureFactContext::new(),
+        &mut requirements,
+        &mut KernelVariableGenerator::fresh_for_execution(BTreeSet::new()),
+        &mut ExecutionBudget::default(),
+    )
+    .expect("loop exit join should accept forgotten local slot and differing initialized bytes");
+    assert!(requirements.is_empty());
+    assert_eq!(restatements.len(), 2);
+    assert!(joined.locals.is_uninitialized_object("saved"));
+    assert!(
+        joined.memory().cells.get(&cur_slot).is_none(),
+        "successor must not claim a cached cell that an exit forgot"
+    );
+    assert!(
+        joined.memory().heap.initialized.covers(&cur_slot, 4),
+        "bytes initialized on every exit stay initialized"
+    );
+    assert!(
+        !joined.memory().heap.initialized.covers(&saved_slot, 4),
+        "bytes initialized on only one exit must not be claimed initialized"
     );
 }
 
