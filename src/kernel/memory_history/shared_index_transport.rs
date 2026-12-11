@@ -514,10 +514,18 @@ mod tests {
             assert!(!index_syntax_equal(&held, &index_of(&sibling)));
             let offset = transported_scaled_index(held, 12, wide);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert!(matches!(
-                root.integer_read_form(),
-                Some(crate::kernel::IntegerReadForm::Slot(_, word)) if word.get().is_none()
-            ));
+            // An owned UInt64 read is its typed descriptor; narrower and
+            // signed reads keep their written slot.
+            match root.integer_read_form() {
+                Some(crate::kernel::IntegerReadForm::Slot(_, word)) => {
+                    assert_ne!(format, MachineIntegerType::UInt64);
+                    assert!(word.get().is_none());
+                }
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. }) => {
+                    assert_eq!(format, MachineIntegerType::UInt64);
+                }
+                None => panic!("an owned read"),
+            }
             assert!(!root.has_cached_machine_leaf());
             let (index, width) = match offset.view() {
                 OffsetView::Int32Scaled { index, byte_width } => {

@@ -13934,8 +13934,12 @@ mod local_variable_spelling_tests {
                 .collect::<Vec<_>>(),
             [&name]
         );
-        assert!(matches!(root.integer_read_form(),
-            Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none()));
+        assert!(
+            matches!(
+                root.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+            ) && !root.has_cached_machine_leaf()
+        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

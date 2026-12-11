@@ -3286,10 +3286,12 @@ mod owned_integer_tests {
                 assert!(selected.written_read_key() == selections[index].written_read_key());
                 assert_eq!((cell, actual_kind), (&address, kind));
                 assert_eq!(exact_read.identity(), reads[index].identity());
-                assert!(matches!(
-                    word.operand_root().integer_read_form(),
-                    Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none()
-                ));
+                assert!(
+                    matches!(
+                        word.operand_root().integer_read_form(),
+                        Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+                    ) && !word.operand_root().has_cached_machine_leaf()
+                );
                 let value = ProgramValue::UInt64(word.clone());
                 assert_eq!(&ProgramStorageKey::native(&value), owner.storage_key());
                 assert!(!owner.has_written_machine_output());

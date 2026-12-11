@@ -1047,13 +1047,15 @@ mod tests {
                     expected
                 );
             }
-            assert!(
-                matches!(right.operand_root().integer_read_form(), Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none())
-            );
+            assert!(matches!(
+                right.operand_root().integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+            ));
         }
-        assert!(
-            matches!(left.operand_root().integer_read_form(), Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none())
-        );
+        assert!(matches!(
+            left.operand_root().integer_read_form(),
+            Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+        ));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

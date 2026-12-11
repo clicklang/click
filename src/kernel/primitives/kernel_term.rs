@@ -2541,6 +2541,14 @@ impl KernelTerm {
         format: MachineIntegerType,
         read: WrittenMachineRead,
     ) -> Self {
+        // An owned UInt64 read is its typed descriptor. An inline block whose
+        // export re-interns it keeps the written slot (`Load::at_shared`).
+        if format == MachineIntegerType::UInt64
+            && read.written_read_parts().1.shared().export_keeps_handle()
+            && let Some(descriptor) = read.producer(format)
+        {
+            return descriptor;
+        }
         Self::from_written_word_input(
             format,
             WrittenWordInput::Word(WrittenWordSlot::Read(read, OnceLock::new())),
@@ -3406,10 +3414,12 @@ mod tests {
             assert!(!key.matches_native(&wrong_carrier));
             keys.push(key);
             assert!(!application.has_written_scalar_argument_output(0));
-            assert!(matches!(
-                prepared.integer_read_form(),
-                Some(crate::kernel::IntegerReadForm::Slot(_, word)) if word.get().is_none()
-            ));
+            assert!(
+                matches!(
+                    prepared.integer_read_form(),
+                    Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+                ) && !prepared.has_cached_machine_leaf()
+            );
             assert_eq!(prepared.ty(), &KernelType::Program(format.program_type()));
         }
         assert_eq!(keys[0], keys[1]);

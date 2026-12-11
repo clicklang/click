@@ -1907,10 +1907,12 @@ mod tests {
 
         let (values, loads) = canonical(&root).unwrap();
         assert!(loads[&root.id()]);
-        assert!(matches!(
-            root.integer_read_form(),
-            Some(crate::kernel::IntegerReadForm::Slot(_, word)) if word.get().is_none()
-        ));
+        assert!(
+            matches!(
+                root.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+            ) && !root.has_cached_machine_leaf()
+        );
         assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let result = KernelTermExport::machine(&values[&root.id()]).unwrap();
@@ -1930,10 +1932,12 @@ mod tests {
         let index = SharedMachineIntegerTerm::from_shared(T::UInt64, root.clone()).unwrap();
         let selected = canonical_index(&index).unwrap();
         assert_eq!(selected.shared_operand(), Some(&root));
-        assert!(matches!(
-            root.integer_read_form(),
-            Some(crate::kernel::IntegerReadForm::Slot(_, word)) if word.get().is_none()
-        ));
+        assert!(
+            matches!(
+                root.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+            ) && !root.has_cached_machine_leaf()
+        );
         assert!(!root.has_cached_machine_leaf());
     }
 
