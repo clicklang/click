@@ -314,10 +314,7 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new, struct rb_root
     have new->rb_right == 0 by close();
     have new->__rb_parent_color == old(victim->__rb_parent_color) by close();
     have new->__rb_parent_color == at(before_copy, victim->__rb_parent_color) by close();
-    have ((new->__rb_parent_color & ~3u64) as (struct rb_node *)) == parent by {
-        rewrite(new->__rb_parent_color, at(before_copy, victim->__rb_parent_color));
-        close();
-    }
+    have ((new->__rb_parent_color & ~3u64) as (struct rb_node *)) == parent by close();
     let l2 = fold(rb_at(0), { model: RbTree::Empty });
     let r2 = fold(rb_at(0), { model: RbTree::Empty });
     let u = fold(rb_at(new), {
