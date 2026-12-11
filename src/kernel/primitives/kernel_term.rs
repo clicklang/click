@@ -3946,6 +3946,23 @@ impl KernelTermExport {
 
     #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn integer(&mut self, term: &KernelTerm) -> Result<SharedIntegerTerm, &'static str> {
+        // An Integer root is its own shared term. Only these node kinds can
+        // reach an earlier branch of `argument` and return a carried value.
+        if term.ty() == &KernelType::Integer
+            && !matches!(
+                term.node(),
+                KernelTermNode::WrittenMachine(_)
+                    | KernelTermNode::ObservedPointer(_)
+                    | KernelTermNode::MachineLiteral(_)
+                    | KernelTermNode::ThreadHandle(_)
+                    | KernelTermNode::CallArgument(_)
+                    | KernelTermNode::ImportedScalar(_)
+                    | KernelTermNode::ObservedArgument(_)
+                    | KernelTermNode::NativeDescriptor(_)
+            )
+        {
+            return Ok(SharedIntegerTerm::from_root(term.clone()));
+        }
         let _conversion = crate::omt_census::enter("integer");
         #[cfg(test)]
         INTEGER_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
