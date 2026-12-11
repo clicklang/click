@@ -1545,9 +1545,8 @@ pub(super) fn synthesize_surface_address_equality(
     })
 }
 
-/// `&loc[i]`: an element address of the automatic local array whose storage
-/// block the address is in, found through the locals' slot index, with its
-/// element index read from the address's offset at the array's element width.
+/// `&array[i]`: an element address found through the array's storage slot,
+/// with the index read from the address's offset at the declared width.
 fn synthesize_local_array_element_address(
     address: &Address,
     parameter_binding: ParameterBinding<'_>,
@@ -2401,7 +2400,7 @@ fn synthesize_viewable_segment(
     {
         return Some(saved);
     }
-    if wide {
+    let segment = if wide {
         synthesize_wide_zero_based_loadable_segment(
             base,
             bytes,
@@ -2444,7 +2443,57 @@ fn synthesize_viewable_segment(
                 bound_variables,
             )
         })
-    }
+    };
+    segment.or_else(|| {
+        synthesize_slice_loadable_segment(
+            base,
+            bytes,
+            wide,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    })
+}
+
+/// A slice's data pointer and count are Surface expressions, including a
+/// displaced data pointer and lengths selected from an earlier state.
+fn synthesize_slice_loadable_segment(
+    base: &Address,
+    bytes: MachineOperandView<'_>,
+    wide: bool,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    let (base, width) =
+        slices::slice_data_pointer_with_width(base, parameter_binding, state, bound_variables)?;
+    let (start, end) = if wide {
+        let (count, scale) = wide_count_elements(bytes);
+        if width != scale {
+            return None;
+        }
+        (
+            ProgramValue::uint64_literal(0),
+            raise_written_word(count, parameter_binding, state, bound_variables)?,
+        )
+    } else {
+        let byte_count = bytes.word32_constant()?;
+        let elements = byte_count
+            .checked_div(width)
+            .filter(|count| count * width == byte_count)?;
+        (
+            int32(0),
+            program_operand(ProgramExpression::value(int32(elements))),
+        )
+    };
+    Some(SyntaxProposition::ResourceViewable {
+        resource: ResourceSubject::SavedMemory {
+            base,
+            start: program_operand(ProgramExpression::value(start)),
+            end: Some(end),
+        },
+    })
 }
 
 /// A wide byte count read as the lowering of a 64-bit range writes it: the
@@ -13018,11 +13067,21 @@ fn synthesize_surface_pointer_in_frame(
     if let Some(name) = local_array_at_storage(pointer, state) {
         return Some(ProgramExpression::Variable(surface_local_name(name)));
     }
-    if let [(_, element_type, _)] = state
+    if let [(name, element_type, _)] = state
         .locals()
         .array_objects_with_slot_in(&pointer.base)
         .as_slice()
-        && in_declared_scalar_array(pointer, *element_type)
+        && (in_declared_scalar_array(pointer, *element_type)
+            || (pointer.base.is_static_storage_block()
+                && matches!(pointer.offset.view(), OffsetView::Int32Scaled { .. })
+                && SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+                    slot.borrow().as_ref().is_some_and(|owners| {
+                        owners
+                            .storage_arrays
+                            .get(*name)
+                            .is_some_and(|(_, dimensions)| dimensions.len() == 1)
+                    })
+                })))
         && let Some(SyntaxTerm::ProgramExpression(element)) = synthesize_local_array_element_address(
             pointer,
             parameter_binding,

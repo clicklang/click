@@ -1959,6 +1959,25 @@ void increment(uint32* p, int32 done, int32 slack) {
     }
 
     #[test]
+    fn an_algebraic_rewrite_raises_the_arm_selected_by_its_constructor() {
+        let records = round_trip_records(
+            "an_application_over_an_arm_binding_outside_its_arm_is_unbound.md",
+            include_str!(
+                "../../../mdtests/an_application_over_an_arm_binding_outside_its_arm_is_unbound.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[4] == "rewrite"
+                    && row[7].contains("reparent(T::Empty(), b)")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn discarded_memcpy_result_keeps_the_destination_byte_view() {
         let records = raised_round_trips(
             "memcpy_character_view.md",
@@ -2211,6 +2230,40 @@ void by_call(int32* p) {
                 "{expected}: {lines:#?}"
             );
         }
+    }
+
+    #[test]
+    fn a_disjoint_address_or_uses_the_base_as_written() {
+        let records = round_trip_records(
+            "disjoint_address.md",
+            r#"
+```c filename=tag.c
+struct node { unsigned long word; };
+void mark(struct node *node, struct node *child) { node->word |= 1; }
+```
+```click
+verifying "tag.c";
+void mark(struct node* node, struct node* child) {
+    owns node->word;
+    requires (address(child) & 1u64) == 0u64;
+    requires node->word == (address(child) | (node->word & 1u64));
+    ensures true;
+} by {
+    step_until(function.exit);
+    have node->word == (at(function.entry, node->word) | 1u64) by close();
+    have node->word == (address(child) | 1u64) by {
+        rewrite(node->word, at(function.entry, node->word) | 1u64);
+        deduce(
+            (address(child) & 1u64) == 0u64,
+            at(function.entry, node->word) == (address(child) | (at(function.entry, node->word) & 1u64))
+        );
+    }
+}
+```
+"#,
+        );
+        assert!(records.iter().any(|row| row[4] == "apply"), "{records:#?}");
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]
