@@ -1150,10 +1150,36 @@ fn nominal_pointer_constructor_matches_preserve_the_checked_payload() {
         Some(CAccessClass::Struct(CStructClass::opaque("other"))),
         None,
     ] {
-        let valid = actual_class.as_ref() == Some(&class);
+        let missing_domain = actual_class.is_none();
+        let kept_path = missing_domain || actual_class.as_ref() == Some(&class);
         let payload =
             ProgramValue::typed_pointer(Address::symbolic(Variable(44)), ProgramType::Int32Pointer)
                 .with_pointer_object_class(actual_class);
+        let typed_payload = payload
+            .clone()
+            .with_pointer_object_class(Some(class.clone()));
+        let domain = crate::kernel::object_types::checked_call_type_fact(&payload, &class);
+        let check_obligations = |obligations: &[ProofObligation]| {
+            assert_eq!(obligations.len(), usize::from(missing_domain));
+            if let [obligation] = obligations {
+                assert!(!obligation.is_assumable());
+                assert_eq!(obligation.proposition(), &domain);
+                let Proposition::Predicate { arguments, .. } = obligation.proposition() else {
+                    panic!("expected a nominal domain obligation");
+                };
+                let [Term::ProgramValue(value)] = arguments.as_slice() else {
+                    panic!("expected the constructor's input pointer");
+                };
+                assert!(
+                    value
+                        .value()
+                        .pointer()
+                        .unwrap()
+                        .object_type_evidence()
+                        .is_none()
+                );
+            }
+        };
         let constructor = SpecAlgebraicExpression {
             algebraic_type: ty.clone(),
             node: SpecAlgebraicExpressionNode::Constructor {
@@ -1182,15 +1208,16 @@ fn nominal_pointer_constructor_matches_preserve_the_checked_payload() {
             &mut SpecEvaluation::logical(&mut ExecutionBudget::new()),
         )
         .expect("typed pointer match");
-        assert_eq!(paths.len(), usize::from(valid));
-        if valid {
-            assert!(paths[0].value.shared().is_some());
-            assert_eq!(paths[0].value.clone().into_native(), payload);
-            let ProgramValue::Pointer(expected) = &payload else {
+        assert_eq!(paths.len(), usize::from(kept_path));
+        if let [path] = paths.as_slice() {
+            check_obligations(&path.obligations);
+            assert!(path.value.shared().is_some());
+            assert_eq!(path.value.clone().into_native(), typed_payload);
+            let ProgramValue::Pointer(expected) = &typed_payload else {
                 unreachable!()
             };
             assert_eq!(
-                paths[0].value.pointer().unwrap().object_origin_evidence(),
+                path.value.pointer().unwrap().object_origin_evidence(),
                 expected.object_origin_evidence()
             );
         }
@@ -1225,9 +1252,10 @@ fn nominal_pointer_constructor_matches_preserve_the_checked_payload() {
             &mut SpecEvaluation::logical(&mut ExecutionBudget::new()),
         )
         .expect("typed model match");
-        assert_eq!(paths.len(), usize::from(valid));
-        if valid {
-            assert!(paths[0].value.clone().into_native_compat().is_well_formed());
+        assert_eq!(paths.len(), usize::from(kept_path));
+        if let [path] = paths.as_slice() {
+            check_obligations(&path.obligations);
+            assert!(path.value.clone().into_native_compat().is_well_formed());
         }
     }
 }

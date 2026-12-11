@@ -49,7 +49,7 @@ fn selected_constructor_domain_recovery_ignores_growing_context() {
         }
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
             let recovered = lower(&source, &context, true);
-            assert!(lower(&source, &context, false).is_empty());
+            assert!(owes_nominal_domain(&lower(&source, &context, false)));
             recovered
         });
         assert_eq!(paths.len(), 1);

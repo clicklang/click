@@ -50,9 +50,8 @@ fn lower(
     }
     .unwrap()
 }
-/// Lowering keeps the call without type evidence; the one path owes
-/// `is_a<node>(p)` instead of being dropped.
-fn owes_call_domain(paths: &[SpecPropositionPath]) -> bool {
+/// A typed pointer input with no evidence owes `is_a<node>(p)` on its path.
+fn owes_nominal_domain(paths: &[SpecPropositionPath]) -> bool {
     let [path] = paths else { return false };
     path.obligations.len() == 1
         && crate::kernel::object_types::is_checked_call_type_fact(path.obligations[0].proposition())
@@ -62,7 +61,7 @@ fn held_call_domains_are_explicit_and_scoped() {
     let _session = VerificationSession::enter();
     let source = clause(value(945_001));
     let parent = PureFactContext::new();
-    assert!(owes_call_domain(&lower(&source, &parent, false)));
+    assert!(owes_nominal_domain(&lower(&source, &parent, false)));
     let paths = lower(&source, &parent, true);
     let [path] = paths.as_slice() else {
         panic!("one selected body path expected")
@@ -80,8 +79,8 @@ fn held_call_domains_are_explicit_and_scoped() {
     let discharged = lower(&source, &opened, false);
     assert_eq!(discharged.len(), 1);
     assert!(discharged[0].obligations.is_empty());
-    assert!(owes_call_domain(&lower(&source, &parent, false)));
-    assert!(owes_call_domain(&lower(
+    assert!(owes_nominal_domain(&lower(&source, &parent, false)));
+    assert!(owes_nominal_domain(&lower(
         &clause(value(945_002)),
         &opened,
         false
@@ -146,7 +145,7 @@ fn held_constructor_domains_are_scoped_and_require_compatible_evidence() {
     let _session = VerificationSession::enter();
     let source = constructor_clause(value(945_011));
     let parent = PureFactContext::new();
-    assert!(lower(&source, &parent, false).is_empty());
+    assert!(owes_nominal_domain(&lower(&source, &parent, false)));
     let paths = lower(&source, &parent, true);
     assert_eq!(paths.len(), 1);
     let receipts: Vec<_> = paths[0]
@@ -162,9 +161,15 @@ fn held_constructor_domains_are_scoped_and_require_compatible_evidence() {
     for receipt in &receipts {
         opened = opened.assume_proposition(receipt.clone());
     }
-    assert_eq!(lower(&source, &opened, false).len(), 1);
-    assert!(lower(&source, &parent, false).is_empty());
-    assert!(lower(&constructor_clause(value(945_012)), &opened, false).is_empty());
+    let discharged = lower(&source, &opened, false);
+    assert_eq!(discharged.len(), 1);
+    assert!(discharged[0].obligations.is_empty());
+    assert!(owes_nominal_domain(&lower(&source, &parent, false)));
+    assert!(owes_nominal_domain(&lower(
+        &constructor_clause(value(945_012)),
+        &opened,
+        false
+    )));
     let wrong = value(945_011)
         .with_pointer_object_class(Some(CAccessClass::Struct(CStructClass::opaque("other"))));
     assert!(lower(&constructor_clause(wrong), &parent, true).is_empty());

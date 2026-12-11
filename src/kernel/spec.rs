@@ -4226,16 +4226,23 @@ fn evaluate_spec_algebraic_non_call_in(
                                 scope.state.memory(),
                                 &context,
                             ) {
-                                if !budget.recover_resource_call_types
-                                    || !matches!(&value, ProgramValue::Pointer(pointer)
-                                        if pointer.object_type_evidence().is_none())
+                                if !matches!(&value, ProgramValue::Pointer(pointer)
+                                    if pointer.object_type_evidence().is_none())
                                 {
                                     budget.record_dropped_object_pointer_class(class);
                                     continue;
                                 }
-                                // A held body asserts the constructor's nominal
-                                // field domain, just as it asserts a call's domain.
-                                // Never replace incompatible positive evidence.
+                                // Require the input's domain before attaching
+                                // the checked type to the constructor field.
+                                if !budget.recover_resource_call_types {
+                                    let domain =
+                                        crate::kernel::object_types::checked_call_type_fact(
+                                            &value, class,
+                                        );
+                                    field_path
+                                        .obligations
+                                        .push(ProofObligation::evaluation_domain(domain));
+                                }
                                 value =
                                     value.clone().with_pointer_object_class(Some(class.clone()));
                             }
