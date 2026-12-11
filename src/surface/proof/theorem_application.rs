@@ -289,9 +289,8 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     // The theorem's native parameters, at the types it declares them.
     let theorem_parameter_types = super::pure_theorems::theorem_native_parameter_types(&theorem);
     let lower = |proposition: &SyntaxProposition| {
-        let proposition = substitute_click_proposition(proposition, &resource_bindings)?;
         lower_fixed_state_proposition_through_kernel_with(
-            &proposition,
+            proposition,
             lowering_assumptions,
             ContractEnvironment::new(&values, &array_refs)
                 .with_click_parameter_types(&theorem_parameter_types),
@@ -300,6 +299,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
             FixedStateLoweringOptions {
                 algebraic_values: Some(&algebraic_values),
                 integer_values: Some(&integer_values),
+                resource_values: Some(&resource_bindings),
                 bound_array_memories: Some(&bound_array_memories),
                 pointer_element_widths: pointer_element_widths.clone(),
                 ..Default::default()
@@ -475,12 +475,8 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
         // from the requirements checked above. Instantiating that conclusion
         // reconstructs its term; it must not demand a second proof during
         // lowering. Argument evaluation retains its own use-site checks.
-        let conclusion =
-            substitute_click_proposition(conclusion, &resource_bindings).map_err(|message| {
-                theorem_application_error(claim_label, path_index, tactic_index, message)
-            })?;
         let conclusion = lower_fixed_state_proposition_retaining_requirements(
-            &conclusion,
+            conclusion,
             lowering_assumptions,
             ContractEnvironment::new(&values, &array_refs)
                 .with_click_parameter_types(&theorem_parameter_types),
@@ -489,6 +485,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
             FixedStateLoweringOptions {
                 algebraic_values: Some(&algebraic_values),
                 integer_values: Some(&integer_values),
+                resource_values: Some(&resource_bindings),
                 bound_array_memories: Some(&bound_array_memories),
                 pointer_element_widths: pointer_element_widths.clone(),
                 ..Default::default()
@@ -2337,8 +2334,8 @@ pub(super) fn theorem_resource_argument_bindings(
     context: &TheoremApplicationContext<'_>,
     assumptions: &PureFactContext,
     spec_definitions: SpecDefinitions<'_>,
-) -> Result<BTreeMap<String, SyntaxTerm>, String> {
-    let mut bindings = BTreeMap::new();
+) -> Result<PersistentBinderMap<crate::kernel::Resource>, String> {
+    let mut bindings = PersistentBinderMap::default();
     for (parameter, argument) in theorem.parameters().iter().zip(&application.arguments) {
         if parameter.click_type() != &ClickType::Resource {
             continue;
@@ -2372,13 +2369,7 @@ pub(super) fn theorem_resource_argument_bindings(
         let Proposition::ResourceContains { parent, .. } = lowered else {
             return Err("resource argument has unresolved span requirements".into());
         };
-        bindings.insert(
-            parameter.name().to_string(),
-            SyntaxTerm::Resource(Box::new(ResourceSubject::Captured {
-                value: *parent,
-                source: subject.clone(),
-            })),
-        );
+        bindings.insert(parameter.name().to_string(), *parent);
     }
     Ok(bindings)
 }

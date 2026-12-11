@@ -304,6 +304,10 @@ pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     /// Checked mathematical Integer bindings of the surrounding scope.
     pub(in crate::surface) integer_values:
         Option<&'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
+    /// The resources a theorem application binds its `Resource` parameters
+    /// to.
+    pub(in crate::surface) resource_values:
+        Option<&'a PersistentBinderMap<crate::kernel::Resource>>,
     /// Array-valued names bound to array references of their own, as a theorem
     /// application binds its parameters. An argument that names another state
     /// (`old(a)`, `at(mark, a)`) binds the parameter to that state's memory;
@@ -509,6 +513,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
     let FixedStateLoweringOptions {
         algebraic_values,
         integer_values,
+        resource_values,
         bound_array_memories,
         opaque_click_functions,
         pointer_element_widths,
@@ -553,6 +558,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
                 .click_parameter_types
                 .cloned()
                 .unwrap_or_default(),
+            resource_values: resource_values.cloned().unwrap_or_default(),
         },
         elaborated,
     ).map_err(StatedPropositionRefusal::Elaboration)?;
