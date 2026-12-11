@@ -61,6 +61,14 @@ pub(crate) fn clear_arithmetic_comparison_cache() {
 }
 
 fn collect_machine_carriers(machine: &SharedMachineIntegerTerm, variables: &mut CarrierVariables) {
+    // A captured Click call carries its arguments as its compatibility word
+    // would; walk them without building that word.
+    if let Some(application) = machine.captured_machine_application() {
+        if variables.visit() {
+            collect_argument_list_carriers(application.arguments(), variables);
+        }
+        return;
+    }
     collect_machine_operand_carriers(machine.operand_view(), variables);
 }
 
@@ -12966,6 +12974,54 @@ mod tests {
             collect_numeric_carriers(std::slice::from_ref(&root), &mut carriers);
             assert!(carriers.integer.contains(&integer));
             assert!(carriers.program_values.contains(&word));
+            assert_eq!(carriers.program_values, expected.program_values);
+            assert_eq!(carriers.integer, expected.integer);
+            assert_eq!(carriers.algebraic, expected.algebraic);
+            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+        }
+    }
+
+    #[test]
+    fn captured_call_observations_walk_their_arguments_without_a_call_word() {
+        let _session = VerificationSession::enter();
+        let integer = Variable(1_007_450);
+        let [element, value] = [1_007_451, 1_007_452].map(|id| Address::symbolic(Variable(id)));
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let pointer = |address: &Address| {
+            ProgramValue::Pointer(Pointer::new(address.clone(), ProgramType::Int32Pointer))
+        };
+        let call = SharedMachineIntegerTerm::intern(
+            MachineIntegerType::Int32,
+            OldMachineTerm::ClickFunctionApplication {
+                name: "captured_carrier_call".into(),
+                arguments: vec![
+                    PureFunctionArgument::Integer(IntegerTerm::var(integer).into()),
+                    PureFunctionArgument::ArrayRef {
+                        point: Some(point),
+                        pointer: pointer(&element),
+                        element_type: ProgramType::Int32,
+                    },
+                    PureFunctionArgument::Value(pointer(&value)),
+                ],
+                declared: crate::kernel::DeclaredResultType::int32(),
+            },
+        );
+        let application = call
+            .captured_machine_application()
+            .expect("captured call observation")
+            .clone();
+        let walked = [None, Some(Vec::new())].map(|pointer_terms| {
+            let mut carriers = CarrierVariables::for_rewrite(false);
+            carriers.pointer_terms = pointer_terms.clone();
+            collect_machine_carriers(&call, &mut carriers);
+            (pointer_terms, carriers)
+        });
+        assert!(!application.has_native_call_output());
+        for (pointer_terms, carriers) in walked {
+            let mut expected = CarrierVariables::for_rewrite(false);
+            expected.pointer_terms = pointer_terms;
+            collect_bitvector_carriers(application.native_call(), &mut expected);
+            assert!(carriers.integer.contains(&integer));
             assert_eq!(carriers.program_values, expected.program_values);
             assert_eq!(carriers.integer, expected.integer);
             assert_eq!(carriers.algebraic, expected.algebraic);
