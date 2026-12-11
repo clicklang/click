@@ -8686,6 +8686,12 @@ fn synthesize_resource_argument(
     {
         return Some(argument);
     }
+    if let Some(pointer) = retained.and_then(|value| value.value().pointer())
+        && !pointer.is_wide()
+        && let Some(binding) = exact_pointer_holder(pointer, state)
+    {
+        return Some(SyntaxTerm::ProgramExpression(binding));
+    }
     let written_argument = || {
         arguments.get(index).and_then(|argument| {
             synthesize_surface_resource_argument(

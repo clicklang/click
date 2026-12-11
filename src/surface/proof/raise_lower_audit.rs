@@ -2972,6 +2972,7 @@ void inspect(struct node* p) {
             .find(|row| row[2] == "ResourceContains" && row[4] == "unfold");
         let contains = contains.unwrap_or_else(|| panic!("{records:#?}"));
         assert_eq!(contains[0], "same", "{contains:#?}");
+        assert_eq!(contains[7], "contains(one(q), memory(q[0..1]))");
     }
 
     #[test]
