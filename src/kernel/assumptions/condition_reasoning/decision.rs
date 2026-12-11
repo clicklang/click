@@ -1644,7 +1644,9 @@ impl PureFactContext {
                 )
             }
             None if let Some((format, relation, operands)) = comparison => {
-                crate::kernel::assumptions::machine_comparison_match_key(format, relation, operands)
+                crate::kernel::assumptions::machine_comparison_match_key(
+                    view, format, relation, operands,
+                )
             }
             None => {
                 let written = field.is_pointer_equality().then_some(&field);
