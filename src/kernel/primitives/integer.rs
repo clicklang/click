@@ -2098,6 +2098,21 @@ impl SharedMachineIntegerTerm {
             .intern(key, fingerprint, operand)
     }
 
+    /// The address this observation retains for a written `p as uint64`.
+    pub(crate) fn written_address(&self) -> Option<Address> {
+        match &self.0.operand {
+            MachineIntegerOperand::Selected {
+                producer: WrittenObservation::Address(address, _),
+                ..
+            } => address.export().ok(),
+            MachineIntegerOperand::Written(slot)
+            | MachineIntegerOperand::ExactWritten { value: slot, .. } => {
+                slot.written_address().cloned()
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
         match &self.0.operand {
             MachineIntegerOperand::Application { producer, .. } => Some(producer),
