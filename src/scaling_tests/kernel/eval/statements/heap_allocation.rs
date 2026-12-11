@@ -211,7 +211,7 @@ fn heap_allocation_and_realloc_refuse_a_wide_match_without_exporting_its_arms() 
 }
 
 #[test]
-fn heap_size_can_borrow_a_match_fixed_by_an_exact_wide_fact() {
+fn heap_size_keeps_its_written_match_when_an_exact_fact_is_available() {
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
     let ty = KernelType::Program(format.program_type());
@@ -240,11 +240,16 @@ fn heap_size_can_borrow_a_match_fixed_by_an_exact_wide_fact() {
     let assumptions = PureFactContext::new().assume_condition_field(condition, true);
     let exports = KernelTermExport::machine_export_count();
     let outputs = KernelMatch::scalar_output_count();
-    let size = requested_allocation_input(ExecutionValue::Shared(size), &assumptions).unwrap();
-    assert_eq!(size.amount.kind(), AllocationSizeKind::Int32);
-    assert_eq!(size.constant_bytes(), Some(12));
+    let request = requested_allocation_input(ExecutionValue::Shared(size.clone())).unwrap();
+    assert_eq!(request.amount.kind(), AllocationSizeKind::UInt64);
+    assert_eq!(request.constant_bytes(), None);
+    assert!(matches!(
+        request.amount.byte_operand(),
+        MachineOperandView::Shared(root) if root == &size
+    ));
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert_eq!(KernelMatch::scalar_output_count(), outputs);
+    assert!(allocation_size_validity_refusal(&request, 1, false, &assumptions).is_none());
 }
 
 #[test]
@@ -260,8 +265,7 @@ fn symbolic_wide_allocation_keeps_its_registered_read_when_scaled() {
     let term = KernelTerm::from_owned_machine_read(format, read.clone());
     let exports = KernelTermExport::machine_export_count();
 
-    let request =
-        requested_allocation_input(ExecutionValue::Shared(term), &PureFactContext::new()).unwrap();
+    let request = requested_allocation_input(ExecutionValue::Shared(term)).unwrap();
     assert_eq!(request.constant_bytes(), None);
     let scaled = request.scaled(4).into_allocation_size();
     let Some((MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [count, width])) =

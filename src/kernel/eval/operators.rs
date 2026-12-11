@@ -3544,9 +3544,15 @@ fn pointer_offset_by_elements_paths(
                 if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value))
             || (wide && context.wide_constant_from_equalities_view(offset) == Some(0))
     };
-    let displaces = !(zero_is_known(assumptions)
-        || (!facts.is_empty()
-            && zero_is_known(&assumptions_with_path_context(assumptions, &facts, &[]))));
+    let literally_zero = matches!(&zero, Proposition::ConditionIs(condition, value)
+        if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value));
+    let written_null_domain = pointer.is_in_null_block()
+        && retains_written_statement_domains(assumptions)
+        && !literally_zero;
+    let displaces = !written_null_domain
+        && !(zero_is_known(assumptions)
+            || (!facts.is_empty()
+                && zero_is_known(&assumptions_with_path_context(assumptions, &facts, &[]))));
     if pointer.is_in_null_block() && displaces {
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic),
@@ -3555,10 +3561,17 @@ fn pointer_offset_by_elements_paths(
         }];
     }
 
+    let mut obligations = obligations;
+    if written_null_domain {
+        obligations.push(
+            ProofObligation::verification_condition(zero)
+                .with_context("null pointer arithmetic requires zero displacement")
+                .with_statement_entry_required(true),
+        );
+    }
+
     // Only a literal zero offset spells the result as the pointer itself;
     // an offset the facts prove zero keeps its written displacement.
-    let literally_zero = matches!(&zero, Proposition::ConditionIs(condition, value)
-        if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value));
     let result = if literally_zero {
         pointer.clone()
     } else {
@@ -4179,6 +4192,18 @@ fn address_base_bounds(
     }
 
     if allocation_size.kind() == AllocationSizeKind::UInt64
+        && retains_written_statement_domains(assumptions)
+        && let Some(guards) = written_accumulated_wide_block_bounds(
+            &pointer.offset,
+            &allocation_size,
+            byte_width,
+            assumptions,
+        )
+    {
+        return Some(guards);
+    }
+
+    if allocation_size.kind() == AllocationSizeKind::UInt64
         && let Some(guards) =
             wide_element_block_bounds(&pointer.offset, &allocation_size, assumptions)
     {
@@ -4300,6 +4325,42 @@ fn address_base_bounds(
             value: true,
         },
     ])
+}
+
+/// Reuse the written element bounds of an exactly accumulated signed index.
+fn written_accumulated_wide_block_bounds(
+    offset: &AddressOffset,
+    size: &AllocationSize,
+    byte_width: u32,
+    assumptions: &PureFactContext,
+) -> Option<Vec<PointerFormationGuard>> {
+    use super::retained_expression::{
+        written_int32_element_index, written_wide_pointer_index_bounds,
+    };
+
+    let OffsetView::Add(..) = offset.view() else {
+        return None;
+    };
+    let index = written_int32_element_index(offset, byte_width, &mut |[left, right]| {
+        let overflow = StoredConditionTerm::signed_add_overflows(left.clone(), right.clone());
+        (assumptions.decide_boolean_operand(overflow.producer_view()) == Some(false)).then_some(())
+    })?;
+    let count = size.stored_element_count(byte_width)?;
+    let (lower, upper) = written_wide_pointer_index_bounds(
+        MachineIntegerType::Int32,
+        MachineOperandView::Old(&index),
+        MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+        count.operand_view(),
+        CompareRelation::LessEqual,
+    )?;
+    Some(
+        [lower, upper]
+            .map(|condition| PointerFormationGuard {
+                condition,
+                value: true,
+            })
+            .into(),
+    )
 }
 
 /// The formation bound of an address in a block with a 64-bit size `n *
