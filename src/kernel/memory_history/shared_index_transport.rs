@@ -514,15 +514,16 @@ mod tests {
             assert!(!index_syntax_equal(&held, &index_of(&sibling)));
             let offset = transported_scaled_index(held, 12, wide);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            // An owned UInt64 read is its typed descriptor; narrower and
-            // signed reads keep their written slot.
+            // An owned 64-bit read is its typed descriptor; narrower reads
+            // keep their written slot.
+            let descriptor = KernelTerm::owns_reads_as_descriptor(format);
             match root.integer_read_form() {
                 Some(crate::kernel::IntegerReadForm::Slot(_, word)) => {
-                    assert_ne!(format, MachineIntegerType::UInt64);
+                    assert!(!descriptor);
                     assert!(word.get().is_none());
                 }
                 Some(crate::kernel::IntegerReadForm::Descriptor { .. }) => {
-                    assert_eq!(format, MachineIntegerType::UInt64);
+                    assert!(descriptor);
                 }
                 None => panic!("an owned read"),
             }

@@ -1000,10 +1000,10 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
                 ExactWrittenKey::BooleanCast(format, guard),
             )));
         }
-        // An owned read: its written slot, or, for UInt64, the typed
-        // descriptor its producer interned at a registered load.
+        // An owned read: its written slot, or, for a descriptor format, the
+        // typed descriptor its producer interned at a read-site load.
         let descriptor = matches!(root.node(), KernelTermNode::MemoryLoad { .. });
-        if (!descriptor || Self::FORMAT == MachineIntegerType::UInt64)
+        if (!descriptor || KernelTerm::owns_reads_as_descriptor(Self::FORMAT))
             && let Some(read) = root.owned_integer_read()
         {
             let (point, _, kind) = read.written_read_parts();
@@ -4957,11 +4957,13 @@ fn retained_uint64_program_value_loans_the_same_read_to_modular_casts() {
     let KernelTermNode::MachineCast { operand, .. } = converted.operand_root().node() else {
         panic!("the signed-to-unsigned conversion supplies a written cast");
     };
+    // The signed read is an owned Int64 read: its typed descriptor.
     assert!(matches!(
         operand.integer_read_form(),
-        Some(crate::kernel::IntegerReadForm::Slot(held, output))
-            if held.identity() == identity && output.get().is_none()
+        Some(crate::kernel::IntegerReadForm::Descriptor { .. })
     ));
+    assert!(operand.owned_integer_read().unwrap().identity() == identity);
+    assert!(!operand.has_cached_machine_leaf());
     assert!(matches!(
         root.integer_read_form(),
         Some(crate::kernel::IntegerReadForm::Descriptor { .. })

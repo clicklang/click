@@ -2537,13 +2537,25 @@ impl KernelTerm {
         )
     }
 
+    /// The formats whose owned reads are interned as typed descriptors, not
+    /// written slots (P3: UInt64 in step 1, Int64 in step 3).
+    pub(in crate::kernel) const fn owns_reads_as_descriptor(format: MachineIntegerType) -> bool {
+        matches!(
+            format,
+            MachineIntegerType::UInt64 | MachineIntegerType::Int64
+        )
+    }
+
     pub(in crate::kernel) fn from_owned_machine_read(
         format: MachineIntegerType,
         read: WrittenMachineRead,
     ) -> Self {
-        // An owned UInt64 read is its typed descriptor. An inline block whose
-        // export re-interns it keeps the written slot (`Load::at_shared`).
-        if format == MachineIntegerType::UInt64
+        // An owned read of a descriptor format is its typed descriptor when
+        // its load decodes that format, the form `owned_integer_read` names.
+        // Another decoding of the cell, and an inline block whose export
+        // re-interns it (`Load::at_shared`), keep the written slot.
+        if Self::owns_reads_as_descriptor(format)
+            && LoadKind::of_type(format.program_type()) == Some(read.written_read_parts().2)
             && read.written_read_parts().1.shared().export_keeps_handle()
             && let Some(descriptor) = read.producer(format)
         {
