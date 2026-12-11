@@ -15606,13 +15606,44 @@ fn synthesize_surface_pointer_expression_routes(
     {
         return Some(SyntaxTerm::RegionResult(region));
     }
-    if let Some(expression) = SYNTHESIS_RECORDED_POINTS.with(|points| {
-        points
-            .borrow()
-            .as_ref()?
-            .produced_address_expression(pointer)
-    }) {
+    let produced_address = |address: &Address| {
+        SYNTHESIS_RECORDED_POINTS.with(|points| {
+            points
+                .borrow()
+                .as_ref()?
+                .produced_address_expression(address)
+        })
+    };
+    if let Some(expression) = produced_address(pointer) {
         return Some(expression);
+    }
+    // A copied member's bytes are indexed from its offset within the
+    // allocation. Name that interior base at the allocation's region.
+    if matches!(pointer.base, AddressBase::Heap(_))
+        && let OffsetView::Add(prefix, offset) = pointer.offset.view()
+        && matches!(prefix.view(), OffsetView::Constant(_))
+        && matches!(
+            offset.view(),
+            OffsetView::Int32Scaled { byte_width: 1, .. }
+                | OffsetView::Int64Scaled { byte_width: 1, .. }
+        )
+    {
+        let origin = pointer.with_offset(prefix.clone());
+        if let Some(base) = produced_address(&origin) {
+            let index = synthesis_element_index(pointer, &origin, 1)?;
+            return Some(SyntaxTerm::Add(
+                Box::new(synthesize_observation_operand(
+                    base,
+                    ProgramType::UInt8Pointer,
+                )?),
+                Box::new(pointer_indices::raise(
+                    index.operand_view(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?),
+            ));
+        }
     }
     if let Some(field) = synthesize_owned_pointer_field(pointer, state) {
         return Some(field);

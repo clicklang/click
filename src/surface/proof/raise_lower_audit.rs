@@ -3153,6 +3153,12 @@ char *data(struct base *p) {
             }),
             "{records:#?}"
         );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same" && row[2] == "forall/implies/condition:Compare(uint8 ==)"
+            }),
+            "{records:#?}"
+        );
     }
 
     #[test]
