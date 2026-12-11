@@ -2800,6 +2800,7 @@ pass
         );
     }
 
+    #[test]
     fn rewriting_equal_signed_and_unsigned_observations_keeps_real_casts() {
         let records = round_trip_records(
             "mixed_word_rewrite.md",

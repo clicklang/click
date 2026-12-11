@@ -14375,13 +14375,13 @@ fn synthesize_pointer_equality_operand(
             }
             _ => (bits.written_read_point(), MachineIntegerType::UInt64, None),
         };
-        // The numeric read can name entry bytes at a later complete-word read.
-        // The complete pointer's own domain names where the C cast occurs.
+        // The value's complete-word read fixes where the cast takes place.
+        // The numeric read can name bytes from an earlier cell version.
         let split_origin = read.as_ref().and_then(|(numeric, cell, kind)| {
             let origin = value.complete_word_read_origin()?;
             (origin.defining_address == *cell
                 && matches!(origin.displacement.view(), OffsetView::Constant(0))
-                && !numeric.is_exact_read()
+                && (!numeric.is_exact_read() || numeric.is_cell_version())
                 && matches!(
                     format,
                     MachineIntegerType::Int64 | MachineIntegerType::UInt64

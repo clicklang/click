@@ -5940,6 +5940,21 @@ impl<'a> TermRewrite<'a> {
                 }
                 self.resolve_registered_loads = previous_load_resolution;
                 ProgramValue::Pointer(match adopted {
+                    // Zero fixes an opaque pure result to the unique null
+                    // value when the result carried only its own origin.
+                    None if addresses_only
+                        && !renaming()
+                        && !v.is_wide()
+                        && matches!(v.address().base, AddressBase::PureFunctionApplication(_))
+                        && v.address() == v.provenance()
+                        && v.bounds_owner() == Some(v.provenance())
+                        && !v.bounds_are_known()
+                        && mapped.is_null() =>
+                    {
+                        Pointer::new(Address::null(), v.program_type())
+                            .with_object_class(v.object_class())
+                            .with_object_type_evidence(v.object_type_evidence().cloned())
+                    }
                     Some(bounds) => mapped.with_bounds(Some(bounds)),
                     None if !v.bounds_are_known()
                         && replacement.as_ref().is_some_and(|p| p.bounds_are_known()) =>

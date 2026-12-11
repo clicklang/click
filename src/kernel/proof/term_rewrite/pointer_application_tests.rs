@@ -15,6 +15,32 @@ fn argument(pointer: Address) -> PureFunctionArgument {
 }
 
 #[test]
+fn rewriting_an_opaque_pointer_application_to_zero_gives_a_typed_null() {
+    let _session = VerificationSession::enter();
+    let address = call(
+        "parent",
+        vec![argument(Address::symbolic(Variable(1008327)))],
+    );
+    let null = Address::null();
+    let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer);
+    let value = ProgramValue::Pointer(pointer.clone());
+    assert_eq!(
+        TermRewrite::for_pointer_exact(&address, &null).value(&value),
+        ProgramValue::typed_pointer(null.clone(), ProgramType::Int32Pointer),
+    );
+
+    let origin = Address::symbolic(Variable(1008328));
+    let value = ProgramValue::Pointer(pointer.with_provenance(origin.clone()));
+    let ProgramValue::Pointer(rewritten) =
+        TermRewrite::for_pointer_exact(&address, &null).value(&value)
+    else {
+        panic!("expected a pointer");
+    };
+    assert_eq!(rewritten.address(), &null);
+    assert_eq!(rewritten.provenance(), &origin);
+}
+
+#[test]
 fn rewriting_an_exact_scalar_read_keeps_its_named_point() {
     let _session = VerificationSession::enter();
     let memory = SymbolicMemory::new();
