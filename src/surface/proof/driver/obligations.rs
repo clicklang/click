@@ -462,16 +462,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 recorded.refusals[0].clone(),
             )?);
         }
-        // When the fast check needs a proof, prepare the same obligations
-        // a written step proof will check during expansion replay.
-        let (probe, recorded) = if !is_switch
-            && matches!(
-                step,
-                ProofStep::Step
-                    | ProofStep::StepBind(_)
-                    | ProofStep::StepContract(_)
-                    | ProofStep::StepCall(_)
-            ) {
+        // These prerequisites have a written form that the bare check can
+        // simplify. Use that written form in the expansion certificate.
+        let (probe, recorded) = if recorded.needs_written_step_proof {
             let (probe, recorded) = driver_proof.prepare_written_step(&step);
             probe.as_ref().map_err(Clone::clone)?;
             (probe, recorded)
