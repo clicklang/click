@@ -802,7 +802,10 @@ fn reject_aggregate_parameter_storage_resource(
                 value_type:
                     ProgramType::Int32Array(_)
                     | ProgramType::UInt32Array(_)
+                    | ProgramType::Int8Array(_)
                     | ProgramType::UInt8Array(_)
+                    | ProgramType::Float32Array(_)
+                    | ProgramType::Float64Array(_)
                     | ProgramType::Int128Array(_)
                     | ProgramType::Int64Array(_)
                     | ProgramType::UInt128Array(_)

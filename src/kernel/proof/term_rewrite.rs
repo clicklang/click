@@ -920,10 +920,13 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                 continue;
             }
             if FloatOperandView::from_shared(term).is_none() {
-                let argument = KernelTermExport::default()
-                    .argument(term)
-                    .expect("float call argument");
-                collect_argument_carriers(&argument, variables, seen);
+                // Walk a non-float argument root in place, as a Click call's
+                // arguments are walked, sharing the call's Integer set.
+                collect_algebraic_operand_carriers_seen(
+                    std::slice::from_ref(term),
+                    variables,
+                    seen,
+                );
                 continue;
             }
         }
@@ -2740,6 +2743,7 @@ pub(crate) struct TermRewrite<'a> {
     comparison_arithmetic: bool,
     algebraic: Option<(&'a AlgebraicTerm, &'a AlgebraicTerm)>,
     bitvector: Option<(MachineOperandView<'a>, MachineOperandView<'a>)>,
+    bitvector_replacement_format: Option<MachineIntegerType>,
     integer_exact: Option<(&'a SharedIntegerTerm, &'a SharedIntegerTerm)>,
     float_exact: Option<(FloatOperandView<'a>, FloatOperandView<'a>)>,
     /// The exact source's variables by carrier, collected once when the
@@ -3117,6 +3121,7 @@ impl<'a> TermRewrite<'a> {
     fn empty() -> Self {
         Self {
             comparison_arithmetic: false,
+            bitvector_replacement_format: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
@@ -3219,6 +3224,7 @@ impl<'a> TermRewrite<'a> {
             .max();
         let mut rewrite = Self {
             comparison_arithmetic: false,
+            bitvector_replacement_format: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
@@ -3308,6 +3314,24 @@ impl<'a> TermRewrite<'a> {
         rewrite
     }
 
+    pub(super) fn preserve_bit_replacement_format(&mut self, format: Option<MachineIntegerType>) {
+        self.bitvector_replacement_format = format;
+    }
+
+    fn bit_replacement_operand(
+        &self,
+        format: MachineIntegerType,
+        operand: MachineOperandView<'_>,
+    ) -> KernelTerm {
+        if let Some(source) = self.bitvector_replacement_format
+            && crate::kernel::is_sign_cast32(source, format)
+        {
+            return KernelTerm::retained_machine_operand(source, operand)
+                .checking_machine_cast_preserving_sign_pairs(source, format);
+        }
+        KernelTerm::retained_machine_operand(format, operand)
+    }
+
     /// Expose registered read addresses for checked fold substitution or
     /// pointer congruence. Ordinary machine rewrites keep these reads opaque.
     pub(crate) fn enable_registered_load_resolution(&mut self) {
@@ -3393,6 +3417,7 @@ impl<'a> TermRewrite<'a> {
     pub(crate) fn for_conditions(conditions: &'a HashMap<StoredConditionTerm, bool>) -> Self {
         Self {
             comparison_arithmetic: false,
+            bitvector_replacement_format: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
@@ -3558,6 +3583,7 @@ impl<'a> TermRewrite<'a> {
     pub(crate) fn for_pointer_variable(from: Variable, to: &'a Address) -> Self {
         Self {
             comparison_arithmetic: false,
+            bitvector_replacement_format: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
@@ -3660,6 +3686,7 @@ impl<'a> TermRewrite<'a> {
         let integer_renaming_max = renamings.values().map(|variable| variable.0).max();
         let mut walker = Self {
             comparison_arithmetic: false,
+            bitvector_replacement_format: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
@@ -3898,6 +3925,7 @@ impl<'a> TermRewrite<'a> {
     ) -> Self {
         Self {
             comparison_arithmetic: false,
+            bitvector_replacement_format: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
@@ -5217,6 +5245,8 @@ impl<'a> TermRewrite<'a> {
                 if self.checked_work_exhausted() {
                     return exhausted_algebraic(term);
                 }
+                let scrutinee_was_symbolic =
+                    !matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. });
                 let scrutinee = self.algebraic(scrutinee);
                 if self.checked_work_exhausted() {
                     return exhausted_algebraic(term);
@@ -5250,8 +5280,33 @@ impl<'a> TermRewrite<'a> {
                 }
                 // A checked constructor determines the arm without proof search.
                 // Validate the whole match before discarding its other arms.
-                if (!self.preserves_algebraic_matches() || term.algebraic_type.rigid)
-                    && matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. })
+                let has_constructor =
+                    matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. });
+                let selects_new_arm = has_constructor
+                    && self.algebraic.is_some()
+                    && scrutinee_was_symbolic
+                    && !MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get)
+                    && rewritten_arms.iter().any(|arm| {
+                        self.visit();
+                        let AlgebraicTermNode::PureFunctionApplication { arguments, .. } =
+                            &arm.body.node
+                        else {
+                            return false;
+                        };
+                        // An array-reference argument reads memory. Lowering a
+                        // known match with this arm evaluates its selected arm.
+                        arguments.iter().any(|argument| {
+                            self.visit();
+                            matches!(argument, PureFunctionArgument::ArrayRef { .. })
+                        })
+                    });
+                if self.checked_work_exhausted() {
+                    return exhausted_algebraic(term);
+                }
+                if (!self.preserves_algebraic_matches()
+                    || term.algebraic_type.rigid
+                    || selects_new_arm)
+                    && has_constructor
                     && term.is_well_formed()
                     && let Some(value) =
                         self.rewrite_algebraic_match_iota(&scrutinee, &rewritten_arms)
@@ -12795,6 +12850,54 @@ mod tests {
             [a.clone(), b, a.clone(), a]
         );
         assert_eq!(KernelTermExport::float_export_count(), exports);
+    }
+
+    #[test]
+    fn float_call_non_float_arguments_walk_their_roots_like_the_call_arguments() {
+        let _session = VerificationSession::enter();
+        let format = KernelFloatType::Float64;
+        let integer = Variable(1_007_420);
+        let word = Variable(1_007_421);
+        let block = Address::symbolic(Variable(1_007_422));
+        let condition = Variable(1_007_423);
+        let arguments = vec![
+            PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
+            PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(word.0)),
+            PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
+                block.clone(),
+                ProgramType::Int32Pointer,
+            ))),
+            PureFunctionArgument::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    StoredConditionTerm::variable(condition),
+                ),
+            )),
+            PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
+        ];
+        let mut import = KernelTermImport::default();
+        let root = KernelTerm::float_call(
+            format,
+            "mixed".into(),
+            arguments
+                .iter()
+                .map(|argument| (import.argument(argument), None))
+                .collect(),
+        );
+        for pointer_terms in [None, Some(Vec::new())] {
+            let mut expected = CarrierVariables::for_rewrite(false);
+            expected.pointer_terms = pointer_terms.clone();
+            collect_argument_list_carriers(&arguments, &mut expected);
+            let mut carriers = CarrierVariables::for_rewrite(false);
+            carriers.pointer_terms = pointer_terms;
+            collect_numeric_carriers(std::slice::from_ref(&root), &mut carriers);
+            assert!(carriers.integer.contains(&integer));
+            assert!(carriers.program_values.contains(&word));
+            assert_eq!(carriers.program_values, expected.program_values);
+            assert_eq!(carriers.integer, expected.integer);
+            assert_eq!(carriers.algebraic, expected.algebraic);
+            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+        }
     }
 
     #[test]

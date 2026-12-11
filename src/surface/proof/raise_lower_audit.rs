@@ -856,6 +856,25 @@ int32 short_sum(int32 seed) {
         }
     }
 
+    #[test]
+    fn a_viewable_range_retains_a_pure_pointer_call_as_its_base() {
+        let records = round_trip_records(
+            "resource_child_pure_arguments_write_footprint.md",
+            include_str!("../../../mdtests/resource_child_pure_arguments_write_footprint.md"),
+        );
+        let ranges = records
+            .iter()
+            .filter(|fields| fields[2] == "MemoryLoadable" && fields[6].contains("model_pointer("))
+            .collect::<Vec<_>>();
+        assert_eq!(ranges.len(), 3, "{ranges:#?}");
+        assert!(
+            ranges
+                .iter()
+                .all(|fields| fields[0] == "same" && fields[7].contains("model_pointer(")),
+            "{ranges:#?}"
+        );
+    }
+
     /// A read through a pointer a call returned raises as a read through
     /// that call's result, at the read's own state, whether at the result
     /// or displaced from it.
@@ -1868,6 +1887,97 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn rewriting_equal_signed_and_unsigned_observations_keeps_real_casts() {
+        let records = round_trip_records(
+            "mixed_word_rewrite.md",
+            r#"
+```c filename=increment.c
+void increment(uint32 *p, int32 done) { *p = *p + 2u; }
+```
+```click
+verifying "increment.c";
+void increment(uint32* p, int32 done) {
+    owns *p;
+    requires to_integer(*p) == to_integer(done);
+    requires 0 <= done;
+    requires done <= 1;
+    ensures to_integer(*p) == to_integer(done + 1);
+} by {
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        for expected in ["done as uint32 + 2u32", "old(load<uint32>(p)) as int32 + 1"] {
+            assert!(
+                records.iter().any(|row| {
+                    row[0] == "same" && row[4] == "rewrite" && row[7].contains(expected)
+                }),
+                "{expected}: {records:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rewriting_a_word_literal_to_a_signed_sum_preserves_the_cast() {
+        let records = round_trip_records(
+            "signed_sum_rewrite.md",
+            r#"
+```c filename=increment.c
+void increment(uint32 *p, int32 done, int32 slack) { *p = *p + 2u; }
+```
+```click
+verifying "increment.c";
+void increment(uint32* p, int32 done, int32 slack) {
+    owns *p;
+    requires to_integer(*p) == to_integer(done);
+    requires to_integer(done + slack) == 2;
+    requires 0 <= done;
+    requires done <= 1;
+    requires 1 <= slack;
+    requires slack <= 2;
+    ensures to_integer(*p) == to_integer(done + 1);
+} by {
+    step_until(function.exit);
+    have to_integer(old(*p) + 2u32) == to_integer(done + 1) by {
+        rewrite(to_integer(2u32), to_integer(done + slack));
+        close();
+    }
+}
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[4] == "rewrite"
+                    && row[7].contains("(done + slack) as uint32")
+            }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
+    fn an_algebraic_rewrite_raises_the_arm_selected_by_its_constructor() {
+        let records = round_trip_records(
+            "an_application_over_an_arm_binding_outside_its_arm_is_unbound.md",
+            include_str!(
+                "../../../mdtests/an_application_over_an_arm_binding_outside_its_arm_is_unbound.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[4] == "rewrite"
+                    && row[7].contains("reparent(T::Empty(), b)")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn discarded_memcpy_result_keeps_the_destination_byte_view() {
         let records = raised_round_trips(
             "memcpy_character_view.md",
@@ -2081,6 +2191,79 @@ theorem preserve_empty(tree: Part) {
             .unwrap_or_else(|| panic!("{lines:#?}"));
         assert_eq!(goal[0], "same", "{goal:?}");
         assert!(goal[7].contains("root(tree)"), "{goal:?}");
+    }
+
+    #[test]
+    fn an_open_resource_witness_raises_through_its_resource() {
+        let c = "void named(int32 *p) {} void by_call(int32 *p) {}";
+        let source = r#"
+verifying "witness.c";
+resource cell() { field tag: int32; }
+resource envelope(p: int32*) {
+    owns child: cell();
+    let base: int32* where base == p;
+}
+void named(int32* p) {
+    consumes r: envelope(p);
+    produces out: cell();
+} by {
+    let { child: out } = unfold(r);
+    have r.base == p by close();
+}
+void by_call(int32* p) {
+    consumes envelope(p);
+    produces out: cell();
+} by {
+    let { child: out } = unfold(envelope(p));
+    have envelope(p).base == p by close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("witness.c", c)]).unwrap();
+        });
+        for expected in ["r.base == p", "envelope(p).base == p"] {
+            assert!(
+                lines.iter().any(|line| {
+                    let fields = line.split('\t').collect::<Vec<_>>();
+                    fields[0] == "same" && fields[4] == "unfold" && fields[7] == expected
+                }),
+                "{expected}: {lines:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_disjoint_address_or_uses_the_base_as_written() {
+        let records = round_trip_records(
+            "disjoint_address.md",
+            r#"
+```c filename=tag.c
+struct node { unsigned long word; };
+void mark(struct node *node, struct node *child) { node->word |= 1; }
+```
+```click
+verifying "tag.c";
+void mark(struct node* node, struct node* child) {
+    owns node->word;
+    requires (address(child) & 1u64) == 0u64;
+    requires node->word == (address(child) | (node->word & 1u64));
+    ensures true;
+} by {
+    step_until(function.exit);
+    have node->word == (at(function.entry, node->word) | 1u64) by close();
+    have node->word == (address(child) | 1u64) by {
+        rewrite(node->word, at(function.entry, node->word) | 1u64);
+        deduce(
+            (address(child) & 1u64) == 0u64,
+            at(function.entry, node->word) == (address(child) | (at(function.entry, node->word) & 1u64))
+        );
+    }
+}
+```
+"#,
+        );
+        assert!(records.iter().any(|row| row[4] == "apply"), "{records:#?}");
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]
@@ -2347,6 +2530,35 @@ int32 lookup() {
         assert!(
             byte_reads.iter().all(|(outcome, _)| outcome == "same"),
             "{byte_reads:#?}"
+        );
+    }
+
+    #[test]
+    fn a_pointer_rewritten_to_null_raises_as_a_null_test() {
+        let records = round_trip_records(
+            "rewritten_null.md",
+            r#"
+```click
+spec enum Part { Empty, Full(int32*) }
+function root(tree: Part) -> int32* {
+    match tree { Part::Empty => 0, Part::Full(p) => p }
+}
+theorem empty_root(p: int32*) {
+    requires p == 0;
+    ensures root(Part::Empty) == p by {
+        reveal(root(Part::Empty));
+        rewrite(root(Part::Empty), 0);
+        close();
+    }
+}
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| { row[0] == "same" && row[4] == "rewrite" && row[7] == "p == 0" }),
+            "{records:#?}"
         );
     }
 

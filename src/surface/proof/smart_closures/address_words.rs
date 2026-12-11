@@ -710,6 +710,27 @@ impl Words<'_, '_> {
                             or(base.clone(), bits.clone()),
                         )?;
                     }
+                    if self.constant(&tag)? == Some(0) {
+                        let disjoint = if mask == bits_value {
+                            Some(fact.clone())
+                        } else {
+                            self.aligned(&address, bits_value)?
+                        };
+                        if let Some(disjoint) = disjoint {
+                            // An aligned address needs no addition before
+                            // the OR. Apply the law to the base directly.
+                            self.known(base.clone(), address.clone())?;
+                            let result = add(address.clone(), bits.clone());
+                            self.law(
+                                "uint64_or_disjoint",
+                                vec![address.clone(), bits.clone()],
+                                vec![disjoint],
+                                or(address, bits),
+                                result.clone(),
+                            )?;
+                            return Ok(Rewritten::Done(result));
+                        }
+                    }
                     let sum = add(address.clone(), tag.clone());
                     self.known(base.clone(), sum.clone())?;
                     let result = add(address.clone(), or(tag.clone(), bits.clone()));

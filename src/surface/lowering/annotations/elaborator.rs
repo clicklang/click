@@ -1205,10 +1205,12 @@ impl Elaborator<'_> {
                         .map(ProgramType::byte_width)
                 }),
             ProgramExpression::TypedLoad { value_type, .. } => match value_type {
-                ProgramType::Int32Array(_) => Some(4),
-                ProgramType::Int64Array(_) | ProgramType::UInt64Array(_) => Some(8),
+                ProgramType::Int32Array(_) | ProgramType::Float32Array(_) => Some(4),
+                ProgramType::Int64Array(_)
+                | ProgramType::UInt64Array(_)
+                | ProgramType::Float64Array(_) => Some(8),
                 ProgramType::Int128Array(_) | ProgramType::UInt128Array(_) => Some(16),
-                ProgramType::UInt8Array(_) => Some(1),
+                ProgramType::Int8Array(_) | ProgramType::UInt8Array(_) => Some(1),
                 value_type => value_type.pointee_type().map(ProgramType::byte_width),
             },
             ProgramExpression::PointerOffsetBytes { pointer, .. }

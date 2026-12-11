@@ -789,7 +789,10 @@ pub(in crate::surface) fn typed_load_array_element_type(
         ProgramType::Int128Array(_) => Some(ProgramType::Int128),
         ProgramType::UInt64Array(_) => Some(ProgramType::UInt64),
         ProgramType::UInt128Array(_) => Some(ProgramType::UInt128),
+        ProgramType::Int8Array(_) => Some(ProgramType::Int8),
         ProgramType::UInt8Array(_) => Some(ProgramType::UInt8),
+        ProgramType::Float32Array(_) => Some(ProgramType::Float32),
+        ProgramType::Float64Array(_) => Some(ProgramType::Float64),
         value_type => value_type.pointee_type(),
     }
 }

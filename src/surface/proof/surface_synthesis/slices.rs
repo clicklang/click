@@ -369,6 +369,7 @@ fn slice_parameter_data<'a>(
     &'a crate::languages::interface::ImportedParameter,
     &'a ProgramExpression,
     pointer_indices::SourceIndex,
+    u32,
 )> {
     let resolve = |(parameter, argument): (
         &'a crate::languages::interface::ImportedParameter,
@@ -387,6 +388,7 @@ fn slice_parameter_data<'a>(
             parameter,
             argument,
             synthesis_element_index(address, value.address(), width)?,
+            width,
         ))
     };
     if let Some(naming) = parameter_binding.naming {
@@ -615,10 +617,21 @@ pub(super) fn slice_data_pointer(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    slice_data_pointer_with_width(address, parameter_binding, state, bound_variables)
+        .map(|(pointer, _)| pointer)
+}
+
+pub(super) fn slice_data_pointer_with_width(
+    address: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<(SyntaxTerm, u32)> {
     // A Rust `fn`'s slice parameter's data pointer, displaced by `k`
     // elements: `bytes.as_ptr() + k`.
     if address.base == AddressBase::ExternalArgument
-        && let Some((parameter, argument, index)) = slice_parameter_data(address, parameter_binding)
+        && let Some((parameter, argument, index, width)) =
+            slice_parameter_data(address, parameter_binding)
     {
         // The program's own component read, `bytes.as_ptr()`, which lowers
         // to the data pointer of the parameter's value and is a C
@@ -633,7 +646,7 @@ pub(super) fn slice_data_pointer(
             SyntaxTerm::Old(Box::new(bare))
         };
         if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
-            return Some(data);
+            return Some((data, width));
         }
         let index = pointer_indices::raise(
             index.operand_view(),
@@ -641,7 +654,7 @@ pub(super) fn slice_data_pointer(
             state,
             bound_variables,
         )?;
-        return Some(SyntaxTerm::Add(Box::new(data), Box::new(index)));
+        return Some((SyntaxTerm::Add(Box::new(data), Box::new(index)), width));
     }
     // The data pointer of a slice no binder or parameter names, which a
     // slice local holds, here or at a recorded point, displaced by `k`
@@ -660,7 +673,7 @@ pub(super) fn slice_data_pointer(
         let origin = address.with_offset(crate::kernel::AddressOffset::constant(0));
         let index = synthesis_element_index(address, &origin, width)?;
         if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
-            return Some(data);
+            return Some((data, width));
         }
         let index = pointer_indices::raise(
             index.operand_view(),
@@ -668,7 +681,7 @@ pub(super) fn slice_data_pointer(
             state,
             bound_variables,
         )?;
-        return Some(SyntaxTerm::Add(Box::new(data), Box::new(index)));
+        return Some((SyntaxTerm::Add(Box::new(data), Box::new(index)), width));
     }
     let (slice, element) = match &address.base {
         AddressBase::SliceData(load) => {
@@ -743,7 +756,7 @@ pub(super) fn slice_data_pointer(
     let origin = address.with_offset(crate::kernel::AddressOffset::constant(0));
     let index = synthesis_element_index(address, &origin, element_width)?;
     if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
-        return Some(data);
+        return Some((data, element_width));
     }
     let index = pointer_indices::raise(
         index.operand_view(),
@@ -751,7 +764,10 @@ pub(super) fn slice_data_pointer(
         state,
         bound_variables,
     )?;
-    Some(SyntaxTerm::Add(Box::new(data), Box::new(index)))
+    Some((
+        SyntaxTerm::Add(Box::new(data), Box::new(index)),
+        element_width,
+    ))
 }
 
 /// A program slice operation (`design/rust-slice-values.md`, step 3) as
