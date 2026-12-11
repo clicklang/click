@@ -596,13 +596,15 @@ fn linux_rbtree_locked_import_loads_offline() {
 /// unit verify offline from the locked artifact without invoking GCC.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: verifies pinned lib/rbtree.c helper, postorder, and replace contracts"]
+#[ignore = "nightly: verifies pinned lib/rbtree.c contracts offline"]
 fn linux_rbtree_locked_contracts_verify_offline() {
     let manifest = manifest();
     let sidecars = [
         ("rbtree_helpers.click", 12usize),
         ("rbtree_postorder.click", 19usize),
         ("rbtree_replace.click", 5usize),
+        ("rbtree_rotate.click", 2usize),
+        ("rbtree_traversal.click", 13usize),
     ];
     let layout = import_layout(
         &manifest,
@@ -612,6 +614,8 @@ fn linux_rbtree_locked_contracts_verify_offline() {
             "rbtree_helpers.click",
             "rbtree_postorder.click",
             "rbtree_replace.click",
+            "rbtree_rotate.click",
+            "rbtree_traversal.click",
             project::FILE_NAME,
             project::LOCK_NAME,
             ARTIFACT,
