@@ -92,6 +92,10 @@ impl<'a> PredicateWord<'a> {
                 .node()
                 .exact_written_call_key()
                 .or_else(|| ExactWrittenKey::from_slot(root.node().written_word_slot()?)),
+            // An owned read in either form keys by its selected read.
+            Self::Root(root) if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) => {
+                owned_atom_from_root(root)
+            }
             // The single identity of a promotion in both forms: a typed cast
             // root and its written cast word project to one exact cast key,
             // each from its own fields, so they order and hash alike by
