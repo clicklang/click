@@ -12913,7 +12913,8 @@ impl ExecutionState {
             );
     }
 
-    /// The recorded field if its instance still holds this exact value.
+    /// The recorded field if its instance still holds this exact value,
+    /// even if the instance acquired new storage for its other fields.
     pub(crate) fn folded_constructor_field(
         &self,
         constructor: &KernelTerm,
@@ -12924,7 +12925,8 @@ impl ExecutionState {
         use crate::kernel::execution_value::storage_keys::algebraic_for_root;
         let constructors = self.mint_log.folded_constructors.as_ref()?;
         crate::instrumentation::record_deterministic_work(1);
-        let folded = constructors.get(&algebraic_for_root(constructor))?;
+        let key = algebraic_for_root(constructor);
+        let folded = constructors.get(&key)?;
         let holder = &folded.holder;
         let (instance, _) = self.projected_resource_field(
             holder.identity.into(),
@@ -12932,10 +12934,9 @@ impl ExecutionState {
             holder.field_index,
             Some(&holder.field),
         )?;
-        instance
-            .fields()
-            .shares_storage_with(&folded.fields)
-            .then_some((holder, instance))
+        (instance.fields().shares_storage_with(&folded.fields)
+            || instance.fields().folded_constructor_key(holder.field_index) == Some(key))
+        .then_some((holder, instance))
     }
 
     pub(crate) fn mint_log(&self) -> &MintLog {

@@ -311,8 +311,20 @@ impl ResourceFieldValues {
         if !nonempty {
             return None;
         }
-        match self.keys().get(index)? {
-            FieldKey::Algebraic(key) => Some(key.clone()),
+        if let Some(keys) = self.0.keys.get() {
+            return match keys.get(index)? {
+                FieldKey::Algebraic(key) => Some(key.clone()),
+                _ => None,
+            };
+        }
+        // A new field list may still hold this constructor. Read only the
+        // selected field's key before its list-wide keys are cached.
+        let key = match &self.0.values {
+            FieldStorage::Input(values) => FieldKey::native(values.get(index)?),
+            FieldStorage::Retained(values) => values.get(index)?.key(),
+        };
+        match key {
+            FieldKey::Algebraic(key) => Some(key),
             _ => None,
         }
     }
