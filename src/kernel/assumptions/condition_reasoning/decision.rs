@@ -771,7 +771,8 @@ impl PureFactContext {
                     ) {
                         return Some(value);
                     }
-                    if self.int32_values_known_equal(left, right)
+                    let [left_view, right_view] = predicate_operand_views(operands, &held);
+                    if self.int32_values_known_equal_views(left_view, right_view)
                         || super::super::super::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
                             left, right, self,
                         )
@@ -5427,5 +5428,75 @@ mod byte_equality_view_tests {
                 .any(|&(index, count)| index == 0 && count > 0),
             "{decided:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod int32_equality_view_tests {
+    use super::*;
+    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineOperandView as V};
+
+    /// A typed promotion root is int32-equal exactly where its written cast
+    /// word is, against constants and against another word, under equality
+    /// facts of either truth, without export.
+    #[test]
+    fn a_typed_promotion_is_int32_equal_as_its_written_word() {
+        use MachineIntegerType as Ty;
+        let _session = crate::kernel::VerificationSession::enter();
+        let other = OldMachineTerm::var(Variable(1_044_100));
+        let mut decided = 0;
+        for (index, (source, destination)) in [
+            (Ty::Int32, Ty::UInt32),
+            (Ty::UInt32, Ty::Int32),
+            (Ty::Int8, Ty::Int32),
+            (Ty::UInt16, Ty::UInt32),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let variable = Variable(1_044_000 + index as u64);
+            let root = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                source,
+                destination,
+                KernelTerm::variable(KernelType::Program(source.program_type()), variable),
+            );
+            let word = V::Shared(&root).written_predicate_operand().into_owned();
+            let partners = [
+                OldMachineTerm::constant(7),
+                OldMachineTerm::constant(8),
+                other.clone(),
+            ];
+            for fact_partner in &partners {
+                for truth in [true, false] {
+                    let fact = condition_for_operand_views(
+                        destination,
+                        CompareRelation::Equal,
+                        [V::Old(&word), V::Old(fact_partner)],
+                    );
+                    let context = PureFactContext::new().assume_condition_field(fact, truth);
+                    for partner in &partners {
+                        let expected =
+                            context.int32_values_known_equal_views(V::Old(&word), V::Old(partner));
+                        let exports = KernelTermExport::machine_export_count();
+                        for typed in [
+                            [V::Shared(&root), V::Old(partner)],
+                            [V::Old(partner), V::Shared(&root)],
+                        ] {
+                            assert_eq!(
+                                context.int32_values_known_equal_views(typed[0], typed[1]),
+                                expected,
+                                "{source:?} to {destination:?}: == {fact_partner:?} is {truth}, \
+                                 query {partner:?}"
+                            );
+                        }
+                        assert_eq!(KernelTermExport::machine_export_count(), exports);
+                        decided += usize::from(expected);
+                    }
+                }
+            }
+        }
+        assert!(decided > 0);
     }
 }
