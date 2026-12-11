@@ -1847,6 +1847,7 @@ pub(in crate::surface) fn apply_contract_lets_to_ensure_clause(
     let EnsureClause {
         refinement,
         proof_bindings: _,
+        proof_goal: _,
         name,
         ensure,
         proof,
@@ -1854,20 +1855,33 @@ pub(in crate::surface) fn apply_contract_lets_to_ensure_clause(
         view_source,
         condition,
     } = clause;
-    // The proof reads each alias with the machine lets it names resolved.
-    let resolved = contract_let_substitutions(bindings)?;
+    // The proof binds each alias in declaration order, so a value reads an
+    // earlier alias by its name, as written.
     let proof_bindings = bindings
         .iter()
         .filter_map(|binding| {
             binding.value().map(|value| {
-                Ok((
+                (
                     binding.name.clone(),
                     binding.click_type.clone(),
-                    substitute_contract_expression(value, &resolved)?,
-                ))
+                    value.clone(),
+                )
             })
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Vec<_>>();
+    // The proof binds each value alias by its name, so the goal it reads
+    // keeps those names; only aliases without a value are applied.
+    let unvalued = bindings
+        .iter()
+        .filter(|binding| binding.value().is_none())
+        .cloned()
+        .collect::<Vec<_>>();
+    let proof_goal = match &ensure {
+        Ensure::Proposition(proposition) if !proof_bindings.is_empty() => Some(
+            apply_contract_lets_to_proposition(proposition.clone(), &unvalued)?,
+        ),
+        _ => None,
+    };
     let ensure = match ensure {
         Ensure::Proposition(proposition) => {
             Ensure::Proposition(apply_contract_lets_to_proposition(proposition, bindings)?)
@@ -1879,6 +1893,7 @@ pub(in crate::surface) fn apply_contract_lets_to_ensure_clause(
     Ok(EnsureClause {
         refinement,
         proof_bindings,
+        proof_goal,
         name,
         ensure,
         proof,

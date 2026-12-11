@@ -286,13 +286,18 @@ impl<'a> Proof<'a> {
         ambient_variables.extend(crate::kernel::proposition_variables(&goal));
         // A contract `let`'s defining fact names a fresh value, so the
         // proof may start from it though no caller establishes it.
-        let facts = if theorem_context.let_facts.is_empty() {
+        let facts = if theorem_context.let_definitions.is_empty() {
             PureFactStore::from_ordered(requires)
         } else {
             PureFactStore::from_ordered(
                 &requires
                     .iter()
-                    .chain(&theorem_context.let_facts)
+                    .chain(
+                        theorem_context
+                            .let_definitions
+                            .iter()
+                            .map(crate::kernel::proof::LetDefinition::fact),
+                    )
                     .cloned()
                     .collect::<Vec<_>>(),
             )

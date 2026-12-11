@@ -2205,7 +2205,7 @@ mod tests {
         let mut context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
-            let_facts: Vec::new(),
+            let_definitions: Vec::new(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: ProgramValueBindings::new(),
             integer_values: PersistentBinderMap::default(),
@@ -2336,7 +2336,7 @@ mod tests {
         let mut context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
-            let_facts: Vec::new(),
+            let_definitions: Vec::new(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: ProgramValueBindings::new(),
             integer_values: PersistentBinderMap::default(),

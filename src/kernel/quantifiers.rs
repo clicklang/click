@@ -479,6 +479,90 @@ pub(crate) fn close_foralls(
     Some(proposition)
 }
 
+/// `forall w1. g1 implies ... forall wn. gn implies body`, each binder
+/// closing over its guard and everything after it. Integer, `Bool` and
+/// machine binders are renamed in one pass over the guards and `body`, as
+/// [`close_foralls`] renames a prefix of machine binders, so closing `n`
+/// binders walks the body once rather than once per binder. A guarded
+/// chain with any other binder sort closes one binder at a time.
+pub(crate) fn close_guarded_foralls(
+    binders: &[(BinderName, Variable, Sort, Proposition)],
+    body: &Proposition,
+) -> Option<Proposition> {
+    let one_pass = |sort: &Sort| {
+        matches!(
+            sort,
+            Sort::Integer
+                | Sort::Condition
+                | Sort::ProgramInt32
+                | Sort::Bitvector32
+                | Sort::ProgramInt64
+                | Sort::ProgramInteger(_)
+        )
+    };
+    if !binders.iter().all(|(_, _, sort, _)| one_pass(sort)) {
+        let mut proposition = body.clone();
+        for (name, var, sort, guard) in binders.iter().rev() {
+            proposition = close_forall(
+                name.clone(),
+                *var,
+                sort.clone(),
+                &Proposition::Implies(Box::new(guard.clone()), Box::new(proposition)),
+            )?;
+        }
+        return Some(proposition);
+    }
+    let chain = binders
+        .iter()
+        .rev()
+        .fold(body.clone(), |chain, (_, _, _, guard)| {
+            Proposition::Implies(Box::new(guard.clone()), Box::new(chain))
+        });
+    let base = quantifier_height_over(&chain);
+    let count = binders.len() as u64;
+    let mut program = std::collections::BTreeMap::new();
+    let mut integer = std::collections::BTreeMap::new();
+    let mut heights = Vec::with_capacity(binders.len());
+    for (position, (_, var, sort, _)) in binders.iter().enumerate() {
+        let height = base + count - 1 - position as u64;
+        heights.push(height);
+        let bound = Variable::bound(height);
+        if *sort == Sort::Integer {
+            integer.insert(*var, IntegerTerm::var(bound));
+        } else {
+            program.insert(
+                *var,
+                proof::term_rewrite::TypedProgramValueReplacement::Bitvector(OldMachineTerm::var(
+                    bound,
+                )),
+            );
+        }
+    }
+    let renamed = proof::term_rewrite::without_match_reduction(|| {
+        typed_rename(&chain, &program, &integer, &Default::default())
+    })?;
+    // The rename keeps the chain's implications; peel them back off.
+    let mut guards = Vec::with_capacity(binders.len());
+    let mut rest = renamed;
+    for _ in binders {
+        let Proposition::Implies(guard, after) = rest else {
+            return None;
+        };
+        guards.push(*guard);
+        rest = *after;
+    }
+    let mut proposition = rest;
+    for (((name, _, sort, _), guard), height) in binders.iter().zip(guards).zip(heights).rev() {
+        proposition = Proposition::ForAll {
+            var: QuantifierBinder::of_height(height),
+            sort: sort.clone(),
+            body: Box::new(Proposition::Implies(Box::new(guard), Box::new(proposition))),
+            name: name.clone(),
+        };
+    }
+    Some(proposition)
+}
+
 thread_local! {
     /// How many witnesses this verification session has opened quantifiers
     /// at. A session numbers its own from zero, so the identities a proof

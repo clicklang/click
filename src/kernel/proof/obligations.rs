@@ -315,6 +315,52 @@ impl CheckedProposition {
         })
     }
 
+    /// Discharge the definitions of a theorem proof's contract `let`s.
+    ///
+    /// The proof named each `let` by a witness and assumed its defining fact
+    /// `w == e` beside the theorem's `requires`. From P proved under them,
+    /// this derives `forall w1. d1 implies ... forall wn. dn implies P` under
+    /// the remaining root assumptions: each definition becomes an
+    /// antecedent, and each witness is generalized. Generalizing is sound
+    /// because the kernel issued every witness ([`LetWitness::issue`]) after
+    /// the `requires` it stands beside, which therefore cannot name it.
+    /// Instantiating each witness at its value gives the statement with its
+    /// `let`s read in place.
+    pub(crate) fn discharging_let_definitions(
+        &self,
+        definitions: &[LetDefinition],
+    ) -> Option<Self> {
+        if definitions.is_empty() {
+            return Some(self.clone());
+        }
+        let binders = definitions
+            .iter()
+            .map(|definition| {
+                (
+                    crate::kernel::BinderName::written(&definition.name),
+                    definition.witness,
+                    definition.sort.clone(),
+                    definition.fact.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let body = crate::kernel::quantifiers::close_guarded_foralls(&binders, self.proposition())?;
+        let discharged = definitions
+            .iter()
+            .map(|definition| &definition.fact)
+            .collect::<std::collections::BTreeSet<_>>();
+        Some(Self {
+            proposition: Arc::new(body),
+            root_assumptions: self
+                .root_assumptions
+                .retaining(|fact| !discharged.contains(fact)),
+            outcome: self.outcome.clone(),
+            // The discharged statement is not the claim's own goal.
+            claim: None,
+            source_claim: None,
+        })
+    }
+
     /// The exact facts the root branch assumed. A constructor that turns this
     /// completion into an implication must check them against its own
     /// explicit premises.
@@ -324,6 +370,57 @@ impl CheckedProposition {
 
     pub(crate) fn outcome(&self) -> Option<&OutcomeProofCore> {
         self.outcome.as_ref()
+    }
+}
+
+/// A fresh value for one contract `let` in a theorem's proof. Only the
+/// kernel issues one, after the theorem's `requires`, so nothing the proof
+/// assumed before it names it.
+pub(crate) struct LetWitness {
+    name: String,
+    witness: crate::kernel::Variable,
+    sort: crate::kernel::Sort,
+}
+
+impl LetWitness {
+    /// A witness of `sort` for the `let` named `name`, or `None` when the
+    /// session has issued its last.
+    pub(crate) fn issue(name: &str, sort: crate::kernel::Sort) -> Option<Self> {
+        Some(Self {
+            name: name.to_string(),
+            witness: crate::kernel::quantifiers::issue_witness()?,
+            sort,
+        })
+    }
+
+    pub(crate) fn variable(&self) -> crate::kernel::Variable {
+        self.witness
+    }
+
+    /// The witness defined by `fact`, the `let`'s `w == e` as lowered.
+    pub(crate) fn define(self, fact: Proposition) -> LetDefinition {
+        LetDefinition {
+            name: self.name,
+            witness: self.witness,
+            sort: self.sort,
+            fact,
+        }
+    }
+}
+
+/// A contract `let`'s witness and the fact a theorem's proof assumes for it;
+/// [`CheckedProposition::discharging_let_definitions`] discharges it.
+#[derive(Clone, Debug)]
+pub(crate) struct LetDefinition {
+    name: String,
+    witness: crate::kernel::Variable,
+    sort: crate::kernel::Sort,
+    fact: Proposition,
+}
+
+impl LetDefinition {
+    pub(crate) fn fact(&self) -> &Proposition {
+        &self.fact
     }
 }
 

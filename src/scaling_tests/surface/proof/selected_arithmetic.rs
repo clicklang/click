@@ -37,7 +37,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
         let context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
-            let_facts: Vec::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: ProgramValueBindings::from([("x".into(), crate::kernel::int32(value))]),
@@ -171,7 +171,7 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
         let context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
-            let_facts: Vec::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: ProgramValueBindings::from([

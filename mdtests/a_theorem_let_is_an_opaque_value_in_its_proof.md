@@ -6,10 +6,10 @@ the theorem's `requires`. A `have` that names `shorter` reads that value, and
 `close()` uses the definition like any other fact. `deduce(...)` reads only
 the premises it lists, so it cites the definition
 (`mdtests/a_theorem_let_definition_is_cited_by_deduce.md` shows the refusal
-without it). The theorem's statement is unchanged: its clauses, the goal
-the proof closes included, read each `let` through a `let` binding, so the
-goal is `0 <= to_integer(n) - 4`, and an application never sees the proof's
-values.
+without it). The goal the proof closes names the value too: it is
+`0 <= shorter`. The theorem's statement is unchanged: the kernel discharges
+the definition from the checked proof, and an application reads the `let`
+through a `let` binding, so it never sees the proof's values.
 
 A typed narrow `let` names its native value, so its definition is the
 conversion the `let` performs, `r == (a * b) as int16`.

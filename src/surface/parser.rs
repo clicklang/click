@@ -5198,6 +5198,7 @@ impl Parser {
                             EnsureClause {
                                 refinement: None,
                                 proof_bindings: Vec::new(),
+                                proof_goal: None,
                                 name: None,
                                 ensure: Ensure::Resource(resource),
                                 proof,
@@ -5245,6 +5246,7 @@ impl Parser {
                             EnsureClause {
                                 refinement: None,
                                 proof_bindings: Vec::new(),
+                                proof_goal: None,
                                 name: None,
                                 ensure: Ensure::Resource(resource),
                                 proof,
@@ -5969,6 +5971,7 @@ impl Parser {
                                 EnsureClause {
                                     refinement: None,
                                     proof_bindings: Vec::new(),
+                                    proof_goal: None,
                                     name: None,
                                     ensure: Ensure::Resource(resource),
                                     proof,
@@ -6068,6 +6071,7 @@ impl Parser {
                             EnsureClause {
                                 refinement: None,
                                 proof_bindings: Vec::new(),
+                                proof_goal: None,
                                 name: None,
                                 ensure: Ensure::Resource(resource),
                                 proof,
@@ -6195,6 +6199,7 @@ impl Parser {
                             EnsureClause {
                                 refinement: None,
                                 proof_bindings: Vec::new(),
+                                proof_goal: None,
                                 name: None,
                                 ensure: Ensure::Resource(resource),
                                 proof,
@@ -6240,6 +6245,7 @@ impl Parser {
                                     EnsureClause {
                                         refinement: None,
                                         proof_bindings: Vec::new(),
+                                        proof_goal: None,
                                         name: None,
                                         ensure: Ensure::Resource(resource),
                                         proof,
@@ -6283,6 +6289,7 @@ impl Parser {
                             EnsureClause {
                                 refinement: None,
                                 proof_bindings: Vec::new(),
+                                proof_goal: None,
                                 name: None,
                                 ensure: Ensure::Resource(resource),
                                 proof,
@@ -10100,6 +10107,7 @@ impl Parser {
             EnsureClause {
                 refinement,
                 proof_bindings: Vec::new(),
+                proof_goal: None,
                 name,
                 ensure,
                 proof,
@@ -20330,6 +20338,7 @@ fn expand_aggregate_ensure_clause(clause: EnsureClause) -> Vec<EnsureClause> {
     let EnsureClause {
         refinement,
         proof_bindings,
+        proof_goal,
         name,
         ensure,
         proof,
@@ -20343,6 +20352,7 @@ fn expand_aggregate_ensure_clause(clause: EnsureClause) -> Vec<EnsureClause> {
             .map(|resource| EnsureClause {
                 refinement: refinement.clone(),
                 proof_bindings: proof_bindings.clone(),
+                proof_goal: proof_goal.clone(),
                 name: name.clone(),
                 ensure: Ensure::Resource(resource),
                 proof: proof.clone(),
@@ -20354,6 +20364,7 @@ fn expand_aggregate_ensure_clause(clause: EnsureClause) -> Vec<EnsureClause> {
         ensure => vec![EnsureClause {
             refinement,
             proof_bindings,
+            proof_goal,
             name,
             ensure,
             proof,

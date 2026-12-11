@@ -2242,6 +2242,11 @@ pub struct EnsureClause {
     refinement: Option<std::sync::Arc<RefinementClaimOrigin>>,
     /// Value aliases visible where this claim and its proof were written.
     proof_bindings: Vec<(String, Option<ClickType>, SyntaxTerm)>,
+    /// The proposition as its proof reads it: each value alias in
+    /// `proof_bindings` left as its name, which the proof binds, where
+    /// `ensure` reads the alias through its `let`. `None` when the clause
+    /// has no value alias.
+    proof_goal: Option<SyntaxProposition>,
     name: Option<String>,
     ensure: Ensure,
     proof: SourceProof,
@@ -3139,6 +3144,7 @@ fn clone_ensure_clause_iteratively(clause: &EnsureClause) -> EnsureClause {
     EnsureClause {
         refinement: clause.refinement.clone(),
         proof_bindings: clause.proof_bindings.clone(),
+        proof_goal: clause.proof_goal.clone(),
         name: clause.name.clone(),
         ensure: match &clause.ensure {
             Ensure::Proposition(proposition) => {
@@ -12851,6 +12857,12 @@ impl EnsureClause {
 
     pub fn ensure(&self) -> &Ensure {
         &self.ensure
+    }
+
+    /// The proposition its proof reads, with value aliases named
+    /// (`EnsureClause::proof_goal`).
+    pub fn proof_goal(&self) -> Option<&SyntaxProposition> {
+        self.proof_goal.as_ref()
     }
 
     pub fn proof(&self) -> &SourceProof {

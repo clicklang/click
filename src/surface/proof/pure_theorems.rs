@@ -246,7 +246,7 @@ pub(super) struct PureTheoremContext {
     /// The defining facts of the contract `let`s an `ensures` clause's proof
     /// names as opaque values: facts its proof starts from, not premises of
     /// the theorem.
-    pub(super) let_facts: Vec<Proposition>,
+    pub(super) let_definitions: Vec<crate::kernel::proof::LetDefinition>,
     /// The theorem's starting point: the memory it quantifies over, as the
     /// first point of a path of its own.
     pub(super) point: crate::kernel::ProgramPoint,
@@ -285,6 +285,14 @@ impl PureTheoremContext {
         let assumptions = assumptions_from_propositions(&context.requires);
         let mut diagnostic_names = context.diagnostic_names.to_vec();
         for (name, click_type, value) in bindings {
+            // A value reads an earlier `let` by its name: one with a proof
+            // value is typed by it, and one bound by name reads as its value.
+            let value = &if context.declaration_bindings.is_empty() {
+                value.clone()
+            } else {
+                substitute_contract_expression(value, &context.declaration_bindings)
+                    .map_err(ClickError::new)?
+            };
             let kind = crate::surface::lowering::fixed_state_contract_let_kind(
                 click_type.as_ref(),
                 value,
@@ -297,10 +305,11 @@ impl PureTheoremContext {
             // The definition's `let` states the type the classification
             // gives, which an untyped Integer `let` does not spell.
             let mut defined_type = click_type.clone();
-            let reference = match kind {
+            let (reference, witness) = match kind {
                 Some(crate::surface::lowering::ContractLetKind::Integer) => {
                     defined_type = Some(ClickType::Integer);
-                    let variable = issue_let_witness(name)?;
+                    let witness = issue_let_witness(name, crate::kernel::Sort::Integer)?;
+                    let variable = witness.variable();
                     context.integer_values = context.integer_values.with_inserted(
                         name.clone(),
                         crate::kernel::SpecIntegerExpression::Term(
@@ -308,7 +317,7 @@ impl PureTheoremContext {
                         ),
                     );
                     diagnostic_names.push((variable, name.clone()));
-                    SyntaxTerm::Binding(name.clone())
+                    (SyntaxTerm::Binding(name.clone()), witness)
                 }
                 Some(crate::surface::lowering::ContractLetKind::Native(Some(
                     ref declared @ (ClickType::Program(_) | ClickType::CObjectPointer { .. }),
@@ -317,12 +326,19 @@ impl PureTheoremContext {
                         .interface_type()
                         .expect("a program type has an interface type")
                         .clone();
-                    let variable = issue_let_witness(name)?;
+                    let sort = let_value_sort(name, interface_type.clone().to_kernel_type())?;
+                    let witness = issue_let_witness(name, sort)?;
+                    let variable = witness.variable();
                     context.values.insert(
                         name.clone(),
                         theorem_symbolic_value(interface_type, variable, variable),
                     );
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone().into()))
+                    (
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                            name.clone().into(),
+                        )),
+                        witness,
+                    )
                 }
                 // An untyped literal has no type of its own: the literal
                 // takes the type of each place that reads it.
@@ -381,7 +397,7 @@ impl PureTheoremContext {
             .map_err(|reason| {
                 ClickError::new(format!("could not define contract `let {name}`: {reason}"))
             })?;
-            context.let_facts.push(fact);
+            context.let_definitions.push(witness.define(fact));
         }
         context.diagnostic_names = diagnostic_names.into();
         Ok(context)
@@ -413,6 +429,23 @@ impl PureTheoremContext {
     }
 }
 
+/// The sort a contract `let`'s native value ranges over when its proof's
+/// conclusion generalizes the value: the value's machine format, `Bool`,
+/// or its pointer type.
+fn let_value_sort(name: &str, ty: ProgramType) -> Result<crate::kernel::Sort, ClickError> {
+    if let Some(integer) = MachineIntegerType::from_program_type(ty) {
+        Ok(crate::kernel::Sort::machine_integer(integer))
+    } else if ty == ProgramType::Bool {
+        Ok(crate::kernel::Sort::Condition)
+    } else if ty.is_pointer() || ty.is_slice_pointer() {
+        Ok(crate::kernel::Sort::ProgramPointer(ty))
+    } else {
+        Err(ClickError::new(format!(
+            "contract `let {name}` has no type a proof can name its value at"
+        )))
+    }
+}
+
 /// Whether `value` is an unsuffixed integer literal, possibly negated.
 fn unsuffixed_literal(value: &SyntaxTerm) -> bool {
     match value {
@@ -423,8 +456,11 @@ fn unsuffixed_literal(value: &SyntaxTerm) -> bool {
 }
 
 /// A fresh witness naming contract `let name`'s value in a theorem's proof.
-fn issue_let_witness(name: &str) -> Result<Variable, ClickError> {
-    crate::kernel::quantifiers::issue_witness().ok_or_else(|| {
+fn issue_let_witness(
+    name: &str,
+    sort: crate::kernel::Sort,
+) -> Result<crate::kernel::proof::LetWitness, ClickError> {
+    crate::kernel::proof::LetWitness::issue(name, sort).ok_or_else(|| {
         ClickError::new(format!(
             "contract `let {name}` could not be given a fresh value"
         ))
@@ -862,7 +898,7 @@ pub(super) fn pure_theorem_context(
         diagnostic_names,
         // Synthesized obligations use names too. Retain the declared model
         // parameters' types and identities for those generated expressions.
-        let_facts: Vec::new(),
+        let_definitions: Vec::new(),
         declaration_bindings: theorem
             .parameters()
             .iter()
@@ -1335,6 +1371,53 @@ fn verify_theorem_ensure(
 
     entry_check
         .map_err(|message| ClickError::new(message).with_proof_refusal(ProofRefusal::Contract))?;
+    // The proof reads each contract `let` as the value its proof names it
+    // by, so its goal is the statement lowered where those values are
+    // bound. The checked completion discharges their definitions
+    // (`CheckedProposition::discharging_let_definitions`).
+    let proof_goal = if context.let_definitions.is_empty() {
+        None
+    } else {
+        let proof_surface_goal = ensure_clause.proof_goal().ok_or_else(|| {
+            ClickError::new(format!(
+                "`{claim_label}` failed: pure theorem `{}` names `let` values its conclusion does not read by name",
+                theorem.name()
+            ))
+        })?;
+        // A `let` bound by name reads as its value, as in the proof's steps.
+        let bound_goal = if context.declaration_bindings.is_empty() {
+            proof_surface_goal.clone()
+        } else {
+            substitute_click_proposition(proof_surface_goal, &context.declaration_bindings)
+                .map_err(ClickError::new)?
+        };
+        let assumptions = assumptions_from_propositions(&context.requires);
+        Some(
+            lower_stated_proposition_retaining_requirements(
+                &bound_goal,
+                &PureFactContext::new(),
+                context.contract_environment(),
+                FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+                spec_definitions,
+                FixedStateLoweringOptions {
+                    integer_values: Some(&context.integer_values),
+                    obligation_assumptions: Some(&assumptions),
+                    ..Default::default()
+                },
+            )
+            .map(|(goal, introductions, _, _)| (proof_surface_goal, goal, introductions))
+            .map_err(|reason| {
+                ClickError::new(format!(
+                    "`{claim_label}` failed: could not lower conclusion where its proof names its `let`s: pure theorem `{}`: {reason}",
+                    theorem.name()
+                ))
+            })?,
+        )
+    };
+    let (proved_surface_goal, proved_goal, proved_goal_introductions) = proof_goal.as_ref().map_or(
+        (surface_goal, &goal, &goal_introductions),
+        |(surface, goal, introductions)| (*surface, goal, introductions),
+    );
 
     if theorem.is_axiom() {
         // A Click library axiom is trusted: it states what the library's
@@ -1402,9 +1485,9 @@ fn verify_theorem_ensure(
                 ),
                 claim_label,
                 context,
-                surface_goal,
-                &goal,
-                &goal_introductions,
+                proved_surface_goal,
+                proved_goal,
+                proved_goal_introductions,
                 &entry_requirements,
                 spec_definitions,
                 theorem_environment,
@@ -1439,9 +1522,9 @@ fn verify_theorem_ensure(
             let (certificate, completion) = check_pure_script_with_proof(
                 claim_label,
                 context,
-                surface_goal,
-                &goal,
-                &goal_introductions,
+                proved_surface_goal,
+                proved_goal,
+                proved_goal_introductions,
                 &entry_requirements,
                 tactics,
                 setup.as_ref(),
@@ -1455,6 +1538,21 @@ fn verify_theorem_ensure(
             )
         }
     };
+    let TheoremProofCompletion::Proposition(completion) = &checked_completion;
+    let completion = completion
+        .discharging_let_definitions(&context.let_definitions)
+        .ok_or_else(|| {
+            ClickError::new(format!(
+                "`{claim_label}` failed: the conclusion of pure theorem `{}` does not generalize over its `let` values",
+                theorem.name()
+            ))
+        })?;
+    let goal = if context.let_definitions.is_empty() {
+        goal
+    } else {
+        completion.proposition().clone()
+    };
+    let checked_completion = TheoremProofCompletion::Proposition(completion);
     let kernel_variables = theorem
         .parameters()
         .iter()

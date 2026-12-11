@@ -14,5 +14,5 @@ theorem increment_may_wrap(v: uint8) {
 ```
 
 ```expect
-fail: could not establish `to_integer(v) < (let n: uint8 = v + 1; to_integer(n))`
+fail: could not establish `to_integer(v) < to_integer(n)`
 ```

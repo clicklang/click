@@ -83,7 +83,7 @@ fn prepared_pure_application_ignores_unrelated_facts() {
         let context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
-            let_facts: Vec::new(),
+            let_definitions: Vec::new(),
             point: point.clone(),
             values,
             integer_values: Default::default(),

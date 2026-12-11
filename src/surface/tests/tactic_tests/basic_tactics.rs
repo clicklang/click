@@ -488,6 +488,7 @@ fn parses_resource_verb_function_clauses() {
             EnsureClause {
                 refinement: None,
                 proof_bindings: Vec::new(),
+                proof_goal: None,
                 name: None,
                 ensure: Ensure::Resource(ResourceClause::OwnMemory(ContractSegment {
                     element_type: None,
@@ -510,6 +511,7 @@ fn parses_resource_verb_function_clauses() {
             EnsureClause {
                 refinement: None,
                 proof_bindings: Vec::new(),
+                proof_goal: None,
                 name: None,
                 ensure: Ensure::Resource(ResourceClause::Declared {
                     type_schema: None,
