@@ -5222,3 +5222,90 @@ fn predicate_operand_views<'a>(
             .map_or(operands[index], MachineOperandView::Old)
     })
 }
+
+#[cfg(test)]
+mod promotion_lookup_tests {
+    use super::*;
+    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineOperandView as V};
+
+    /// A typed promotion root decides every retained comparison lookup as its
+    /// written cast word does, recording the same premises, without export.
+    #[test]
+    fn a_typed_promotion_decides_retained_lookups_as_its_written_word() {
+        use MachineIntegerType as Ty;
+        let _session = crate::kernel::VerificationSession::enter();
+        let relations = [
+            CompareRelation::LessThan,
+            CompareRelation::LessEqual,
+            CompareRelation::Equal,
+            CompareRelation::GreaterThan,
+            CompareRelation::GreaterEqual,
+        ];
+        let mut decided = 0;
+        for (index, (source, destination)) in [
+            (Ty::Int32, Ty::UInt32),
+            (Ty::UInt32, Ty::Int32),
+            (Ty::Int8, Ty::Int32),
+            (Ty::UInt16, Ty::UInt32),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let variable = Variable(1_042_000 + index as u64);
+            let root = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                source,
+                destination,
+                KernelTerm::variable(KernelType::Program(source.program_type()), variable),
+            );
+            let word = V::Shared(&root).written_predicate_operand().into_owned();
+            let condition = |relation, term: V<'_>, bound: u32| {
+                condition_for_operand_views(
+                    destination,
+                    relation,
+                    [term, V::Old(&OldMachineTerm::constant(bound))],
+                )
+            };
+            for fact_relation in relations {
+                for truth in [true, false] {
+                    let context = PureFactContext::new()
+                        .assume_condition_field(condition(fact_relation, V::Old(&word), 7), truth);
+                    for relation in relations {
+                        for bound in [7, 8] {
+                            let native = condition(relation, V::Old(&word), bound);
+                            let constant = OldMachineTerm::constant(bound);
+                            let lookup = |operand| {
+                                collect_consulted_premises(|| {
+                                    capture_implicit_consulted_premises(|| {
+                                        context.known_machine_comparison_value(
+                                            native.producer_view(),
+                                            destination,
+                                            relation,
+                                            [operand, V::Old(&constant)],
+                                        )
+                                    })
+                                })
+                            };
+                            let expected = lookup(V::Old(&word));
+                            let exports = KernelTermExport::machine_export_count();
+                            let typed = lookup(V::Shared(&root));
+                            assert_eq!(
+                                KernelTermExport::machine_export_count(),
+                                exports,
+                                "{source:?} to {destination:?} {relation:?} {bound}"
+                            );
+                            assert_eq!(
+                                typed, expected,
+                                "{source:?} to {destination:?}: {fact_relation:?} is {truth}, \
+                                 query {relation:?} {bound}"
+                            );
+                            decided += usize::from(expected.0.is_some());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(decided > 0);
+    }
+}
