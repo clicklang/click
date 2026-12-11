@@ -120,14 +120,17 @@ impl<'a> Proof<'a> {
         let proof_integer_values = self.local_integer_values();
         for name in &referenced {
             if let Some(value) = proof_integer_values.get(name) {
-                local_integer_values = local_integer_values.with_inserted(name.clone(), value.clone());
+                local_integer_values =
+                    local_integer_values.with_inserted(name.clone(), value.clone());
             }
         }
         let (bound_values, bound_arrays, algebraic_values, bound_integers) =
             crate::surface::proof::theorem_application::theorem_argument_bindings(
                 &setup.theorem_name,
                 &setup.generic_pointer_parameters,
-                arguments.iter().map(|(parameter, argument)| (*parameter, argument)),
+                arguments
+                    .iter()
+                    .map(|(parameter, argument)| (*parameter, argument)),
                 &TheoremApplicationContext {
                     parameters: ParameterBinding::default(),
                     values: &theorem.values,
