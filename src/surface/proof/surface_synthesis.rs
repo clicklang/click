@@ -1545,9 +1545,8 @@ pub(super) fn synthesize_surface_address_equality(
     })
 }
 
-/// `&loc[i]`: an element address of the automatic local array whose storage
-/// block the address is in, found through the locals' slot index, with its
-/// element index read from the address's offset at the array's element width.
+/// `&array[i]`: an element address found through the array's storage slot,
+/// with the index read from the address's offset at the declared width.
 fn synthesize_local_array_element_address(
     address: &Address,
     parameter_binding: ParameterBinding<'_>,
@@ -13068,11 +13067,21 @@ fn synthesize_surface_pointer_in_frame(
     if let Some(name) = local_array_at_storage(pointer, state) {
         return Some(ProgramExpression::Variable(surface_local_name(name)));
     }
-    if let [(_, element_type, _)] = state
+    if let [(name, element_type, _)] = state
         .locals()
         .array_objects_with_slot_in(&pointer.base)
         .as_slice()
-        && in_declared_scalar_array(pointer, *element_type)
+        && (in_declared_scalar_array(pointer, *element_type)
+            || (pointer.base.is_static_storage_block()
+                && matches!(pointer.offset.view(), OffsetView::Int32Scaled { .. })
+                && SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+                    slot.borrow().as_ref().is_some_and(|owners| {
+                        owners
+                            .storage_arrays
+                            .get(*name)
+                            .is_some_and(|(_, dimensions)| dimensions.len() == 1)
+                    })
+                })))
         && let Some(SyntaxTerm::ProgramExpression(element)) = synthesize_local_array_element_address(
             pointer,
             parameter_binding,
