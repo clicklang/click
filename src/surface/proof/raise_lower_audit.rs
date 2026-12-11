@@ -5290,6 +5290,10 @@ void outer(uint64 **box, uint64 *q) {
 } by {
     step();
     have ((load<uint64>(*box) & ~3u64) as (uint64 *)) == q by close();
+    have ((((load<uint64>(*box) & ~3u64) as (uint64 *)) as (uint8 *)) as (uint64 *)) == ((q as (uint8 *)) as (uint64 *)) by {
+        rewrite(((load<uint64>(*box) & ~3u64) as (uint64 *)), q);
+        close();
+    }
     step_until(function.exit);
     close();
 }
@@ -5308,6 +5312,7 @@ pass
             cast[7].contains(".effect, ((exact(load<uint64>"),
             "{cast:#?}"
         );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]

@@ -14994,6 +14994,14 @@ fn synthesize_pointer_equality_operand(
     if value.is_wide() {
         return slices::raise_slice(value, parameter_binding, state, bound_variables);
     }
+    let with_root_bounds = |expression| {
+        spelled_with_checked_root_bounds(
+            expression,
+            value.address(),
+            value.program_type(),
+            value.bounds_are_known() && value.bounds().is_none(),
+        )
+    };
     if let Some(name) = pointer_names::native_name(&ProgramValue::Pointer(value.clone())) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             name.into(),
@@ -15010,7 +15018,7 @@ fn synthesize_pointer_equality_operand(
     let binder_addressed = binder_addressed_pointer(value, bound_variables);
     match binder_addressed {
         Some(BinderAddressed::Own(binder)) => {
-            return Some(SyntaxTerm::ProgramExpression(binder));
+            return with_root_bounds(SyntaxTerm::ProgramExpression(binder));
         }
         // A C local can hold exactly this value, such as the read a
         // binder's address was recovered for.
@@ -15188,7 +15196,7 @@ fn synthesize_pointer_equality_operand(
                 "integer-converted pointer: its word is not a C expression at one point".into()
             });
         }
-        return cast;
+        return cast.and_then(with_root_bounds);
     }
     let address_read = value
         .address()
@@ -15260,12 +15268,7 @@ fn synthesize_pointer_equality_operand(
         state,
         bound_variables,
     )?;
-    expression = spelled_with_checked_root_bounds(
-        expression,
-        value.address(),
-        value.program_type(),
-        value.bounds_are_known() && value.bounds().is_none(),
-    )?;
+    expression = with_root_bounds(expression)?;
     // A literal can carry the complete admitted pointer. Rebuilding it from
     // the address alone discards its declaration's qualifiers and domain.
     if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(held)) = &mut expression
