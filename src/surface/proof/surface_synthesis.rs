@@ -2768,20 +2768,6 @@ fn loadable_element_count(
             });
             return None;
         };
-        // A scaled difference is the byte count of a written named range.
-        // Its nonzero start must remain in the surface spelling; treating the
-        // difference as a zero-based element count would lose that endpoint
-        // and can accidentally attribute it to an unrelated index.
-        if let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [_, start])) =
-            elements.binary()
-            && start.word32_constant() != Some(0)
-        {
-            crate::surface::proof::raise_lower_audit::note_reason(|| {
-                "loadability: its byte count is a scaled difference from a nonzero start"
-                    .to_string()
-            });
-            return None;
-        }
         (
             raise_written_word(elements, parameter_binding, state, bound_variables).or_else(
                 || {
@@ -2793,10 +2779,7 @@ fn loadable_element_count(
             )?,
             ProgramType::Int32Pointer,
         )
-    } else if !matches!(
-        bytes.binary(),
-        Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, _))
-    ) {
+    } else {
         // A byte span remains unscaled over an explicit byte pointer.
         (
             raise_written_word(bytes, parameter_binding, state, bound_variables).or_else(|| {
@@ -2807,11 +2790,6 @@ fn loadable_element_count(
             })?,
             ProgramType::UInt8Pointer,
         )
-    } else {
-        crate::surface::proof::raise_lower_audit::note_reason(|| {
-            "loadability: its byte count is a difference with no named start".to_string()
-        });
-        return None;
     })
 }
 
@@ -2825,11 +2803,11 @@ fn synthesize_zero_based_loadable_segment(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
-    // A displaced pointer may encode the start of a named range. Prefer that
-    // faithful spelling when a folded byte count still identifies the named
-    // pointer; otherwise retain the ordinary zero-based fallback for pointer
-    // expressions whose offset has no recoverable written range.
-    if bytes.word32_constant().is_some()
+    // The offset can retain the start of a range relative to a named pointer.
+    // A zero-based range can also count a computed length, such as a saved
+    // counter minus one, without that subtraction naming its start.
+    let written_range = loadable_range_ends(bytes);
+    if (bytes.word32_constant().is_some() || written_range.is_some())
         && let Some(named) = synthesize_named_range_loadable_segment(
             base,
             bytes,
@@ -2839,6 +2817,12 @@ fn synthesize_zero_based_loadable_segment(
         )
     {
         return Some(named);
+    }
+    if written_range.is_some_and(|(start, _, _)| start.word32_constant().is_none()) {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "loadability: its symbolic range start has no matching pointer displacement".into()
+        });
+        return None;
     }
     let (element_count, element_pointer_type) =
         loadable_element_count(bytes, parameter_binding, state, bound_variables)?;
@@ -2900,7 +2884,7 @@ fn synthesize_zero_based_loadable_segment(
             },
         });
     }
-    if matches!(base.base, AddressBase::PureFunctionApplication(_))
+    if (native_count.is_none() || matches!(base.base, AddressBase::PureFunctionApplication(_)))
         && let Some(base) =
             synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)
     {
@@ -5673,6 +5657,26 @@ fn raise_call_argument(
     }
 }
 
+/// Retain the read when a typed expression uses a value loaded as `Pointer`.
+/// A historical operand is bound first so the cast reads a current name.
+fn synthesize_raw_pointer_view(
+    expression: SyntaxTerm,
+    pointer_type: ProgramType,
+) -> Option<SyntaxTerm> {
+    if crate::surface::parser::cast_operand_reads_another_point(&expression) {
+        let name = "saved_pointer";
+        let cast = synthesize_observation_operand(SyntaxTerm::Binding(name.into()), pointer_type)?;
+        Some(SyntaxTerm::Let {
+            name: name.into(),
+            click_type: Some(ClickType::Program(InterfaceType::Pointer)),
+            value: Box::new(expression),
+            body: Box::new(cast),
+        })
+    } else {
+        synthesize_observation_operand(expression, pointer_type)
+    }
+}
+
 /// A typed pure function parameter remembers the array's element type.
 /// If the pointer is spelled as a raw load, give the array that type while
 /// leaving the load itself at its original decoding and point.
@@ -5699,7 +5703,7 @@ fn raise_array_argument_pointer(
     ) || matches!(value, SyntaxTerm::CUnary { op: CUnaryOp::TypedLoad(shape), .. }
         if shape.value_type == ProgramType::Pointer);
     if raw_load && let Some(pointer_type) = element_type.pointer_to() {
-        return synthesize_observation_operand(expression, pointer_type);
+        return synthesize_raw_pointer_view(expression, pointer_type);
     }
     Some(expression)
 }
