@@ -282,7 +282,12 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             step_until(function.exit);
             have new->__rb_parent_color == old(old->__rb_parent_color) by close();
             have ((new->__rb_parent_color & ~3) as (struct rb_node *)) == ctx_identity(old(c.model)) by {
-                rewrite(new->__rb_parent_color, old(old->__rb_parent_color));
+                have ((new->__rb_parent_color & ~3) as (struct rb_node *)) ==
+                    old(((old->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                rewrite(
+                    ((new->__rb_parent_color & ~3) as (struct rb_node *)),
+                    old(((old->__rb_parent_color & ~3) as (struct rb_node *)))
+                );
                 close();
             }
         },
@@ -334,7 +339,12 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             step_until(function.exit);
             have new->__rb_parent_color == old(old->__rb_parent_color) by close();
             have ((new->__rb_parent_color & ~3) as (struct rb_node *)) == ctx_identity(old(c.model)) by {
-                rewrite(new->__rb_parent_color, old(old->__rb_parent_color));
+                have ((new->__rb_parent_color & ~3) as (struct rb_node *)) ==
+                    old(((old->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                rewrite(
+                    ((new->__rb_parent_color & ~3) as (struct rb_node *)),
+                    old(((old->__rb_parent_color & ~3) as (struct rb_node *)))
+                );
                 close();
             }
         },
@@ -386,7 +396,12 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             step_until(function.exit);
             have new->__rb_parent_color == old(old->__rb_parent_color) by close();
             have ((new->__rb_parent_color & ~3) as (struct rb_node *)) == ctx_identity(old(c.model)) by {
-                rewrite(new->__rb_parent_color, old(old->__rb_parent_color));
+                have ((new->__rb_parent_color & ~3) as (struct rb_node *)) ==
+                    old(((old->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                rewrite(
+                    ((new->__rb_parent_color & ~3) as (struct rb_node *)),
+                    old(((old->__rb_parent_color & ~3) as (struct rb_node *)))
+                );
                 close();
             }
         },

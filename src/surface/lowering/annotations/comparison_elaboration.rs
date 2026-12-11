@@ -4327,6 +4327,15 @@ impl Elaborator<'_> {
                     .to_kernel_type()
                     .pointee_type()?,
             )),
+            // A proof local bound to a captured pointer is read at its
+            // pointee, shadowing any declaration of the same name.
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if typing.proof_local_pointee_type(name.as_str()).is_some() => Some((
+                SurfaceArray::Name(name.clone()),
+                typing.proof_local_pointee_type(name.as_str())?,
+            )),
             // An array reference the scope binds, such as a predicate's
             // array parameter, is read at its element type, shadowing any
             // declaration of the same name.

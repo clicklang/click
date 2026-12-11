@@ -14897,3 +14897,104 @@ fn symbolic_field_offset_on_allocation_spells_without_temporary_local() {
         temp_only.map(|term| diagnostics::describe_contract_expression(&term))
     );
 }
+
+/// The naming prologue's three kinds at a written call leaf, in their fixed
+/// order: a local holding the value, then a running statement's call step
+/// whose result it is, then the leaf's own provenance.
+mod naming_prologue {
+    use super::*;
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, MachineOperandView};
+
+    const X: Variable = Variable(1_055_001);
+
+    fn call_word() -> OldMachineTerm {
+        OldMachineTerm::PureFunctionApplication {
+            name: "f".into(),
+            arguments: vec![OldMachineTerm::var(X)],
+        }
+    }
+
+    fn call_leaf() -> KernelTerm {
+        let root = KernelTerm::written_machine_operand_view(
+            MachineIntegerType::UInt32,
+            MachineOperandView::Old(&call_word()),
+        );
+        assert!(matches!(
+            root.node(),
+            crate::kernel::KernelTermNode::WrittenMachine(_)
+        ));
+        root
+    }
+
+    fn bound() -> BTreeMap<Variable, SurfaceBinder> {
+        BTreeMap::from([(X, SurfaceBinder::from("x"))])
+    }
+
+    fn held(word: OldMachineTerm) -> ProgramValue {
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(word))
+    }
+
+    fn raise(root: &KernelTerm, state: &ExecutionState) -> Option<String> {
+        raise_kernel_term(root, ParameterBinding::default(), state, &bound())
+            .map(|raised| diagnostics::describe_contract_expression(&raised))
+    }
+
+    /// Kind 3: a pure application no local holds and no call step returned
+    /// raises structurally as `f(args)`, its arguments by their own names,
+    /// even while the running statement has other call results.
+    #[test]
+    fn an_unheld_pure_call_raises_as_its_application() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let root = call_leaf();
+        let other = ExecutionValue::from(held(OldMachineTerm::var(Variable(1_055_002))));
+        for state in [
+            ExecutionState::new(),
+            ExecutionState::new().with_step_result(0, other),
+        ] {
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(raise(&root, &state).as_deref(), Some("f(x)"));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
+    /// Kind 1 before kind 3: a local holding the call's value names it, even
+    /// though its application would also raise.
+    #[test]
+    fn a_local_holding_a_written_call_names_it_first() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let root = call_leaf();
+        let state = ExecutionState::new().with_local("r", held(call_word()));
+        assert_eq!(raise(&root, &state).as_deref(), Some("r"));
+    }
+
+    /// Kind 2 is final: a running statement's call result is named by its
+    /// call or refused. With no layout to spell `<call>.result` it is
+    /// refused, not handed to the application route that would print `f(x)`.
+    #[test]
+    fn an_indexed_call_result_without_its_spelling_is_refused() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let root = call_leaf();
+        let state = ExecutionState::new().with_step_result(3, ExecutionValue::Shared(root.clone()));
+        assert_eq!(raise(&root, &state), None);
+        // The same leaf, with the step result ended, raises structurally.
+        assert_eq!(
+            raise(&root, &ExecutionState::new()).as_deref(),
+            Some("f(x)")
+        );
+    }
+
+    /// Kind 1 before kind 2: a local that holds a call result names it.
+    #[test]
+    fn a_local_holding_a_call_result_names_it_before_its_step() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let root = call_leaf();
+        let state = ExecutionState::new()
+            .with_step_result(3, ExecutionValue::Shared(root.clone()))
+            .with_local("r", held(call_word()));
+        assert_eq!(raise(&root, &state).as_deref(), Some("r"));
+    }
+}

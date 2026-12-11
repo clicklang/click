@@ -764,7 +764,7 @@ fn condition_match_key_for_view(
 ) -> Option<crate::kernel::primitives::ConditionMatchKey> {
     use crate::kernel::primitives::ConditionMatchKey;
     if let Some((format, relation, operands)) = condition.comparison() {
-        return machine_comparison_match_key(format, relation, operands);
+        return machine_comparison_match_key(condition, format, relation, operands);
     }
     let [left, right] = condition.written_offset_operands()?;
     let left = crate::kernel::eval::canonical_offset_term(left);
@@ -875,6 +875,7 @@ fn is_unsigned_match_bound_without_signed_range(
 }
 
 fn machine_comparison_match_key(
+    condition: BooleanOperandView<'_>,
     format: MachineIntegerType,
     relation: CompareRelation,
     operands: [MachineOperandView<'_>; 2],
@@ -885,16 +886,10 @@ fn machine_comparison_match_key(
     if format.format().bits() == 32 {
         return Some(word_comparison_match_key_views(format, relation, operands));
     }
-    let written = operands.map(MachineOperandView::written_predicate_operand);
-    let [left, right] = written.each_ref().map(|operand| operand.as_ref());
     // Narrow comparisons and the signed order of their widened operands
-    // use the same bucket (K8). Apply the written widening constructor so
-    // a folded result has no word comparison key.
-    let widened = crate::kernel::machine_integer::comparison::widen_written_narrow_comparison(
-        format,
-        relation,
-        [left, right],
-    );
+    // use the same bucket (K8). The filed widening is `None` when it folds,
+    // so a folded result has no word comparison key.
+    let widened = crate::kernel::machine_integer::comparison::narrow_fact_widening(condition)?;
     let (format, relation, operands) = widened.producer_view().comparison()?;
     let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
     Some(word_comparison_match_key(format, relation, &left, &right))

@@ -6201,13 +6201,14 @@ impl RecordedStates {
     fn name_region_points(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
         let ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(_),
-            kind: ProgramPointKind::Exit | ProgramPointKind::Effect,
+            kind: ProgramPointKind::Entry | ProgramPointKind::Exit | ProgramPointKind::Effect,
         }) = selector
         else {
             return;
         };
-        // A point already named, such as the statement's entry when the
-        // statement made no new point, ends at a transition recorded before.
+        // An entry can own previously unnamed setup points, such as a
+        // by-value parameter copy. A point already named ends at a
+        // transition recorded before.
         if state
             .program_point_id()
             .is_none_or(|id| self.point_names.contains_key(&id))
@@ -6614,7 +6615,7 @@ impl RecordedStates {
         &crate::kernel::BindingName,
         &ExecutionState,
     )> {
-        self.point_naming_recorded(term.into())
+        self.point_naming_recorded(term.into(), |_, _| true)
     }
 
     /// The recorded point, and the scalar local, that introduced `variable`:
@@ -6626,13 +6627,14 @@ impl RecordedStates {
     ) -> Option<(&ProgramPointSelector, &crate::kernel::BindingName)> {
         let leaf = crate::kernel::WrittenMachineLeaf::Variable(variable);
         let (selector, name, _) =
-            self.point_naming_recorded(crate::kernel::RecordedInteger::Leaf(leaf))?;
+            self.point_naming_recorded(crate::kernel::RecordedInteger::Leaf(leaf), |_, _| true)?;
         Some((selector, name))
     }
 
     fn point_naming_recorded(
         &self,
         term: crate::kernel::RecordedInteger<'_>,
+        accepts: impl Fn(&crate::kernel::BindingName, &ExecutionState) -> bool,
     ) -> Option<(
         &ProgramPointSelector,
         &crate::kernel::BindingName,
@@ -6650,6 +6652,7 @@ impl RecordedStates {
             crate::instrumentation::record_deterministic_work(1);
             if let Some(state) = self.get_exact(selector)
                 && state.locals().holds_integer(name, term)
+                && accepts(name, state)
             {
                 return Some((selector, name, state));
             }
@@ -7550,6 +7553,9 @@ struct SpecElaborationContext {
     /// lowered, as an inlined predicate's body is: its names are the
     /// parameters it binds.
     hides_declarations: bool,
+    /// The proof locals bound to captured machine values: Click names that
+    /// shadow the program's names in every state the context reads.
+    proof_local_values: PersistentBinderMap<SpecExpression>,
 }
 
 impl Default for SpecElaborationContext {
@@ -7574,6 +7580,7 @@ impl Default for SpecElaborationContext {
             contract_exception_type: None,
             checking_definedness: false,
             hides_declarations: false,
+            proof_local_values: PersistentBinderMap::default(),
         }
     }
 }
@@ -7654,6 +7661,7 @@ impl SpecElaborationContext {
                 contract_exception_type: self.contract_exception_type,
                 checking_definedness: self.checking_definedness,
                 hides_declarations: self.hides_declarations,
+                proof_local_values: self.proof_local_values.clone(),
             });
         }
         let entry = entry.ok_or_else(|| "`old(..)` has no entry state here".to_string())?;
@@ -7671,6 +7679,10 @@ impl SpecElaborationContext {
             if !values.contains_key(&name) {
                 values.insert(name.clone(), value.clone());
             }
+        }
+        // A proof local's captured value is the same in every state.
+        for (name, value) in self.proof_local_values.iter() {
+            values.insert(name.clone(), value.clone());
         }
 
         Ok(Self {
@@ -7698,6 +7710,7 @@ impl SpecElaborationContext {
             contract_exception_type: self.contract_exception_type,
             checking_definedness: self.checking_definedness,
             hides_declarations: self.hides_declarations,
+            proof_local_values: self.proof_local_values.clone(),
         })
     }
 }

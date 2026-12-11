@@ -3520,6 +3520,8 @@ impl<'a> Proof<'a> {
     ) -> Option<SyntaxProposition> {
         let _binder_names = self.induction_binder_name_scope();
         use super::surface_synthesis as synthesis;
+        let _binder_values =
+            synthesis::ProofBinderValuesScope::enter(self.state.state().locals().values.clone());
         let resources = match self.context.as_ref() {
             ProofContext::Pure(context) => context.spec_definitions.resources,
             ProofContext::FixedState(context) => context.spec_definitions.resources,

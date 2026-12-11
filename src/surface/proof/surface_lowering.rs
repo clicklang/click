@@ -232,6 +232,7 @@ impl<'a> Proof<'a> {
         view: &FixedStateOperationView<'_>,
         surface: &'s SyntaxProposition,
         algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
+        local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     ) -> crate::surface::lowering::ElaboratedProofClause {
         crate::surface::lowering::elaborate_proof_clause(
             surface,
@@ -239,6 +240,7 @@ impl<'a> Proof<'a> {
             context.parsed_function.parameter_scope(),
             &self.local_integer_values(),
             algebraic_values,
+            local_values,
             view.fixed_state.result.is_some(),
             Some(view.fixed_state.recorded_states),
             None,
@@ -253,6 +255,7 @@ impl<'a> Proof<'a> {
         context: &FixedStateProofContext<'_>,
         surface: &'s SyntaxProposition,
         algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
+        local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     ) -> Option<crate::surface::lowering::ElaboratedProofClause> {
         // A fixed-state proof built with no position, as a unit test builds
         // one, lowers its clauses in place.
@@ -263,6 +266,7 @@ impl<'a> Proof<'a> {
             scope.bindings,
             &self.local_integer_values(),
             algebraic_values,
+            local_values,
             context.fixed_state.result.is_some(),
             Some(context.fixed_state.recorded_states),
             None,
@@ -281,6 +285,7 @@ impl<'a> Proof<'a> {
         next_statement_index: usize,
         surface: &'s SyntaxProposition,
         algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
+        local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
         result_in_scope: bool,
         recorded_states: &RecordedStates,
         current_state: &ExecutionState,
@@ -299,6 +304,7 @@ impl<'a> Proof<'a> {
                 ),
             &self.local_integer_values(),
             algebraic_values,
+            local_values,
             result_in_scope,
             Some(recorded_states),
             Some(current_state),
@@ -383,7 +389,9 @@ impl<'a> Proof<'a> {
                 // goal's retained bindings, and an `obtain`ed machine value
                 // only by this proof's locals; the theorem's parameter
                 // values mention neither.
-                let surface = &self.substitute_pure_proof_locals_in_proposition(surface)?;
+                let (surface, local_values) =
+                    self.bind_pure_proof_locals_in_proposition(surface)?;
+                let surface = &surface;
                 let empty_algebraic_values = PersistentBinderMap::default();
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     surface,
@@ -412,6 +420,7 @@ impl<'a> Proof<'a> {
                     context.theorem_context.contract_environment(),
                     &algebraic_values,
                     &integer_values,
+                    &local_values,
                     &context.theorem_context.point,
                     context.spec_definitions,
                 )
@@ -421,7 +430,8 @@ impl<'a> Proof<'a> {
                 })
             }
             ProofContext::FixedState(context) => {
-                let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
+                let (surface, local_values) =
+                    self.bind_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
                     &Default::default(),
@@ -437,8 +447,12 @@ impl<'a> Proof<'a> {
                 {
                     return Ok(recorded.clone());
                 }
-                let elaborated =
-                    self.elaborate_fixed_state_clause(context, &surface, &algebraic_values);
+                let elaborated = self.elaborate_fixed_state_clause(
+                    context,
+                    &surface,
+                    &algebraic_values,
+                    &local_values,
+                );
                 lower_fixed_state_proposition_with_algebraic_values(
                     &surface,
                     self.facts().assumptions(),
@@ -446,6 +460,7 @@ impl<'a> Proof<'a> {
                     self.fixed_state_frame(context),
                     &algebraic_values,
                     &self.local_integer_values(),
+                    &local_values,
                     context.spec_definitions,
                     elaborated.as_ref(),
                 )
@@ -460,15 +475,21 @@ impl<'a> Proof<'a> {
                 let view = self
                     .outcome_fixed_state_view()
                     .expect("a focused outcome judgment resolves its fixed-state view");
-                let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
+                let (surface, local_values) =
+                    self.bind_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );
-                let elaborated =
-                    self.elaborate_outcome_clause(context, &view, &surface, &algebraic_values);
+                let elaborated = self.elaborate_outcome_clause(
+                    context,
+                    &view,
+                    &surface,
+                    &algebraic_values,
+                    &local_values,
+                );
                 // An available historical fact is not the meaning of a
                 // current-state expression with the same spelling: an entry
                 // resource fact such as `cell[0] == 8` survives the store of 7,
@@ -501,6 +522,7 @@ impl<'a> Proof<'a> {
                     view.fixed_state,
                     &algebraic_values,
                     &self.local_integer_values(),
+                    &local_values,
                     view.spec_definitions,
                     Some(&elaborated),
                 )
@@ -512,7 +534,8 @@ impl<'a> Proof<'a> {
                 let execution = self.execution().ok_or_else(|| {
                     self.step_error("execution proposition proof lost its semantic frontier")
                 })?;
-                let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
+                let (surface, local_values) =
+                    self.bind_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
                     &Default::default(),
@@ -528,6 +551,7 @@ impl<'a> Proof<'a> {
                     execution.core.frontier.next_statement_index,
                     &surface,
                     &algebraic_values,
+                    &local_values,
                     returned.is_some(),
                     &execution.presentation.recorded_states,
                     &execution.core.state,
@@ -551,6 +575,7 @@ impl<'a> Proof<'a> {
                     },
                     &algebraic_values,
                     &self.local_integer_values(),
+                    &local_values,
                     context.spec_definitions,
                     Some(&elaborated),
                 )
@@ -611,7 +636,9 @@ impl<'a> Proof<'a> {
     ) -> Result<Proposition, ClickError> {
         match self.context.as_ref() {
             ProofContext::Pure(context) => {
-                let surface = &self.substitute_pure_proof_locals_in_proposition(surface)?;
+                let (surface, local_values) =
+                    self.bind_pure_proof_locals_in_proposition(surface)?;
+                let surface = &surface;
                 let empty_algebraic_values = PersistentBinderMap::default();
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     surface,
@@ -634,6 +661,7 @@ impl<'a> Proof<'a> {
                     context.theorem_context.contract_environment(),
                     &algebraic_values,
                     &integer_values,
+                    &local_values,
                     &context.theorem_context.point,
                     context.spec_definitions,
                     is_conjunct_label,
@@ -644,15 +672,20 @@ impl<'a> Proof<'a> {
                 self.step_error(format!("could not lower {description}: {message}"))
             }),
             ProofContext::FixedState(context) => {
-                let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
+                let (surface, local_values) =
+                    self.bind_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );
-                let elaborated =
-                    self.elaborate_fixed_state_clause(context, &surface, &algebraic_values);
+                let elaborated = self.elaborate_fixed_state_clause(
+                    context,
+                    &surface,
+                    &algebraic_values,
+                    &local_values,
+                );
                 lower_fixed_state_proposition_with_proof_locals(
                     &surface,
                     self.facts().assumptions(),
@@ -660,6 +693,7 @@ impl<'a> Proof<'a> {
                     self.fixed_state_frame(context),
                     &algebraic_values,
                     &self.local_integer_values(),
+                    &local_values,
                     context.spec_definitions,
                     is_conjunct_label,
                     elaborated.as_ref(),
@@ -672,15 +706,21 @@ impl<'a> Proof<'a> {
                 let view = self
                     .outcome_fixed_state_view()
                     .expect("a focused outcome judgment resolves its fixed-state view");
-                let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
+                let (surface, local_values) =
+                    self.bind_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );
-                let elaborated =
-                    self.elaborate_outcome_clause(context, &view, &surface, &algebraic_values);
+                let elaborated = self.elaborate_outcome_clause(
+                    context,
+                    &view,
+                    &surface,
+                    &algebraic_values,
+                    &local_values,
+                );
                 lower_fixed_state_proposition_with_proof_locals(
                     &surface,
                     self.facts().assumptions(),
@@ -688,6 +728,7 @@ impl<'a> Proof<'a> {
                     view.fixed_state,
                     &algebraic_values,
                     &self.local_integer_values(),
+                    &local_values,
                     view.spec_definitions,
                     is_conjunct_label,
                     Some(&elaborated),
@@ -700,7 +741,8 @@ impl<'a> Proof<'a> {
                 let execution = self.execution().ok_or_else(|| {
                     self.step_error("execution proposition proof lost its semantic frontier")
                 })?;
-                let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
+                let (surface, local_values) =
+                    self.bind_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
                     &Default::default(),
@@ -716,6 +758,7 @@ impl<'a> Proof<'a> {
                     execution.core.frontier.next_statement_index,
                     &surface,
                     &algebraic_values,
+                    &local_values,
                     returned.is_some(),
                     &execution.presentation.recorded_states,
                     &execution.core.state,
@@ -739,6 +782,7 @@ impl<'a> Proof<'a> {
                     },
                     &algebraic_values,
                     &self.local_integer_values(),
+                    &local_values,
                     context.spec_definitions,
                     is_conjunct_label,
                     Some(&elaborated),
@@ -810,7 +854,8 @@ impl<'a> Proof<'a> {
                 {
                     return Ok((recorded.clone(), None));
                 }
-                let surface = self.substitute_pure_proof_locals_in_proposition(surface)?;
+                let (surface, local_values) =
+                    self.bind_pure_proof_locals_in_proposition(surface)?;
                 let empty_algebraic_values = PersistentBinderMap::default();
                 let mut integer_values = context.theorem_context.integer_values.clone();
                 for (name, value) in self.local_integer_values().iter() {
@@ -846,6 +891,7 @@ impl<'a> Proof<'a> {
                     context.theorem_context.contract_environment(),
                     &algebraic_values,
                     &integer_values,
+                    &local_values,
                     &context.theorem_context.point,
                     context.spec_definitions,
                 )
@@ -855,15 +901,20 @@ impl<'a> Proof<'a> {
                 })
             }
             ProofContext::FixedState(context) => {
-                let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
+                let (surface, local_values) =
+                    self.bind_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );
-                let elaborated =
-                    self.elaborate_fixed_state_clause(context, &surface, &algebraic_values);
+                let elaborated = self.elaborate_fixed_state_clause(
+                    context,
+                    &surface,
+                    &algebraic_values,
+                    &local_values,
+                );
                 lower_fixed_state_proposition_with_assumptions_recording_introductions(
                     &surface,
                     self.facts().assumptions(),
@@ -872,6 +923,7 @@ impl<'a> Proof<'a> {
                     context.spec_definitions,
                     &algebraic_values,
                     &self.local_integer_values(),
+                    &local_values,
                     elaborated.as_ref(),
                 )
                 .map(|(proposition, introductions)| (proposition, Some(introductions)))
@@ -887,15 +939,21 @@ impl<'a> Proof<'a> {
                 let view = self
                     .outcome_fixed_state_view()
                     .expect("a focused outcome judgment resolves its fixed-state view");
-                let surface = self.substitute_fixed_state_locals_in_proposition(surface)?;
+                let (surface, local_values) =
+                    self.bind_fixed_state_locals_in_proposition(surface)?;
                 let algebraic_values = algebraic_values_for_surface_proposition(
                     &surface,
                     &Default::default(),
                     self.local_algebraic_values(),
                     self.retained_match_algebraic_values(),
                 );
-                let elaborated =
-                    self.elaborate_outcome_clause(context, &view, &surface, &algebraic_values);
+                let elaborated = self.elaborate_outcome_clause(
+                    context,
+                    &view,
+                    &surface,
+                    &algebraic_values,
+                    &local_values,
+                );
                 lower_fixed_state_proposition_with_assumptions_recording_introductions(
                     &surface,
                     self.facts().assumptions(),
@@ -904,6 +962,7 @@ impl<'a> Proof<'a> {
                     view.spec_definitions,
                     &algebraic_values,
                     &self.local_integer_values(),
+                    &local_values,
                     Some(&elaborated),
                 )
                 .map(|(proposition, introductions)| (proposition, Some(introductions)))
@@ -1045,6 +1104,59 @@ impl<'a> Proof<'a> {
         })
     }
 
+    /// [`Self::substitute_fixed_state_locals_in_proposition`] for lowering:
+    /// a proof local holding a captured machine value is returned to be
+    /// bound in the lowering context instead of written into the clause.
+    pub(super) fn bind_fixed_state_locals_in_proposition(
+        &self,
+        proposition: &SyntaxProposition,
+    ) -> Result<
+        (
+            SyntaxProposition,
+            PersistentBinderMap<crate::kernel::SpecExpression>,
+        ),
+        ClickError,
+    > {
+        let mut names = BinderSet::new();
+        collect_click_proposition_referenced_binders(proposition, &mut names);
+        let substitutions = self.fixed_state_local_substitutions(names);
+        self.bind_proof_local_values(proposition, substitutions)
+    }
+
+    /// Splits the captured machine values out of a proof-local substitution
+    /// and writes only the rest into `proposition`.
+    fn bind_proof_local_values(
+        &self,
+        proposition: &SyntaxProposition,
+        mut substitutions: BTreeMap<SurfaceBinder, SyntaxTerm>,
+    ) -> Result<
+        (
+            SyntaxProposition,
+            PersistentBinderMap<crate::kernel::SpecExpression>,
+        ),
+        ClickError,
+    > {
+        let mut values = PersistentBinderMap::default();
+        substitutions.retain(|name, value| match value {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
+                values.insert(
+                    name.clone(),
+                    crate::kernel::SpecExpression::Value(value.clone()),
+                );
+                false
+            }
+            _ => true,
+        });
+        if substitutions.is_empty() {
+            return Ok((proposition.clone(), values));
+        }
+        let proposition =
+            substitute_click_proposition(proposition, &substitutions).map_err(|message| {
+                self.step_error(format!("could not substitute proof locals: {message}"))
+            })?;
+        Ok((proposition, values))
+    }
+
     /// Substitutes only logical binders introduced while refining this
     /// proposition goal. General proof locals participate in source-level
     /// selection elsewhere; eagerly substituting them into every transport
@@ -1093,26 +1205,33 @@ impl<'a> Proof<'a> {
         })
     }
 
-    /// The scope a pure proof step's proposition is read in: this goal's
-    /// retained logical binders first, then the proof locals of the scoped
-    /// proof, which is where `let k = obtain(...);` binds its witness
-    /// (an `Integer` or algebraic witness is reached through the local
-    /// Integer and algebraic value maps instead, and a binder that stands
-    /// for itself needs no substitution). A name bound by neither stays as
-    /// written, so the kernel lowering still reports it unbound.
-    /// Fixed-state proofs read their locals through
-    /// [`Self::substitute_fixed_state_locals_in_proposition`]; the pure
-    /// lowering resolves theorem parameters and declaration bindings itself.
-    pub(super) fn substitute_pure_proof_locals_in_proposition(
+    /// The pure proof locals `proposition` names, resolved for lowering:
+    /// a proof local holding a captured machine value is returned to be
+    /// bound in the lowering context instead of written into the clause.
+    pub(super) fn bind_pure_proof_locals_in_proposition(
         &self,
         proposition: &SyntaxProposition,
-    ) -> Result<SyntaxProposition, ClickError> {
+    ) -> Result<
+        (
+            SyntaxProposition,
+            PersistentBinderMap<crate::kernel::SpecExpression>,
+        ),
+        ClickError,
+    > {
+        let mut names = BinderSet::new();
+        collect_click_proposition_referenced_binders(proposition, &mut names);
+        let substitutions = self.pure_proof_local_substitutions(names);
+        self.bind_proof_local_values(proposition, substitutions)
+    }
+
+    fn pure_proof_local_substitutions(
+        &self,
+        names: BinderSet,
+    ) -> BTreeMap<SurfaceBinder, SyntaxTerm> {
         let surface_bindings = self
             .proposition_obligation()
             .map(|goal| &goal.surface_bindings);
-        let mut names = BinderSet::new();
-        collect_click_proposition_referenced_binders(proposition, &mut names);
-        let substitutions = names
+        names
             .into_iter()
             .filter_map(|name| {
                 surface_bindings
@@ -1133,13 +1252,7 @@ impl<'a> Proof<'a> {
                     .cloned()
                     .map(|value| (name, value))
             })
-            .collect::<BTreeMap<_, _>>();
-        if substitutions.is_empty() {
-            return Ok(proposition.clone());
-        }
-        substitute_click_proposition(proposition, &substitutions).map_err(|message| {
-            self.step_error(format!("could not substitute proof locals: {message}"))
-        })
+            .collect()
     }
 
     /// A written theorem application with every proof-local name it spells

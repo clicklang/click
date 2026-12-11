@@ -13,7 +13,7 @@ pub fn algebraic_constructor_cases(value: &AlgebraicTerm) -> Option<Theorem> {
         Term::Algebraic(value.clone().into()),
     );
     let mut variables = KernelVariableGenerator::fresh_for(0, proposition_variables(&equality));
-    let cases = algebraic_constructor_case_equations(value, &mut || variables.next())?;
+    let cases = algebraic_constructor_case_equations(value, false, &mut || variables.next())?;
     let mut alternatives = cases
         .into_iter()
         .map(|(mut equation, binders)| {
@@ -41,6 +41,7 @@ pub fn algebraic_constructor_cases(value: &AlgebraicTerm) -> Option<Theorem> {
 /// the equations alone are not theorems.
 pub(in crate::kernel) fn algebraic_constructor_case_equations(
     value: &AlgebraicTerm,
+    reuse_concrete_pointers: bool,
     fresh: &mut impl FnMut() -> Variable,
 ) -> Option<Vec<(Proposition, Vec<(Variable, Sort)>)>> {
     if value.algebraic_type.rigid || !value.is_well_formed() {
@@ -58,6 +59,13 @@ pub(in crate::kernel) fn algebraic_constructor_case_equations(
         if !seen.insert(&variant.name) {
             return None;
         }
+        let known_fields = match &value.node {
+            AlgebraicTermNode::Constructor {
+                variant: known,
+                fields,
+            } if reuse_concrete_pointers && known == &variant.name => Some(fields),
+            _ => None,
+        };
         let mut fields = Vec::with_capacity(variant.fields.len());
         let mut binders = Vec::with_capacity(variant.fields.len());
         for (index, field_type) in variant.fields.iter().enumerate() {
@@ -80,20 +88,24 @@ pub(in crate::kernel) fn algebraic_constructor_case_equations(
                         ProgramType::Parameter(name) => Sort::Algebraic(name.algebraic_type()),
                         ty => Sort::ProgramInteger(MachineIntegerType::from_program_type(*ty)?),
                     };
-                    (
-                        sort,
-                        AlgebraicValue::Program(
-                            value
-                                .algebraic_type
-                                .symbolic_program_field_value(
-                                    &variant.name,
-                                    index,
-                                    *program_type,
-                                    variable,
-                                )
-                                .with_pointer_object_class(field_type.object_class()),
-                        ),
-                    )
+                    // A match over a concrete model binds the pointer the
+                    // constructor carries. Reserve the binder's ordinal as
+                    // usual so later fields keep their identities.
+                    let field = match known_fields.and_then(|fields| fields.get(index)) {
+                        Some(AlgebraicValue::Program(value @ ProgramValue::Pointer(_))) => {
+                            value.clone()
+                        }
+                        _ => value
+                            .algebraic_type
+                            .symbolic_program_field_value(
+                                &variant.name,
+                                index,
+                                *program_type,
+                                variable,
+                            )
+                            .with_pointer_object_class(field_type.object_class()),
+                    };
+                    (sort, AlgebraicValue::Program(field))
                 }
                 AlgebraicValueType::Integer => (
                     Sort::Integer,

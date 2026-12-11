@@ -1022,6 +1022,34 @@ void inspect(struct cell *slot, struct cell *replacement) {
     }
 
     #[test]
+    fn a_read_through_a_packed_call_result_names_the_saved_word() {
+        let lines = raised_round_trips(
+            "a_cast_contract_crosses_a_call_with_an_explicit_postcondition.md",
+            include_str!(
+                "../../../mdtests/a_cast_contract_crosses_a_call_with_an_explicit_postcondition.md"
+            ),
+        );
+        let read = "load<int32>(at(statement(0).exit, ((copied & 18446744073709551614u64) as Pointer))) == p->value";
+        assert!(
+            lines.contains(&("same".to_string(), read.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn the_first_field_of_a_proof_binder_uses_its_member_address() {
+        let lines = raised_round_trips(
+            "egraph_resource_pointer_load_alias.md",
+            include_str!("../../../mdtests/egraph_resource_pointer_load_alias.md"),
+        );
+        let equality = "&(p->next) == &(id->next)";
+        assert!(
+            lines.contains(&("same".to_string(), equality.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
     fn a_call_reads_through_a_forward_declared_record_pointer() {
         let records = round_trip_records(
             "forward_declared_record_pointer.md",
@@ -2123,6 +2151,88 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn a_callback_result_names_the_cell_read_in_its_postcondition() {
+        let records = round_trip_records(
+            "c_contract_executes_acquire_nonnull.md",
+            include_str!("../../../mdtests/c_contract_executes_acquire_nonnull.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[2] == "condition:Compare(int32 ==)"
+                    && row[7].contains("at(function.exit, result)")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn void_pointer_arithmetic_raises_as_a_pointer_sum() {
+        let source = r#"verifying "prev.c";
+void *prev(void *q) {
+    ensures result == q - 1;
+} by {
+    have q - 1 == q - 1 by close();
+    step();
+    close();
+}
+"#;
+        let c = [("prev.c", "void *prev(void *q) { return q - 1; }")];
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &c).unwrap();
+        });
+        let records = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        let raised = records
+            .iter()
+            .find(|row| row[2] == "condition:AddressEqual" && row[7].contains("q + -1"))
+            .unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(raised[0], "same", "{raised:?}");
+        let replay = source.replace("q - 1 == q - 1", raised[7]);
+        crate::surface::verify_c_sources(&replay, &c).unwrap();
+    }
+
+    #[test]
+    fn matching_a_restored_resource_binds_its_captured_pointer() {
+        for (name, text) in [
+            (
+                "do_while_restored_frame_remains_separate.md",
+                include_str!("../../../mdtests/do_while_restored_frame_remains_separate.md"),
+            ),
+            (
+                "do_while_restored_field_frame_remains_separate.md",
+                include_str!("../../../mdtests/do_while_restored_field_frame_remains_separate.md"),
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            assert!(
+                records
+                    .iter()
+                    .any(|row| { row[4] == "unfold" && row[2] == "condition:PointerEqual" }),
+                "{records:#?}"
+            );
+            assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+        }
+    }
+
+    #[test]
+    fn a_field_slot_keeps_its_carrier_when_the_slot_includes_padding() {
+        let records = round_trip_records(
+            "preserve_reads_a_field_whose_slot_ends_in_padding.md",
+            include_str!("../../../mdtests/preserve_reads_a_field_whose_slot_ends_in_padding.md"),
+        );
+        let fact = "separate(region(0).footprint, memory(t->tag))";
+        assert!(
+            records
+                .iter()
+                .any(|row| { row[0] == "same" && row[2] == "ResourceSeparate" && row[7] == fact }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn a_range_of_static_storage_uses_the_scalar_address() {
         let records = round_trip_records(
             "program_entry_resource_bindings.md",
@@ -2148,6 +2258,109 @@ void caller(struct node* child, int32* slot) {
             .collect::<Vec<_>>();
         assert!(!widened.is_empty(), "{records:#?}");
         assert!(widened.iter().all(|row| row[0] == "same"), "{widened:#?}");
+
+        let constructor_reads = records
+            .iter()
+            .filter(|row| row[4] == "rewrite" && row[7].contains("Pair::At((let saved_pointer:"))
+            .collect::<Vec<_>>();
+        assert!(!constructor_reads.is_empty(), "{records:#?}");
+        assert!(
+            constructor_reads.iter().all(|row| row[0] == "same"),
+            "{constructor_reads:#?}"
+        );
+    }
+
+    #[test]
+    fn rewriting_a_folded_widening_uses_the_replacements_declared_type() {
+        let records = round_trip_records(
+            "rb_first_rejects_wrong_frame_parent.md",
+            include_str!("../../../mdtests/rb_first_rejects_wrong_frame_parent.md"),
+        );
+        assert!(
+            records.iter().any(|row| row[4] == "rewrite"
+                && row[7].contains("(color_bit(color) as int32) as uint64")),
+            "{records:#?}"
+        );
+        let failures = records
+            .iter()
+            .filter(|row| row[0] != "same")
+            .collect::<Vec<_>>();
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn object_address_comparisons_from_pointer_rewrites_round_trip() {
+        for (name, text, expected) in [
+            (
+                "a_rewrite_passes_over_a_disjunct_that_folded_to_true.md",
+                include_str!(
+                    "../../../mdtests/a_rewrite_passes_over_a_disjunct_that_folded_to_true.md"
+                ),
+                "(address(n) as int64) != (address(n->next) as int64)",
+            ),
+            (
+                "a_parent_cast_restated_after_a_store_lets_the_parent_be_dereferenced.md",
+                include_str!(
+                    "../../../mdtests/a_parent_cast_restated_after_a_store_lets_the_parent_be_dereferenced.md"
+                ),
+                "__rb_parent_color & 18446744073709551612u64) as Pointer)",
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            assert!(
+                records.iter().any(|row| {
+                    row[0] == "same" && row[4] == "rewrite" && row[7].contains(expected)
+                }),
+                "{records:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_computed_machine_fold_bound_keeps_its_index_type() {
+        let records = round_trip_records(
+            "array_fact_does_not_survive_a_branch_that_may_write_it.md",
+            include_str!(
+                "../../../mdtests/array_fact_does_not_survive_a_branch_that_may_write_it.md"
+            ),
+        );
+        let computed_bounds = records
+            .iter()
+            .filter(|row| row[4] == "reveal" && row[6].contains("..a[0] - 1).fold("))
+            .collect::<Vec<_>>();
+        assert!(!computed_bounds.is_empty(), "{records:#?}");
+        assert!(
+            computed_bounds.iter().all(|row| row[0] == "same"),
+            "{computed_bounds:#?}"
+        );
+    }
+
+    #[test]
+    fn a_wide_comparison_keeps_the_cast_on_a_match_operand() {
+        let records = round_trip_records(
+            "proof_match_payload_identity_rejects_overwrite.md",
+            include_str!("../../../mdtests/proof_match_payload_identity_rejects_overwrite.md"),
+        );
+        let widened = records
+            .iter()
+            .filter(|row| row[4] == "rewrite" && row[6].contains("match color"))
+            .collect::<Vec<_>>();
+        assert!(!widened.is_empty(), "{records:#?}");
+        assert!(widened.iter().all(|row| row[0] == "same"), "{widened:#?}");
+    }
+
+    #[test]
+    fn a_statement_entry_names_the_read_of_a_copied_parameter() {
+        let records = round_trip_records(
+            "a_by_value_argument_is_read_at_the_function_entry.md",
+            include_str!("../../../mdtests/a_by_value_argument_is_read_at_the_function_entry.md"),
+        );
+        assert!(
+            records.iter().any(
+                |row| row[0] == "same" && row[7] == "at(statement(0).entry, p->a) == old(p->a)"
+            ),
+            "{records:#?}"
+        );
     }
 
     #[test]

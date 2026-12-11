@@ -51,6 +51,19 @@ pub(crate) fn enter_if(converts: bool, kind: &'static str) -> Option<Conversion>
     if converts { Some(enter(kind)) } else { None }
 }
 
+/// Counts one call of a retiring route, keyed by `kind` and the location
+/// that called it. Unlike [`enter`], nesting does not suppress the count: a
+/// route that recurses through itself counts each call at its call site, so
+/// the report names every caller that still reaches it.
+#[inline(always)]
+#[cfg_attr(feature = "omt-census", track_caller)]
+pub(crate) fn count_call(kind: &'static str) {
+    #[cfg(feature = "omt-census")]
+    enabled::count(kind, std::panic::Location::caller());
+    #[cfg(not(feature = "omt-census"))]
+    let _ = kind;
+}
+
 #[cfg(feature = "omt-census")]
 impl Drop for Conversion {
     fn drop(&mut self) {
@@ -86,6 +99,10 @@ mod enabled {
         if depth > 0 {
             return;
         }
+        count(kind, site);
+    }
+
+    pub(super) fn count(kind: &'static str, site: &'static Location<'static>) {
         COUNTS.with(|counts| {
             let mut counts = counts.borrow_mut();
             let counts = counts.get_or_insert_with(|| {

@@ -2732,8 +2732,13 @@ fn hash_held_call(term: &KernelTerm, hash: &mut impl Hasher) -> bool {
         HeldMachineShape::WordCall.hash(hash);
         return true;
     }
+    // An observed call selects the call bucket from its retained producer,
+    // the shape its exported word hashes to, without exporting it.
     if matches!(term.node(), N::Call { .. })
         || term.captured_machine_application().is_some()
+        || matches!(term.node(), N::MachineObservationInput { observation, .. }
+            if observation.captured_machine_application().is_some()
+                || observation.written_mixed_call().is_some())
         || matches!(
             term.node().written_word_slot(),
             Some(crate::kernel::WrittenWordSlot::MixedCall(_))
@@ -2788,6 +2793,15 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
             "application count".hash(hash);
             return Some(());
         }
+        // A written cast hashes the shape its word has, without exporting it.
+        N::WrittenMachine(_)
+            if matches!(
+                term.node().written_word_slot(),
+                Some(WrittenWordSlot::BoolCast(..))
+            ) =>
+        {
+            HeldMachineShape::BoolCast
+        }
         N::WrittenMachine(input) => {
             held_term_atom(input.value(), hash);
             return Some(());
@@ -2807,6 +2821,54 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
 /// The existing local-name index key, read from common roots and their two
 /// immediate binary children. Hash their written shapes directly without
 /// constructing operands to obtain a native variant tag.
+/// Whether the held value `held` is the machine integer `term`: the exact
+/// match a local or a call step's result holding `term` passes after its
+/// fingerprint bucket selected it.
+fn held_value_is_kernel_integer(held: &StoredExecutionValue, term: &KernelTerm) -> bool {
+    let KernelType::Program(ty) = term.ty() else {
+        return false;
+    };
+    let Some(format) = MachineIntegerType::from_program_type(*ty) else {
+        return false;
+    };
+    if let Some(root) = held.shared() {
+        if root.ty() == &KernelType::Program(ProgramType::Int64)
+            && let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form()
+        {
+            return read.is_registered_at_format(MachineIntegerType::Int64)
+                && (root.with_machine_observation_type(format) == *term
+                    || read
+                        .producer(format)
+                        .is_some_and(|producer| producer == *term));
+        }
+        root.with_machine_observation_type(format) == *term
+    } else {
+        held.native_payload()
+            .and_then(recorded_integer_operand)
+            .is_some_and(|operand| match operand {
+                MachineOperandView::Old(bits) => {
+                    KernelTermImport::default().machine(format, bits) == *term
+                }
+                MachineOperandView::Shared(root) => {
+                    match (
+                        RecordedInteger::from_operand(operand),
+                        RecordedInteger::from_operand(MachineOperandView::Shared(term)),
+                    ) {
+                        (Some(left), Some(right)) => left == right,
+                        _ if matches!(
+                            root.integer_read_form(),
+                            Some(crate::kernel::IntegerReadForm::Slot(..))
+                        ) =>
+                        {
+                            false
+                        }
+                        _ => root.with_machine_observation_type(format) == *term,
+                    }
+                }
+            })
+    }
+}
+
 pub(in crate::kernel) fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     if matches!(term.ty(), KernelType::Algebraic(_)) {
@@ -3014,49 +3076,7 @@ impl LocalEnvironment {
         term: &'t KernelTerm,
     ) -> impl Iterator<Item = &'a BindingName> + use<'a, 't> {
         self.names_holding_integer_matching(held_kernel_term_fingerprint(term), move |held| {
-            let KernelType::Program(ty) = term.ty() else {
-                return false;
-            };
-            let Some(format) = MachineIntegerType::from_program_type(*ty) else {
-                return false;
-            };
-            if let Some(root) = held.shared() {
-                if root.ty() == &KernelType::Program(ProgramType::Int64)
-                    && let Some(crate::kernel::IntegerReadForm::Slot(read, _)) =
-                        root.integer_read_form()
-                {
-                    return read.is_registered_at_format(MachineIntegerType::Int64)
-                        && (root.with_machine_observation_type(format) == *term
-                            || read
-                                .producer(format)
-                                .is_some_and(|producer| producer == *term));
-                }
-                root.with_machine_observation_type(format) == *term
-            } else {
-                held.native_payload()
-                    .and_then(recorded_integer_operand)
-                    .is_some_and(|operand| match operand {
-                        MachineOperandView::Old(bits) => {
-                            KernelTermImport::default().machine(format, bits) == *term
-                        }
-                        MachineOperandView::Shared(root) => {
-                            match (
-                                RecordedInteger::from_operand(operand),
-                                RecordedInteger::from_operand(MachineOperandView::Shared(term)),
-                            ) {
-                                (Some(left), Some(right)) => left == right,
-                                _ if matches!(
-                                    root.integer_read_form(),
-                                    Some(crate::kernel::IntegerReadForm::Slot(..))
-                                ) =>
-                                {
-                                    false
-                                }
-                                _ => root.with_machine_observation_type(format) == *term,
-                            }
-                        }
-                    })
-            }
+            held_value_is_kernel_integer(held, term)
         })
     }
 
@@ -14343,6 +14363,13 @@ impl StepResults {
         term: &OldMachineTerm,
     ) -> impl Iterator<Item = (u32, &'a StoredExecutionValue)> + 'a {
         self.bucket(Some(held_term_fingerprint(term)))
+    }
+
+    /// The call step whose result is the machine integer `term`: one keyed
+    /// bucket, then the same exact match a local holding `term` passes.
+    pub(crate) fn step_holding_kernel_integer(&self, term: &KernelTerm) -> Option<u32> {
+        self.bucket(held_kernel_term_fingerprint(term))
+            .find_map(|(step, held)| held_value_is_kernel_integer(held, term).then_some(step))
     }
 
     /// The pointer results at `address`, in call order.

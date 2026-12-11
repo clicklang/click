@@ -1130,6 +1130,7 @@ impl<'a> Proof<'a> {
                                 ),
                             &PersistentBinderMap::default(),
                             &Default::default(),
+                            &Default::default(),
                             false,
                             Some(&common_states),
                             None,
