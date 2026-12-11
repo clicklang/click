@@ -1560,6 +1560,12 @@ impl KernelTerm {
         }
     }
 
+    /// Whether this root's compatibility machine leaf was built.
+    #[cfg(test)]
+    pub(crate) fn has_machine_leaf_output(&self) -> bool {
+        self.0.machine_leaf.0.get().is_some()
+    }
+
     #[cfg(test)]
     pub(crate) fn downgrade(&self) -> WeakKernelTerm {
         WeakKernelTerm(Arc::downgrade(&self.0))
