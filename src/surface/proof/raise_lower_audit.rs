@@ -2370,6 +2370,34 @@ pass
     }
 
     #[test]
+    fn rewriting_the_boolean_guard_selects_the_cast_result() {
+        let records = round_trip_records(
+            "rewritten_boolean_guard.md",
+            r#"
+```click
+theorem cast_guard(a: int32*, b: int32*, other: Bool) {
+    requires address(a) == address(b);
+    ensures 1 == (if address(a) == address(b) { true } else { other }) as int32 by {
+        rewrite(address(a), address(b));
+        close();
+    }
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[4] == "rewrite" && row[7] == "true"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_null_test_raises_the_pointer_cast_from_its_recorded_word() {
         let records = round_trip_records(
             "masked_null.md",
