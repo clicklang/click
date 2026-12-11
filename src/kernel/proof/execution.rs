@@ -92,6 +92,10 @@ pub(crate) enum CheckedExecutionEvent {
     /// neither the symbolic state nor the path's facts.
     LoopEntry {
         source_after: Arc<ProgramStatement>,
+        repeat: Arc<ProgramStatement>,
+        exit: Option<Arc<ProgramStatement>>,
+        continuing: Arc<ProgramStatement>,
+        continue_keeps_loop: bool,
     },
     /// One opaque call occurrence introduced by the preceding checked
     /// statement. Its registered states are exact recomputed views of that
@@ -7042,8 +7046,17 @@ fn check_evidence_events(
     mut state: ExecutionState,
     mut remaining: Option<ProgramStatement>,
 ) -> Option<CheckedEvidenceProgress> {
+    enum EvidenceControlFrame {
+        Switch(Option<ProgramStatement>),
+        Loop {
+            repeat: ProgramStatement,
+            exit: Option<ProgramStatement>,
+            continuing: ProgramStatement,
+            continue_keeps_loop: bool,
+        },
+    }
     let mut completed = None;
-    let mut switch_tails = Vec::new();
+    let mut control_frames: Vec<EvidenceControlFrame> = Vec::new();
     for event in events {
         // A completed path's context follows its completion and changes
         // nothing the walk follows.
@@ -7101,7 +7114,27 @@ fn check_evidence_events(
             return None;
         }
         match event {
-            CheckedExecutionEvent::LoopEntry { source_after } => {
+            CheckedExecutionEvent::LoopEntry {
+                source_after,
+                repeat,
+                exit,
+                continuing,
+                continue_keeps_loop,
+            } => {
+                if let Some(EvidenceControlFrame::Loop {
+                    repeat: prev_repeat,
+                    ..
+                }) = control_frames.last()
+                    && remaining.as_ref() == Some(prev_repeat)
+                {
+                    control_frames.pop();
+                }
+                control_frames.push(EvidenceControlFrame::Loop {
+                    repeat: repeat.as_ref().clone(),
+                    exit: exit.as_deref().cloned(),
+                    continuing: continuing.as_ref().clone(),
+                    continue_keeps_loop: *continue_keeps_loop,
+                });
                 remaining = Some(source_after.as_ref().clone());
                 continue;
             }
@@ -7180,8 +7213,12 @@ fn check_evidence_events(
             state = *next_state;
             continue;
         }
-        while remaining.is_none() && !switch_tails.is_empty() {
-            remaining = switch_tails.pop().flatten();
+        while remaining.is_none()
+            && matches!(control_frames.last(), Some(EvidenceControlFrame::Switch(_)))
+        {
+            if let Some(EvidenceControlFrame::Switch(tail)) = control_frames.pop() {
+                remaining = tail;
+            }
         }
         let source = remaining.take()?;
         let (next_statement, tail) = split_checked_evidence_statement(source);
@@ -7200,7 +7237,7 @@ fn check_evidence_events(
                     }
                     match (case, outcome) {
                         (Some(case), StatementOutcome::Jump { state: reached, .. }) => {
-                            switch_tails.push(tail);
+                            control_frames.push(EvidenceControlFrame::Switch(tail));
                             remaining = switch_case_suffix(&next_statement, case, None)
                                 .map(Arc::unwrap_or_clone);
                             state = *reached.clone();
@@ -7218,9 +7255,54 @@ fn check_evidence_events(
                         state = *next_state;
                         remaining = tail;
                     }
-                    StatementOutcome::Break(next_state) if !switch_tails.is_empty() => {
+                    StatementOutcome::Break(next_state) if !control_frames.is_empty() => {
                         state = *next_state;
-                        remaining = switch_tails.pop().flatten();
+                        remaining = match control_frames.pop().expect("non-empty control frames") {
+                            EvidenceControlFrame::Switch(tail) => tail,
+                            EvidenceControlFrame::Loop { exit, .. } => exit,
+                        };
+                    }
+                    StatementOutcome::LoopTestFalse(next_state)
+                        if matches!(
+                            control_frames.last(),
+                            Some(EvidenceControlFrame::Loop { .. })
+                        ) =>
+                    {
+                        state = *next_state;
+                        let Some(EvidenceControlFrame::Loop { exit, .. }) = control_frames.pop()
+                        else {
+                            unreachable!("checked loop frame");
+                        };
+                        remaining = exit;
+                    }
+                    StatementOutcome::Continue(next_state)
+                        if control_frames
+                            .iter()
+                            .any(|frame| matches!(frame, EvidenceControlFrame::Loop { .. })) =>
+                    {
+                        state = *next_state;
+                        while matches!(control_frames.last(), Some(EvidenceControlFrame::Switch(_)))
+                        {
+                            control_frames.pop();
+                        }
+                        let Some(EvidenceControlFrame::Loop {
+                            repeat,
+                            exit,
+                            continuing,
+                            continue_keeps_loop,
+                        }) = control_frames.pop()
+                        else {
+                            unreachable!("checked loop frame");
+                        };
+                        remaining = Some(continuing.clone());
+                        if continue_keeps_loop {
+                            control_frames.push(EvidenceControlFrame::Loop {
+                                repeat,
+                                exit,
+                                continuing,
+                                continue_keeps_loop,
+                            });
+                        }
                     }
                     outcome @ (StatementOutcome::LoopTestFalse(_)
                     | StatementOutcome::Break(_)
@@ -7228,10 +7310,10 @@ fn check_evidence_events(
                     | StatementOutcome::Return { .. }
                     | StatementOutcome::Throw { .. }
                     | StatementOutcome::VerificationDiverges) => {
-                        if tail.is_some() && switch_tails.is_empty() {
+                        if tail.is_some() && control_frames.is_empty() {
                             return None;
                         }
-                        switch_tails.clear();
+                        control_frames.clear();
                         completed = Some(outcome);
                     }
                     StatementOutcome::UndefinedBehavior(_)
@@ -7280,8 +7362,12 @@ fn check_evidence_events(
             }
         }
     }
-    while remaining.is_none() && !switch_tails.is_empty() {
-        remaining = switch_tails.pop().flatten();
+    while remaining.is_none()
+        && matches!(control_frames.last(), Some(EvidenceControlFrame::Switch(_)))
+    {
+        if let Some(EvidenceControlFrame::Switch(tail)) = control_frames.pop() {
+            remaining = tail;
+        }
     }
     Some(CheckedEvidenceProgress {
         state,
@@ -9366,9 +9452,18 @@ impl ExecutionProofCore {
             test_position: test.position,
             try_depth: self.evidence_try_stack.len(),
         };
+        let continue_keeps_loop = sources.continuation.is_some();
+        let continuing = match &sources.continuation {
+            Some(update) => prepend_shared_source(update.clone(), Some(sources.repeat.clone())),
+            None => sources.repeat.clone(),
+        };
         for trace in self.execution_evidence.iter_mut() {
             trace.push(CheckedExecutionEvent::LoopEntry {
                 source_after: entered.clone(),
+                repeat: sources.repeat.clone(),
+                exit: sources.exit.clone(),
+                continuing: continuing.clone(),
+                continue_keeps_loop,
             });
         }
         self.evidence_state = Some(state);

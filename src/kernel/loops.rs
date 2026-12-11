@@ -2843,7 +2843,11 @@ fn abstract_loop_exit_states(
     )?;
     let resynced = locals
         .iter()
-        .filter_map(|(name, _)| successor.locals.slot(name).cloned())
+        .filter_map(|(name, _, sync_slot)| {
+            sync_slot
+                .then(|| successor.locals.slot(name).cloned())
+                .flatten()
+        })
         .collect::<BTreeSet<_>>();
     // A cell the exits wrote differently is described through a binder's
     // model, so a cell the loop declared as plain memory of its own has no
@@ -2868,7 +2872,7 @@ fn abstract_loop_exit_states(
         budget,
     )?;
     let bookkeeping =
-        join_loop_exit_storage_bookkeeping(&mut successor, &rebound, variables, budget)?;
+        join_loop_exit_storage_bookkeeping(&mut successor, &rebound, &cells, variables, budget)?;
     // Everything the rule knows how to describe has now been made common. A
     // state that still differs differs in something this rule does not model,
     // so it is refused under its own name rather than abstracted blindly.
@@ -3737,7 +3741,7 @@ fn resource_value_term(value: &AlgebraicValue) -> Term {
 /// What the join replaced in the successor, for the residual comparison to
 /// put back at each exit.
 struct LoopExitAbstraction<'a> {
-    locals: &'a [(BindingName, ProgramType)],
+    locals: &'a [(BindingName, ProgramType, bool)],
     uninitialized: &'a [BindingName],
     cells: &'a BTreeSet<Address>,
     bookkeeping: bool,
@@ -3814,12 +3818,20 @@ fn abstract_loop_exit_initialization(
 ///   successor does not hold is therefore related to no load before or
 ///   inside the loop. That relation is what this gives up.
 ///
+/// - **Initialized-byte records: the intersection.** A path that wrote a
+///   local or heap byte whose cached cell was later forgotten records that
+///   byte in `heap.initialized`; a path that never initialized it does not.
+///   The successor keeps only the bytes every exit definitely initialized
+///   (in `heap.initialized`, or in a dropped automatic cell that exit still
+///   caches).
+///
 /// Applied only when an exit differs from the successor in one of these, so
 /// a loop whose exits agree keeps its memory's identity and every read
 /// equality through it. Returns whether it applied.
 fn join_loop_exit_storage_bookkeeping(
     successor: &mut ExecutionState,
     exits: &[ExecutionState],
+    dropped_cells: &BTreeSet<Address>,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
 ) -> Result<bool, String> {
@@ -3827,6 +3839,9 @@ fn join_loop_exit_storage_bookkeeping(
     let forgotten_differ = exits
         .iter()
         .any(|state| state.memory().forgotten != successor.memory().forgotten);
+    let initialized_differ = exits
+        .iter()
+        .any(|state| state.memory().heap.initialized != successor.memory().heap.initialized);
     let counter = exits
         .iter()
         .map(|state| state.next_local_lifetime)
@@ -3853,56 +3868,81 @@ fn join_loop_exit_storage_bookkeeping(
         }
     }
     let markers_differ = !marker_delta.is_empty();
-    if !forgotten_differ && !counters_differ && !frames_differ && !markers_differ {
+    if !forgotten_differ
+        && !initialized_differ
+        && !counters_differ
+        && !frames_differ
+        && !markers_differ
+    {
         return Ok(false);
     }
     successor.next_local_lifetime = counter;
     successor.next_local_frame = frame_counter;
-    if forgotten_differ || markers_differ {
+    if forgotten_differ || markers_differ || initialized_differ {
         let mut memory = successor.memory().clone();
-        for key in marker_delta {
-            std::sync::Arc::make_mut(&mut memory.blocks).remove(&key);
-        }
-        let ended = exits
-            .iter()
-            .flat_map(|state| state.memory().forgotten.ended_local_blocks.iter().cloned())
-            .collect::<crate::kernel::HashedOrdSet<_>>();
-        let ended_addressable = exits
-            .iter()
-            .flat_map(|state| {
-                state
-                    .memory()
-                    .forgotten
-                    .ended_addressable_local_blocks
-                    .iter()
-                    .cloned()
-            })
-            .collect::<crate::kernel::HashedOrdSet<_>>();
-        let forgotten = std::sync::Arc::make_mut(&mut memory.forgotten);
-        forgotten.ended_local_blocks = ended;
-        forgotten.ended_addressable_local_blocks = ended_addressable;
-        let marker = variables.next_in(budget).map_err(exhausted_identities)?;
-        if markers_differ {
-            // Keep the common history and mint one new epoch. A union of all
-            // branch-local markers would cost exits squared at the residual
-            // checks, and no old epoch may stand for this joined memory.
-            let prefix = if exits
+        if forgotten_differ || markers_differ {
+            for key in marker_delta {
+                std::sync::Arc::make_mut(&mut memory.blocks).remove(&key);
+            }
+            let ended = exits
                 .iter()
-                .any(|state| state.memory().has_call_memory_havoc())
-            {
-                "call-havoc"
-            } else {
-                "havoc"
-            };
-            std::sync::Arc::make_mut(&mut memory.blocks).insert(
-                AddressBase::Concrete(format!("{prefix}:{}", marker.0)),
-                MemoryBlock::new(0),
+                .flat_map(|state| state.memory().forgotten.ended_local_blocks.iter().cloned())
+                .collect::<crate::kernel::HashedOrdSet<_>>();
+            let ended_addressable = exits
+                .iter()
+                .flat_map(|state| {
+                    state
+                        .memory()
+                        .forgotten
+                        .ended_addressable_local_blocks
+                        .iter()
+                        .cloned()
+                })
+                .collect::<crate::kernel::HashedOrdSet<_>>();
+            let forgotten = std::sync::Arc::make_mut(&mut memory.forgotten);
+            forgotten.ended_local_blocks = ended;
+            forgotten.ended_addressable_local_blocks = ended_addressable;
+            let marker = variables.next_in(budget).map_err(exhausted_identities)?;
+            if markers_differ {
+                // Keep the common history and mint one new epoch. A union of all
+                // branch-local markers would cost exits squared at the residual
+                // checks, and no old epoch may stand for this joined memory.
+                let prefix = if exits
+                    .iter()
+                    .any(|state| state.memory().has_call_memory_havoc())
+                {
+                    "call-havoc"
+                } else {
+                    "havoc"
+                };
+                std::sync::Arc::make_mut(&mut memory.blocks).insert(
+                    AddressBase::Concrete(format!("{prefix}:{}", marker.0)),
+                    MemoryBlock::new(0),
+                );
+            }
+            let minted = crate::kernel::intern_memory(
+                SymbolicMemory::new()
+                    .with_block(format!("loop-exit-join:{}", marker.0).as_str(), 0),
             );
+            memory.mark_forgotten_from(&minted);
         }
-        let minted = crate::kernel::intern_memory(
-            SymbolicMemory::new().with_block(format!("loop-exit-join:{}", marker.0).as_str(), 0),
-        );
-        memory.mark_forgotten_from(&minted);
+        if initialized_differ {
+            let mut arm_initialized = exits.iter().map(|state| {
+                let mut record = state.memory().heap.initialized.clone();
+                for pointer in dropped_cells {
+                    if pointer.base.is_local_block()
+                        && let Some(value) = state.memory().cells.get(pointer)
+                    {
+                        record.record(pointer, value.byte_width());
+                    }
+                }
+                record
+            });
+            if let Some(first) = arm_initialized.next() {
+                let joined = arm_initialized.fold(first, |acc, next| acc.intersection(&next));
+                std::sync::Arc::make_mut(&mut memory.heap).initialized = joined;
+            }
+        }
         memory.record_diagnostic_transform(
             "join loop exit markers",
             std::iter::once(successor.memory().clone())
@@ -3924,7 +3964,7 @@ fn abstract_loop_exit_locals(
     restatements: &mut [LoopExitRestatement],
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
-) -> Result<Vec<(BindingName, ProgramType)>, String> {
+) -> Result<Vec<(BindingName, ProgramType, bool)>, String> {
     let mut abstracted = Vec::new();
     for name in changed_locals {
         if !matches!(
@@ -3999,11 +4039,23 @@ fn abstract_loop_exit_locals(
         for (restatement, held) in restatements.iter_mut().zip(held) {
             restatement.pin(&fresh, &held.native());
         }
-        sync_stack_local(successor, &name, &fresh);
+        // Sync the stack cell only when every exit still caches it; if any
+        // exit forgot that cell (e.g. an aliasing store to an address-taken
+        // local), leave it for `abstract_loop_exit_memory` to drop rather than
+        // claiming a cached value that exit does not hold.
+        let sync_slot = successor.locals.slot(&name).is_some_and(|slot| {
+            successor.memory().has_block(&slot.base)
+                && exits
+                    .iter()
+                    .all(|state| state.memory().cells.contains_key(slot))
+        });
+        if sync_slot {
+            sync_stack_local(successor, &name, &fresh);
+        }
         successor
             .locals
             .set_typed(name.clone(), fresh, program_type);
-        abstracted.push((name, program_type));
+        abstracted.push((name, program_type, sync_slot));
     }
     Ok(abstracted)
 }
@@ -4309,11 +4361,28 @@ fn loop_exit_residual_difference(
             witness.locals.restore_binding(name, binding);
         }
     }
+    for (name, program_type, sync_slot) in locals {
+        let value = seated.locals().get(name)?.clone();
+        if *sync_slot {
+            sync_retained_stack_local(&mut witness, name, &value);
+        }
+        witness.locals.set_retained_typed_with_all_qualifiers(
+            name.clone(),
+            value,
+            *program_type,
+            false,
+            false,
+            false,
+            false,
+        );
+    }
     if bookkeeping {
         witness.next_local_frame = seated.next_local_frame;
         witness.next_local_lifetime = seated.next_local_lifetime;
         let diagnostic_base = witness.memory().clone();
         witness.memory_mut().forgotten = seated.memory().forgotten.clone();
+        std::sync::Arc::make_mut(&mut witness.memory_mut().heap).initialized =
+            seated.memory().heap.initialized.clone();
         let changes = witness
             .memory()
             .blocks
@@ -4334,19 +4403,6 @@ fn loop_exit_residual_difference(
             "align loop exit markers",
             vec![diagnostic_base, seated.memory().clone()],
             Vec::new(),
-        );
-    }
-    for (name, program_type) in locals {
-        let value = seated.locals().get(name)?.clone();
-        sync_retained_stack_local(&mut witness, name, &value);
-        witness.locals.set_retained_typed_with_all_qualifiers(
-            name.clone(),
-            value,
-            *program_type,
-            false,
-            false,
-            false,
-            false,
         );
     }
     if !cells.is_empty() {
