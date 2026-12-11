@@ -193,55 +193,45 @@ pub(super) fn normalized_contradiction_condition(
         }
     }
 
-    if let Some((format, relation, mut operands)) = condition.producer_view().comparison()
-        && super::is_opaque_machine_match_comparison(format, relation, operands)
+    if let Some((format, relation, views)) = condition.producer_view().comparison()
+        && let Some((_, mut roots)) = condition
+            .root()
+            .and_then(KernelTerm::machine_predicate_roots)
     {
+        // The normalized comparison is built from the condition's own operand
+        // roots; it never re-imports a written operand.
+        use crate::kernel::{MachineOperandView, PredicateWord};
+        let opaque = super::is_opaque_machine_match_comparison(format, relation, views);
         let relation = match (format, relation) {
             (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal) => {
-                // The written literal sorts before the match in the word order.
-                if operands[1].written_word32().is_some() {
-                    operands.swap(0, 1);
+                let swap = if opaque {
+                    // The written literal sorts before the match in the word order.
+                    views[1].written_word32().is_some()
+                } else {
+                    // Equality keys its operands in the written word order.
+                    PredicateWord::from_operand(views[0]) > PredicateWord::from_operand(views[1])
+                };
+                if swap {
+                    roots.swap(0, 1);
                 }
                 relation
             }
             (MachineIntegerType::Int32, CompareRelation::GreaterThan) => {
-                operands.swap(0, 1);
+                roots.swap(0, 1);
                 CompareRelation::LessThan
             }
             (MachineIntegerType::Int32, CompareRelation::GreaterEqual) => {
-                operands.swap(0, 1);
+                roots.swap(0, 1);
                 CompareRelation::LessEqual
             }
             _ => return None,
         };
-        return Some(StoredConditionTerm::machine_compare_views(
-            format, relation, operands,
-        ));
-    }
-    if let Some((format, relation, [left, right])) = condition.producer_view().comparison() {
-        use crate::kernel::PredicateWord;
-        let (relation, operands) = match (format, relation) {
-            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal) => {
-                // Equality keys its operands in the written word order.
-                let operands =
-                    if PredicateWord::from_operand(left) <= PredicateWord::from_operand(right) {
-                        [left, right]
-                    } else {
-                        [right, left]
-                    };
-                (relation, operands)
-            }
-            (MachineIntegerType::Int32, CompareRelation::GreaterThan) => {
-                (CompareRelation::LessThan, [right, left])
-            }
-            (MachineIntegerType::Int32, CompareRelation::GreaterEqual) => {
-                (CompareRelation::LessEqual, [right, left])
-            }
-            _ => return None,
-        };
-        return Some(StoredConditionTerm::word32_compare_views(
-            format, relation, operands,
-        ));
+        let operands = roots.map(MachineOperandView::Shared);
+        return Some(if opaque {
+            StoredConditionTerm::machine_compare_views(format, relation, operands)
+        } else {
+            StoredConditionTerm::word32_compare_views(format, relation, operands)
+        });
     }
     let view = condition.operand_view();
     if let Some([a, b]) = view.written_address_operands() {
