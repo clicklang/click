@@ -709,45 +709,53 @@ pub(in crate::kernel) fn apply_program_add(
             obligations,
         );
     }
-    // A positive tag changes only a cleared low-bit prefix. When the prefix is
-    // not clear by construction, the carrier records the carry check for a
-    // later cast to discharge; facts never decide the evaluated word
+    // A positive tag changes only a cleared low-bit prefix on an opaque word.
+    // When the prefix is not clear by construction, the carrier records the
+    // carry check for a later cast to discharge; facts never decide the
+    // evaluated word
     // (`docs/internals/raise-lower-principle.md#lowering-is-fact-stable`).
-    // Zero additions lose the carrier. A variable tag, such as `color & 1`,
-    // is bounded by its own structure, as `|` bounds one, and may change
-    // every bit of that bound.
+    // Zero additions lose the carrier. A variable tag, such as `color & 1`, is
+    // bounded by its own structure, as `|` bounds one, and may change every bit
+    // of that bound. An exact or tagged pointer carrier retains its carrier
+    // through a non-zero non-carrier addition (such as Linux's
+    // `(unsigned long)p + color`), just as `|` does; the cast checks alignment
+    // and tag bounds with facts.
     let tag_source = match (&left, &right) {
         (ProgramValue::PointerInteger(record), tag)
         | (tag, ProgramValue::PointerInteger(record))
             if !matches!(tag, ProgramValue::PointerInteger(_)) =>
         {
-            super::pointer_tags::tag_word(tag)
-                .and_then(|bits| {
-                    let bits = MachineOperandView::Shared(&bits);
-                    bits.uint64_constant()
-                        .or_else(|| super::pointer_tags::tag_bound(bits))
-                })
-                .filter(|tag| *tag > 0 && *tag < 8)
-                .and_then(|tag| {
-                    let mut retained = record.clone();
-                    if let PointerIntegerKind::Word {
-                        changed_bits,
-                        unchecked,
-                    } = &mut retained.kind
-                    {
-                        let word = super::pointer_tags::tag_word(record.numeric.as_ref())?;
-                        let mask = (tag + 1).next_power_of_two() - 1;
-                        if !word_low_bits_clear_by_construction(&word, mask) {
-                            unchecked.push(WordTagCheck {
-                                operand: word,
-                                mask,
-                                kind: WordTagCheckKind::CarryFree,
-                            });
-                        }
-                        *changed_bits |= tag;
+            super::pointer_tags::tag_word(tag).and_then(|bits| {
+                let bits = MachineOperandView::Shared(&bits);
+                let bound = bits
+                    .uint64_constant()
+                    .or_else(|| super::pointer_tags::tag_bound(bits));
+                if bound == Some(0) {
+                    return None;
+                }
+                if !matches!(record.kind, PointerIntegerKind::Word { .. }) {
+                    return Some(record.clone());
+                }
+                let tag = bound.filter(|tag| *tag > 0 && *tag < 8)?;
+                let mut retained = record.clone();
+                if let PointerIntegerKind::Word {
+                    changed_bits,
+                    unchecked,
+                } = &mut retained.kind
+                {
+                    let word = super::pointer_tags::tag_word(record.numeric.as_ref())?;
+                    let mask = (tag + 1).next_power_of_two() - 1;
+                    if !word_low_bits_clear_by_construction(&word, mask) {
+                        unchecked.push(WordTagCheck {
+                            operand: word,
+                            mask,
+                            kind: WordTagCheckKind::CarryFree,
+                        });
                     }
-                    Some(retained)
-                })
+                    *changed_bits |= tag;
+                }
+                Some(retained)
+            })
         }
         _ => None,
     };
@@ -7693,6 +7701,66 @@ mod word_tag_tests {
                 ))
             );
         }
+    }
+
+    #[test]
+    fn exact_pointer_addition_retains_tagged_carrier_for_variable_tags_and_drops_literal_zero() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let target = Address::symbolic(Variable(997_075));
+        let pointer = Pointer::new(target.clone(), ProgramType::UInt64Pointer);
+        let exact = ProgramValue::PointerInteger(PointerIntegerValue {
+            numeric: Box::new(ProgramValue::UInt64(
+                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::integer_address(
+                    target,
+                )),
+            )),
+            pointer: Box::new(pointer.clone()),
+            kind: PointerIntegerKind::Exact,
+        });
+        let color_var = OldMachineTerm::var(Variable(997_076));
+        let bounded = PureFactContext::new()
+            .assume_condition_field(
+                StoredConditionTerm::signed_less_equal(0u32.into(), color_var.clone()),
+                true,
+            )
+            .assume_condition_field(
+                StoredConditionTerm::signed_less_equal(color_var.clone(), 1u32.into()),
+                true,
+            );
+        let add = |tag: ProgramValue, assumptions: &PureFactContext| {
+            let paths = apply_program_add(
+                &ExecutionState::new(),
+                exact.clone(),
+                tag,
+                None,
+                None,
+                Vec::new().into(),
+                Vec::new(),
+                assumptions,
+            );
+            assert_eq!(paths.len(), 1);
+            let ExpressionOutcome::Value(result) = &paths[0].outcome else {
+                panic!("exact pointer addition");
+            };
+            result.clone()
+        };
+
+        // Literal zero addition drops the carrier.
+        assert!(!matches!(
+            add(ProgramValue::int32_literal(0), &bounded),
+            ProgramValue::PointerInteger(_)
+        ));
+
+        // Variable tag addition retains the tagged carrier fact-stably.
+        let variable =
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(color_var));
+        let with_facts = add(variable.clone(), &bounded);
+        assert_eq!(with_facts, add(variable, &PureFactContext::new()));
+        let ProgramValue::PointerInteger(record) = &with_facts else {
+            panic!("exact pointer + variable tag should retain tagged carrier");
+        };
+        assert_eq!(record.kind, PointerIntegerKind::Tagged);
+        assert_eq!(record.pointer.as_ref(), &pointer);
     }
 
     #[test]
