@@ -1071,6 +1071,9 @@ impl<'a> MachineOperandView<'a> {
     /// The exact written producer of a slice length.
     pub(crate) fn counted_application(self) -> Option<&'a SharedPureApplication> {
         let written = match self {
+            // Neither a read nor a written cast is a count, and neither
+            // exports its word to say so.
+            Self::Shared(root) if root.owned_integer_read().is_some() => return None,
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ApplicationCount(count) => return Some(&count.application),
                 node => {
@@ -1233,13 +1236,16 @@ impl<'a> MachineOperandView<'a> {
 
     /// The written identity of a read whose producer already owns its load.
     /// A cold address descriptor alone supplies no registered identity.
-    pub(in crate::kernel) fn held_read_identity(self) -> Option<(&'a Load, LoadKind)> {
+    pub(in crate::kernel) fn held_read_identity(self) -> Option<(Load, LoadKind)> {
         match self {
-            Self::Old(OldMachineTerm::MemoryLoad(_, cell, kind)) => Some((cell.load(), *kind)),
-            Self::Shared(root) => match root.node().written_word_slot()? {
-                WrittenWordSlot::Read(read, _) => Some(read.borrowed_identity()),
-                _ => None,
-            },
+            Self::Old(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
+                Some((cell.load().clone(), *kind))
+            }
+            Self::Shared(root) => {
+                let read = root.owned_integer_read()?;
+                let (load, kind) = read.borrowed_identity();
+                Some((load.clone(), kind))
+            }
             _ => None,
         }
     }
@@ -1300,6 +1306,13 @@ impl<'a> MachineOperandView<'a> {
                 }
                 if let Some(slot) = root.node().written_word_slot() {
                     return slot.written_read_point();
+                }
+                // An owned read interned as its typed descriptor names its
+                // read without exporting a compatibility word.
+                if matches!(root.node(), KernelTermNode::MemoryLoad { .. })
+                    && root.owned_integer_read().is_some()
+                {
+                    return root.written_read_descriptor();
                 }
                 if root.node().written_word_slots().is_some() {
                     return None;
@@ -1496,6 +1509,9 @@ impl<'a> MachineOperandView<'a> {
 
     pub(crate) fn variable(self) -> Option<&'a Variable> {
         if let Self::Shared(root) = self {
+            if root.owned_integer_read().is_some() {
+                return None;
+            }
             match root.node().written_word_slot() {
                 Some(WrittenWordSlot::Leaf(leaf, _)) => {
                     return match leaf {

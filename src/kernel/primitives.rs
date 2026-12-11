@@ -18480,7 +18480,7 @@ impl CertifiedStoreValue {
     #[cfg(test)]
     pub(in crate::kernel) fn held_read_identity(
         &self,
-    ) -> Option<(MachineIntegerType, &Load, LoadKind)> {
+    ) -> Option<(MachineIntegerType, Load, LoadKind)> {
         let (format, operand) = match self {
             Self::Native(value) => value.written_integer_operand()?,
             Self::RegisteredInt64Read(value) => (

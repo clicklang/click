@@ -2717,7 +2717,8 @@ fn held_load_key_hash((load, kind): (&Load, LoadKind)) -> Option<u64> {
 
 /// The read identity of a term being raised, when it is a read.
 pub(crate) fn held_term_read_identity(term: &OldMachineTerm) -> Option<u64> {
-    held_load_key_hash(MachineOperandView::Old(term).held_read_identity()?)
+    let (load, kind) = MachineOperandView::Old(term).held_read_identity()?;
+    held_load_key_hash((&load, kind))
 }
 
 /// A constant-time fingerprint of a term: its root's variant and, for a
@@ -2961,7 +2962,9 @@ fn cell_integer_holding(value: &StoredMemoryValue) -> Option<(u64, Option<u64>)>
     let fingerprint = recorded_operand_fingerprint(operand)?;
     Some((
         fingerprint,
-        operand.held_read_identity().and_then(held_load_key_hash),
+        operand
+            .held_read_identity()
+            .and_then(|(load, kind)| held_load_key_hash((&load, kind))),
     ))
 }
 

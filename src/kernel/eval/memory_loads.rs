@@ -4444,7 +4444,7 @@ pub(crate) fn is_load_variable(variable: &Variable) -> bool {
 
 enum LoadDefinitionOperand<'a> {
     Name(&'a Variable),
-    Read(&'a Load, LoadKind),
+    Read(Load, LoadKind),
 }
 
 fn load_definition(proposition: &Proposition) -> Option<(&Variable, LoadDefinitionOperand<'_>)> {
@@ -4478,7 +4478,10 @@ fn load_definition(proposition: &Proposition) -> Option<(&Variable, LoadDefiniti
     else {
         return None;
     };
-    Some((name, LoadDefinitionOperand::Read(cell.load(), *kind)))
+    Some((
+        name,
+        LoadDefinitionOperand::Read(cell.load().clone(), *kind),
+    ))
 }
 
 /// A reserved load name equated to itself or to a written read. This
@@ -4502,7 +4505,7 @@ pub(crate) fn is_verified_load_variable_defining_fact(proposition: &Proposition)
             name == other_name && registered_load_kind_for_variable(name).is_some()
         }
         LoadDefinitionOperand::Read(load, kind) => registered_load_read_for_variable(name)
-            .is_some_and(|read| read.borrowed_identity() == (load, kind)),
+            .is_some_and(|read| read.borrowed_identity() == (&load, kind)),
     }
 }
 
