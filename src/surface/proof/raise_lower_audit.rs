@@ -5267,6 +5267,50 @@ void check(struct node* node) {
     }
 
     #[test]
+    fn a_masked_word_cast_names_its_nested_read_at_the_call_effect() {
+        let records = round_trip_records(
+            "nested_call_word.md",
+            r#"
+```c filename=nested.c
+void keep(unsigned long *p, unsigned long *q) {}
+void outer(unsigned long **box, unsigned long *q) { keep(*box, q); }
+```
+```click
+verifying "nested.c";
+void keep(uint64 *p, uint64 *q) {
+    owns p[0];
+    requires ((load<uint64>(p) & ~3u64) as (uint64 *)) == q;
+    ensures ((load<uint64>(p) & ~3u64) as (uint64 *)) == q;
+}
+void outer(uint64 **box, uint64 *q) {
+    views box[0];
+    owns *((*box) as (uint64 *));
+    requires ((load<uint64>(*box) & ~3u64) as (uint64 *)) == q;
+    ensures ((load<uint64>(*box) & ~3u64) as (uint64 *)) == q;
+} by {
+    step();
+    have ((load<uint64>(*box) & ~3u64) as (uint64 *)) == q by close();
+    step_until(function.exit);
+    close();
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        let cast = records
+            .iter()
+            .find(|row| row[2] == "condition:PointerEqual" && row[4] == "step")
+            .unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(cast[0], "same", "{cast:#?}");
+        assert!(
+            cast[7].contains(".effect, ((exact(load<uint64>"),
+            "{cast:#?}"
+        );
+    }
+
+    #[test]
     fn a_complete_word_cast_raises_after_its_c_place_leaves_scope() {
         let records = round_trip_records(
             "list_prepend.md",
