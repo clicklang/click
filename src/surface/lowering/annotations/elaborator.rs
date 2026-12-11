@@ -596,7 +596,7 @@ impl Elaborator<'_> {
                     self.program_expression_array_element_type(&lowered, typing)
                 }),
             },
-            SyntaxTerm::ProgramBinding(name) => typing
+            SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => typing
                 .bound_array_element_type(name)
                 .or_else(|| typing.bound_pointer_pointee_type(name)),
             SyntaxTerm::QualifiedC {
@@ -1056,10 +1056,11 @@ impl Elaborator<'_> {
                 };
                 self.definitions.pointer_element_width(&pointer).map(Some)
             }
-            SyntaxTerm::ProgramBinding(name) => self.program_expression_array_element_width(
-                &ProgramExpression::Variable((name.clone()).into()),
-                typing,
-            ),
+            SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => self
+                .program_expression_array_element_width(
+                    &ProgramExpression::Variable(name.clone().into()),
+                    typing,
+                ),
             SyntaxTerm::QualifiedC { lowered, .. }
             | SyntaxTerm::ProgramExpression(lowered)
             | SyntaxTerm::Field { lowered, .. } => {
