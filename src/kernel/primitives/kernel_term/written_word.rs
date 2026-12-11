@@ -729,6 +729,15 @@ mod tests {
                     format,
                     WrittenWordInput::Word(WrittenWordSlot::from(word.clone())),
                 );
+                // A whole 64-bit address word is its address observation.
+                if name == "address" && matches!(format, Ty::Int64 | Ty::UInt64) {
+                    assert_eq!(
+                        root,
+                        KernelTermImport::for_exact_field_inputs().machine(format, &word),
+                        "{name} as {format:?}"
+                    );
+                    continue;
+                }
                 let KernelTermNode::WrittenMachine(written) = root.node() else {
                     panic!("{name}: written machine word");
                 };

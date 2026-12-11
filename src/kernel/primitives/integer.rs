@@ -2051,6 +2051,11 @@ impl SharedMachineIntegerTerm {
         {
             return None;
         }
+        // An address observation has the address's identity, whichever
+        // producer built its root.
+        if matches!(term.node(), KernelTermNode::IntegerAddress { .. }) {
+            return Self::from_selected_address_root(ty, &term);
+        }
         crate::instrumentation::record_deterministic_work(1);
         let (source, erased) = MachineIntegerSourceKey::shared_with_root(ty, &term);
         Some(Self::intern_key(MachineIntegerKey { ty, source }, || {
