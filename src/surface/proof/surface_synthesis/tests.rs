@@ -9753,6 +9753,108 @@ fn a_written_narrow_boolean_cast_raises_its_selected_guard() {
     assert!(!word.node().written_boolean_cast_has_native_output());
 }
 
+/// A wide written word that nothing holds raises from its slot.
+fn raise_wide_written_word(
+    word: &OldMachineTerm,
+    state: &ExecutionState,
+    names: &BTreeMap<Variable, SurfaceBinder>,
+) -> SyntaxTerm {
+    let root = crate::kernel::KernelTerm::written_machine_operand_view(
+        MachineIntegerType::Int32,
+        MachineOperandView::Old(word),
+    );
+    assert!(matches!(
+        root.node(),
+        crate::kernel::KernelTermNode::WrittenMachine(_)
+    ));
+    raise_kernel_term(&root, ParameterBinding::default(), state, names)
+        .expect("the written slot raises")
+}
+
+#[test]
+fn a_wide_written_boolean_cast_raises_as_the_cast_of_its_guard() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let _synthesis = SurfaceSynthesisScope::enter();
+    let declaration = Variable(992_741);
+    let guard = StoredConditionTerm::variable(declaration);
+    let word = OldMachineTerm::bool_cast_stored(MachineIntegerType::Int32, guard.clone());
+    let names = BTreeMap::from([
+        (declaration, SurfaceBinder::from("selected")),
+        (Variable(992_742), SurfaceBinder::from("other")),
+    ]);
+    let state = ExecutionState::new();
+    let raised = raise_wide_written_word(&word, &state, &names);
+    let cast =
+        crate::kernel::KernelTerm::bool_cast(MachineIntegerType::Int32, guard.kernel_operand())
+            .unwrap();
+    assert_eq!(
+        Some(raised),
+        raise_kernel_term(&cast, ParameterBinding::default(), &state, &names)
+    );
+}
+
+#[test]
+fn a_wide_written_mixed_call_raises_as_the_call() {
+    use crate::kernel::{IntegerTerm, PureFunctionArgument};
+    let _session = crate::kernel::VerificationSession::enter();
+    let _synthesis = SurfaceSynthesisScope::enter();
+    let variable = Variable(992_743);
+    let word = OldMachineTerm::ClickFunctionApplication {
+        name: "wide_mixed".into(),
+        arguments: vec![
+            PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
+            PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(variable))),
+        ],
+        declared: crate::kernel::DeclaredResultType::int32(),
+    };
+    let names = BTreeMap::from([(variable, SurfaceBinder::from("x"))]);
+    let raised = raise_wide_written_word(&word, &ExecutionState::new(), &names);
+    let SyntaxTerm::Call { name, arguments } = &raised else {
+        panic!("the retained call: {raised:?}");
+    };
+    assert_eq!(name, "wide_mixed");
+    let [SyntaxTerm::IntegerLiteral(integer), argument] = arguments.as_slice() else {
+        panic!("Integer and word arguments: {arguments:?}");
+    };
+    assert_eq!(integer, "17");
+    assert!(
+        matches!(argument, SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) if name == &"x".into()),
+        "{argument:?}"
+    );
+}
+
+#[test]
+fn a_wide_written_read_raises_at_its_version_point() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let _synthesis = SurfaceSynthesisScope::enter();
+    let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let state = ExecutionState::new()
+        .with_local(
+            "value",
+            ProgramValue::typed_pointer(cell.clone(), ProgramType::Int32Pointer),
+        )
+        .begin_function_entry_memory();
+    let kind = crate::kernel::LoadKind::Int32;
+    let point = state
+        .program_point()
+        .point_for_read(&cell, kind)
+        .expect("the entry read");
+    assert!(point.read_version_id().is_some());
+    let word = crate::kernel::canonical_read_at(&point, &cell, kind).into_word();
+    let raised = raise_wide_written_word(&word, &state, &BTreeMap::new());
+    assert_eq!(
+        Some(raised),
+        synthesize_point_read(
+            &point,
+            &cell,
+            ProgramType::Int32,
+            ParameterBinding::default(),
+            &state,
+            &BTreeMap::new(),
+        )
+    );
+}
+
 #[test]
 fn shared_pointer_comparisons_preserve_native_spelling() {
     use crate::kernel::Pointer;
@@ -14367,6 +14469,39 @@ fn an_integer_address_root_raises_as_its_pointer_cast() {
         ),
         "{raised:?}"
     );
+}
+
+#[test]
+fn a_load_through_a_displaced_integer_address_keeps_its_byte_offset() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let address = Address::from_integer_address(OldMachineTerm::uint64_constant(32))
+        .expect("an integer-derived address")
+        .with_offset(AddressOffset::constant(8));
+    let (load, ty) = synthesize_cell_place(
+        &address,
+        ProgramType::Int32,
+        ParameterBinding::default(),
+        &ExecutionState::new(),
+        &BTreeMap::new(),
+    )
+    .expect("the load has a spelling");
+    assert_eq!(ty, ProgramType::Int32);
+    let SyntaxTerm::MemoryLoad { pointer, .. } = load else {
+        panic!("expected a typed load, got {load:?}");
+    };
+    let Some(ProgramExpression::PointerOffsetBytes { pointer, bytes }) =
+        crate::surface::lowering::contract_expression_as_program_expression(&pointer)
+    else {
+        panic!("expected a byte offset, got {pointer:?}");
+    };
+    assert_eq!(bytes, 8.into());
+    assert!(matches!(
+        *pointer,
+        ProgramExpression::Cast {
+            target_type: ProgramType::Pointer,
+            ..
+        }
+    ));
 }
 
 /// A written word's depth is measured on the root it opens to, and agrees

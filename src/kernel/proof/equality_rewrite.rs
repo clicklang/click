@@ -5,6 +5,15 @@ mod closed_word32_tests;
 pub(in crate::kernel::proof) mod shared;
 pub(in crate::kernel) use shared::canonical_index as canonical_pointer_index;
 
+/// Two bounded subobjects can share a numeric address, for example at the
+/// boundary between two members. Keep the domain of the selected pointer.
+pub(super) fn shares_address_with_distinct_bounds(pointer: &Pointer, source: &Pointer) -> bool {
+    if pointer.is_wide() || pointer.address() != source.address() {
+        return false;
+    }
+    matches!((pointer.bounds(), source.bounds()), (Some(left), Some(right)) if left != right)
+}
+
 /// Only a selected native leaf needs the written pattern and replacement.
 fn written_leaf_rewrite<'a>(
     from: MachineOperandView<'a>,
@@ -1908,6 +1917,19 @@ fn rewrite_atomic_proposition_by_exact_equality(
             }
             if rewritten != *goal {
                 return Ok(rewritten);
+            }
+            if left.bounds().is_some()
+                && let Proposition::ConditionIs(condition, _) = goal
+                && let Some(operands) = condition.operand_view().pointer_values()
+                && operands.into_iter().any(|operand| {
+                    operand.export().is_ok_and(|occurrence| {
+                        shares_address_with_distinct_bounds(&occurrence, &left)
+                    })
+                })
+            {
+                return Err(AtomicRewriteRefusal::Absent(
+                    "`rewrite` found a different pointer with the same address".into(),
+                ));
             }
             let addresses = KernelTerm::address_equal([
                 left.address().shared().clone(),

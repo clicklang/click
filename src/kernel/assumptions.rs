@@ -42,6 +42,25 @@ impl NumericWordKey {
             .unwrap_or_else(|| Self::Compound(Self::compound(term)))
     }
 
+    /// The key of an operand in either form: a written word's own key, a
+    /// typed leaf's atom, a typed read's read atom, or a typed root's
+    /// retained storage key.
+    pub(in crate::kernel) fn of_view(operand: MachineOperandView<'_>) -> Self {
+        match operand {
+            MachineOperandView::Old(term) => Self::written(term),
+            MachineOperandView::Shared(root) => {
+                if let Some(leaf) = operand.written_leaf() {
+                    return Self::Atom(ScalarAtom::written(leaf));
+                }
+                if let Some(read) = crate::kernel::eval::written_read_operand(operand) {
+                    let (load, kind) = read.borrowed_identity();
+                    return Self::Atom(ScalarAtom::Read(load.clone(), kind));
+                }
+                Self::Compound(root.scalar_storage_key())
+            }
+        }
+    }
+
     fn compound(term: &OldMachineTerm) -> ScalarStorageKey {
         let mut hash = crate::id_hash::FingerprintHasher::default();
         term.hash(&mut hash);
@@ -12099,10 +12118,6 @@ impl ProofObligation {
         obligation
     }
 
-    pub(crate) fn is_unsigned_divisor(&self) -> bool {
-        self.unsigned_divisor
-    }
-
     pub(crate) fn is_signed_arithmetic_bound(&self) -> bool {
         self.signed_arithmetic_bound
     }
@@ -12774,7 +12789,7 @@ fn generated_load_binding_matches_proposition(
     {
         return retained_state == &MemoryStateIdentity::of(memory.seen_memory().memory())
             && address == pointer
-            && load.borrowed_identity() == identity;
+            && load.borrowed_identity() == (&identity.0, identity.1);
     }
     if let Some(name) = operand.variable() {
         // A registered name refers to its defining descriptor. Match the
