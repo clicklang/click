@@ -1580,16 +1580,34 @@ fn written_pointer_index_domain(
     // A pointer-sized integer's representation record stays with the value
     // passed to the native operator. Its bound concerns the numeric index.
     let numeric;
+    let promoted;
     let (format, index) = if index.is_pointer_integer() {
         numeric = index.native();
         numeric.numeric_value().written_integer_operand()?
+    } else if matches!(
+        index.program_type(),
+        ProgramType::Bool
+            | ProgramType::Int8
+            | ProgramType::UInt8
+            | ProgramType::Int16
+            | ProgramType::UInt16
+    ) {
+        promoted =
+            promote_program_path_value(index.clone().into_native(), MachineIntegerType::Int32)?;
+        (
+            MachineIntegerType::Int32,
+            MachineOperandView::Old(&promoted),
+        )
     } else {
         index.written_machine()?
     };
     if operation == Op::Subtract
         && !matches!(
             format,
-            MachineIntegerType::Int32 | MachineIntegerType::Int64
+            MachineIntegerType::Int32
+                | MachineIntegerType::Int64
+                | MachineIntegerType::UInt32
+                | MachineIntegerType::UInt64
         )
     {
         return None;
@@ -1634,27 +1652,61 @@ fn written_pointer_index_domain(
         index
     };
     let negated;
-    let index = if operation == Op::Subtract {
+    let (format, index) = if operation == Op::Subtract {
+        use MachineIntegerType as T;
         let operand = index.try_written_predicate_operand().ok()?.into_owned();
-        if format == MachineIntegerType::Int64 {
-            let zero = OldMachineTerm::int64_constant(0);
-            let guard =
-                StoredConditionTerm::int64_signed_subtract_overflows(zero.clone(), operand.clone());
-            if PureFactContext::decide_intrinsic_operand(guard.producer_view()) != Some(false) {
-                let requirement = super::operators::signed_arithmetic_requirement(
-                    format,
-                    Op::Subtract,
-                    [&zero, &operand].map(MachineOperandView::Old),
-                );
-                offset_definedness.push((Proposition::condition_is(guard, false), requirement));
+        let format = match format {
+            T::Int32 => {
+                negated = OldMachineTerm::subtract(OldMachineTerm::constant(0), operand);
+                T::Int32
             }
-            negated = OldMachineTerm::int64_subtract(zero, operand);
-        } else {
-            negated = OldMachineTerm::subtract(OldMachineTerm::constant(0), operand);
-        }
-        MachineOperandView::Old(&negated)
+            T::Int64 => {
+                let zero = OldMachineTerm::int64_constant(0);
+                let guard = StoredConditionTerm::int64_signed_subtract_overflows(
+                    zero.clone(),
+                    operand.clone(),
+                );
+                if PureFactContext::decide_intrinsic_operand(guard.producer_view()) != Some(false) {
+                    let requirement = super::operators::signed_arithmetic_requirement(
+                        format,
+                        Op::Subtract,
+                        [&zero, &operand].map(MachineOperandView::Old),
+                    );
+                    offset_definedness.push((Proposition::condition_is(guard, false), requirement));
+                }
+                negated = OldMachineTerm::int64_subtract(zero, operand);
+                T::Int64
+            }
+            T::UInt32 | T::UInt64 => {
+                let operand = if format == T::UInt32 {
+                    OldMachineTerm::uint64_from_32(operand)
+                } else {
+                    let guard = StoredConditionTerm::uint64_less_equal(
+                        operand.clone(),
+                        OldMachineTerm::uint64_constant(i64::MAX as u64),
+                    );
+                    if PureFactContext::decide_intrinsic_operand(guard.producer_view())
+                        != Some(true)
+                    {
+                        let bound = Proposition::condition_is(guard, true);
+                        let requirement = ProofObligation::verification_condition(bound.clone())
+                            .with_context("unsigned pointer subtraction requires a ptrdiff_t index")
+                            .with_statement_entry_required(true);
+                        offset_definedness.push((bound, requirement));
+                    }
+                    operand
+                };
+                negated = OldMachineTerm::int64_subtract(
+                    OldMachineTerm::int64_constant(0),
+                    OldMachineTerm::int64_from_uint64_bits(operand),
+                );
+                T::Int64
+            }
+            _ => unreachable!("a supported pointer displacement format"),
+        };
+        (format, MachineOperandView::Old(&negated))
     } else {
-        index
+        (format, index)
     };
     let signed_bounds = |start, end| {
         let index = index.try_written_predicate_operand().ok()?.into_owned();
