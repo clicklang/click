@@ -4226,18 +4226,29 @@ fn evaluate_spec_algebraic_non_call_in(
                                 scope.state.memory(),
                                 &context,
                             ) {
-                                if !budget.recover_resource_call_types
-                                    || !matches!(&value, ProgramValue::Pointer(pointer)
-                                        if pointer.object_type_evidence().is_none())
+                                if !matches!(&value, ProgramValue::Pointer(pointer)
+                                    if pointer.object_type_evidence().is_none())
                                 {
                                     budget.record_dropped_object_pointer_class(class);
                                     continue;
                                 }
-                                // A held body asserts the constructor's nominal
-                                // field domain, just as it asserts a call's domain.
-                                // Never replace incompatible positive evidence.
                                 value =
                                     value.clone().with_pointer_object_class(Some(class.clone()));
+                                // Like a typed call argument, a constructor field
+                                // owes its nominal domain outside a held body.
+                                if !budget.recover_resource_call_types
+                                    && add_proof_obligation(
+                                        &mut field_path.obligations,
+                                        &context,
+                                        crate::kernel::object_types::checked_call_type_fact(
+                                            &value, class,
+                                        ),
+                                    )
+                                    .is_none()
+                                {
+                                    budget.record_dropped_object_pointer_class(class);
+                                    continue;
+                                }
                             }
                             if budget.recover_resource_call_types {
                                 field_path.facts.push(ExecutionPureFact::certified(
