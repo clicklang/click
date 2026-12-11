@@ -12825,6 +12825,23 @@ fn parameter_element_pointer(
         .or_else(|| parameter.struct_layout())
         .map(crate::languages::interface::RecordLayout::size)
     {
+        None if parameter.struct_name().is_some() || parameter.union_name().is_some() => {
+            // A forward-declared record supplies its pointer type but no
+            // arithmetic stride. The kernel's scalar pointer carrier is
+            // unrelated to the size that `p + k` uses in the sidecar.
+            let bytes = pointer
+                .shared_element_index_from_base_with_width(base, 1)?
+                .operand_view()
+                .word32_constant()?;
+            let name = SyntaxTerm::ProgramExpression(name);
+            return if bytes == 0 {
+                Some(name)
+            } else if bytes <= i32::MAX as u32 {
+                synthesize_byte_offset(name, bytes)
+            } else {
+                None
+            };
+        }
         None => element_width,
         Some(crate::kernel::LayoutSize::Bytes(size)) => size,
         // A symbolic struct has no element stride; its pointer is

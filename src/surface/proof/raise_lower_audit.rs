@@ -919,6 +919,45 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    #[test]
+    fn a_call_reads_through_a_forward_declared_record_pointer() {
+        let records = round_trip_records(
+            "forward_declared_record_pointer.md",
+            r#"
+```c filename=flag.c
+struct node { int value; unsigned long word; };
+unsigned long flag(struct node *node) { return node->word & 1; }
+```
+```c filename=inspect.c
+struct node;
+unsigned long flag(struct node *node);
+unsigned long inspect(struct node *node) { return flag(node); }
+```
+```click
+verifying "flag.c";
+verifying "inspect.c";
+uint64 flag(struct node* node) {
+    views node->word;
+    ensures result == (node->word & 1u64);
+}
+uint64 inspect(struct node* node) {
+    views node->word;
+    ensures result == (node->word & 1u64);
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        let fact = records
+            .iter()
+            .find(|row| row[4] == "step" && row[6].contains("call(flag, 0).result"));
+        let fact = fact.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(fact[0], "same", "{fact:#?}");
+        assert!(fact[7].contains("byte_offset(node, 8)"), "{fact:#?}");
+    }
+
     /// A checked read of a caller's struct field the path leaves unchanged
     /// reads the cell at its function-entry version; it raises as the field
     /// read at entry.
