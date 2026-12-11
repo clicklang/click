@@ -121,6 +121,92 @@ pub(in crate::kernel) fn checked_expand_all_composite_resource_facts_and_proposi
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Result<(ResourceContext, Vec<Proposition>), ContractEntryRefusal> {
+    expand_composite_body_propositions_at_state(context, definitions, state, assumptions, None)
+}
+
+/// The facts a call can publish from folded resources returned to its caller.
+pub(super) fn returned_composite_body_propositions_at_state(
+    context: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<Vec<Proposition>> {
+    let mut anonymous_witnesses = Vec::new();
+    let (_, propositions) = expand_composite_body_propositions_at_state(
+        context,
+        definitions,
+        state,
+        assumptions,
+        Some(&mut anonymous_witnesses),
+    )
+    .ok()?;
+    let witnesses = PrivateResourceWitnesses::new(
+        anonymous_witnesses,
+        context.facts().iter().map(ResourceFact::resource),
+    );
+    Some(
+        propositions
+            .into_iter()
+            .map(|fact| witnesses.close(fact))
+            .collect(),
+    )
+}
+
+/// A folded resource's witnesses are private unless the resource description
+/// already names them among its arguments.
+pub(in crate::kernel) struct PrivateResourceWitnesses(Vec<AnonymousResourceWitness>);
+
+impl PrivateResourceWitnesses {
+    pub(in crate::kernel) fn new<'a>(
+        mut witnesses: Vec<AnonymousResourceWitness>,
+        visible_resources: impl IntoIterator<Item = &'a Resource>,
+    ) -> Self {
+        if !witnesses.is_empty() {
+            let mut visible = BTreeSet::new();
+            for resource in visible_resources {
+                crate::kernel::reasoning::collect_resource_bitvector_variables(
+                    resource,
+                    &mut visible,
+                );
+            }
+            let mut seen = BTreeSet::new();
+            witnesses.retain(|witness| {
+                !visible.contains(&witness.variable) && seen.insert(witness.variable)
+            });
+        }
+        Self(witnesses)
+    }
+
+    pub(in crate::kernel) fn close(&self, mut fact: Proposition) -> Proposition {
+        // Composition backs separation queries for the actual owned cells.
+        if self.0.is_empty() || matches!(fact, Proposition::ResourceComposition(_)) {
+            return fact;
+        }
+        let mut variables = BTreeSet::new();
+        crate::kernel::reasoning::collect_proposition_bitvector_variables(&fact, &mut variables);
+        for witness in self.0.iter().rev() {
+            if variables.contains(&witness.variable)
+                && let Some(closed) = crate::kernel::quantifiers::close_exists(
+                    witness.name.clone(),
+                    witness.variable,
+                    crate::kernel::Sort::ProgramPointer(witness.program_type),
+                    &fact,
+                )
+            {
+                fact = closed;
+            }
+        }
+        fact
+    }
+}
+
+fn expand_composite_body_propositions_at_state(
+    context: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+    mut anonymous_witnesses: Option<&mut Vec<AnonymousResourceWitness>>,
+) -> Result<(ResourceContext, Vec<Proposition>), ContractEntryRefusal> {
     let at = state.program_point();
     let (prepared, mut controls) =
         expand_checked_authority_controls(context, definitions, state, assumptions)?;
@@ -188,11 +274,12 @@ pub(in crate::kernel) fn checked_expand_all_composite_resource_facts_and_proposi
             }
             relations
         } else {
-            evaluate_composite_resource_relation_propositions(
+            composite_resource_relation_propositions(
                 &composite,
                 definitions,
                 &at,
                 assumptions,
+                anonymous_witnesses.as_deref_mut(),
             )
             .ok_or_else(|| internal("could not establish its declared member relationships"))?
         };
@@ -207,6 +294,7 @@ pub(in crate::kernel) fn checked_expand_all_composite_resource_facts_and_proposi
             state.clone(),
             &expanded,
             &fact_assumptions,
+            anonymous_witnesses.as_deref_mut(),
         )
         .ok_or_else(|| internal("could not evaluate a declared fact over its checked body"))?;
         propositions.extend(instantiated.propositions);
@@ -511,6 +599,16 @@ pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
     at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<Vec<Proposition>> {
+    composite_resource_relation_propositions(composite, definitions, at, assumptions, None)
+}
+
+fn composite_resource_relation_propositions(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    at: &ProgramPoint,
+    assumptions: &PureFactContext,
+    anonymous_witnesses: Option<&mut Vec<AnonymousResourceWitness>>,
+) -> Option<Vec<Proposition>> {
     let Resource::Composite { name, arguments } = composite.resource() else {
         return None;
     };
@@ -532,11 +630,15 @@ pub(in crate::kernel) fn evaluate_composite_resource_relation_propositions(
             parameter.program_type(),
         );
     }
-    bind_composite_witnesses(
+    let held = state.resources().clone();
+    bind_composite_witness_values(
         definition,
         &(arguments).native_values(),
         &mut state,
+        Some(&held),
         assumptions,
+        None,
+        anonymous_witnesses,
     )?;
     let mut budget = ExecutionBudget::beside_live_state();
     let evaluation_assumptions = assumptions
@@ -729,6 +831,7 @@ pub(in crate::kernel) fn evaluate_composite_resource_fact_propositions_at_no_sta
         ExecutionState::stateless(),
         resources,
         assumptions,
+        None,
     )
     .map(|instantiated| instantiated.propositions)
 }
@@ -772,6 +875,7 @@ pub(crate) fn instantiate_composite_resource_facts_at(
         ExecutionState::at_point(at),
         resources,
         assumptions,
+        None,
     )
 }
 
@@ -803,6 +907,7 @@ pub(crate) fn instantiate_private_member_body_facts(
         fact_state,
         &body,
         &assumptions.clone().require_owned_expression_loads(),
+        None,
     )
 }
 
@@ -812,6 +917,7 @@ fn instantiate_composite_resource_facts_in_state(
     state: ExecutionState,
     resources: &ResourceContext,
     assumptions: &PureFactContext,
+    anonymous_witnesses: Option<&mut Vec<AnonymousResourceWitness>>,
 ) -> Option<InstantiatedCompositeResourceFacts> {
     let Resource::Composite { name, arguments } = composite.resource() else {
         return None;
@@ -834,11 +940,14 @@ fn instantiate_composite_resource_facts_in_state(
             parameter.program_type(),
         );
     }
-    bind_composite_witnesses(
+    bind_composite_witness_values(
         definition,
         &(arguments).native_values(),
         &mut state,
+        Some(resources),
         assumptions,
+        None,
+        anonymous_witnesses,
     )?;
     let mut result = Vec::new();
     let mut declared = Vec::new();

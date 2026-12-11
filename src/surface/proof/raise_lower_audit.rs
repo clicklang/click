@@ -2546,6 +2546,42 @@ pass
     }
 
     #[test]
+    fn rewrite_of_a_masked_word_to_null_raises_as_true() {
+        let records = round_trip_records(
+            "rewrite_masked_word_null.md",
+            r#"
+```c filename=returns.c
+struct node { unsigned long word; };
+int returns(struct node *p) { return 0; }
+```
+```click
+verifying "returns.c";
+int32 returns(struct node* p) {
+    views p->word;
+    requires p->word == 0u64;
+    ensures result == 0;
+} by {
+    step_until(function.exit);
+    have ((p->word & ~3) as (struct node *)) == 0 by {
+        rewrite(p->word, 0u64);
+        close();
+    }
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        let rewritten = records
+            .iter()
+            .find(|row| row[1] == "goal" && row[4] == "rewrite");
+        let rewritten = rewritten.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(rewritten[0], "same", "{rewritten:#?}");
+        assert_eq!(rewritten[7], "true", "{rewritten:#?}");
+    }
+
+    #[test]
     fn a_numeric_pointer_address_raises_from_the_masked_word() {
         let c = include_str!("../../../examples/marked-linked-list/list_next.c");
         let source = r#"
@@ -2593,6 +2629,60 @@ struct node* list_next(struct node* node) {
     }
 
     #[test]
+    fn a_returned_witness_stays_bound_when_the_resource_is_observed() {
+        let records = round_trip_records(
+            "returned_resource_witness.md",
+            r#"
+```c filename=client.c
+struct node { unsigned long word; };
+void pass(struct node *p) { return; }
+void inspect(struct node *p) { pass(p); }
+```
+```click
+verifying "client.c";
+resource chain(p: struct node*) {
+    if p != 0 {
+        owns *p;
+        let next: struct node* where aligned(next, 8)
+            and p->word == address(next) + (p->word & 1u64)
+            and ((p->word & ~1u64) as (struct node*)) == next;
+        owns chain(next);
+    }
+}
+void pass(struct node* p) {
+    requires p != 0;
+    owns chain(p);
+}
+void inspect(struct node* p) {
+    requires p != 0;
+    owns chain(p);
+} by {
+    step();
+    have exists (tail: struct node*) { contains(chain(p), chain(tail)) } by {
+        let child = obtain(exists (next: struct node*) { contains(chain(p), chain(next)) });
+        witness(child);
+        close();
+    }
+    observe(chain(p));
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[4] == "step"
+                    && row[2] == "exists/ResourceContains"
+                    && row[7].contains("contains(chain(p), chain(next))")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_bare_unfold_names_its_selected_witness() {
         let c = "struct node { unsigned long word; };\nvoid inspect(struct node *p) { return; }";
         let source = r#"verifying "inspect.c";
@@ -2624,6 +2714,20 @@ void inspect(struct node* p) {
         let containment = containment.unwrap_or_else(|| panic!("{lines:#?}"));
         assert_eq!(containment[0], "same", "{containment:#?}");
         assert_eq!(containment[7], "contains(chain(p), chain(chain(p).next))");
+    }
+
+    #[test]
+    fn a_refold_binds_the_closed_bodys_private_witness() {
+        let records = round_trip_records(
+            "named_witness_only_resource_refolds.md",
+            include_str!("../../../mdtests/named_witness_only_resource_refolds.md"),
+        );
+        let refold = records
+            .iter()
+            .find(|row| row[1] == "fact" && row[4] == "fold");
+        let refold = refold.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(refold[0], "same", "{refold:#?}");
+        assert!(refold[7].contains("exists (cell:"), "{refold:#?}");
     }
 
     #[test]

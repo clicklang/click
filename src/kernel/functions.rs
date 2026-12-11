@@ -5363,14 +5363,12 @@ fn execute_verified_function_applications_with_suspension(
                         .filter(|fact| matches!(fact.resource(), Resource::Composite { .. }))
                         .cloned(),
                 );
-            let Some((_, body_facts)) =
-                expand_all_composite_resource_facts_and_propositions_at_state(
-                    &composite_outputs,
-                    interface.composite_resource_definitions(),
-                    &returned_body_state,
-                    &body_assumptions,
-                )
-            else {
+            let Some(body_facts) = returned_composite_body_propositions_at_state(
+                &composite_outputs,
+                interface.composite_resource_definitions(),
+                &returned_body_state,
+                &body_assumptions,
+            ) else {
                 paths.push(resource_call_failure(
                     "could not instantiate the checked returned resource bodies",
                 ));
@@ -15347,6 +15345,19 @@ pub(super) struct AnonymousResourceWitness {
     pub(super) program_type: ProgramType,
 }
 
+impl AnonymousResourceWitness {
+    fn of(name: &str, program_type: ProgramType, pointer: &Address) -> Option<Self> {
+        let AddressBase::Symbolic(variable) = &pointer.base else {
+            return None;
+        };
+        (variable.producer() == Some(crate::kernel::Producer::ResourceWitness)).then(|| Self {
+            name: name.to_owned(),
+            variable: *variable,
+            program_type,
+        })
+    }
+}
+
 /// Shared witness producer. Returned bodies pass no held context: their
 /// bindings come from declared word origins or the producer's symbolic names.
 /// Explicit folds retain their separate legacy child-description discovery.
@@ -15442,14 +15453,10 @@ fn bind_composite_witness_values(
             Address::symbolic(variable)
         });
         if let Some(anonymous) = anonymous.as_deref_mut()
-            && let AddressBase::Symbolic(variable) = &pointer.base
-            && variable.producer() == Some(crate::kernel::Producer::ResourceWitness)
+            && let Some(witness) =
+                AnonymousResourceWitness::of(witness.name(), witness.program_type(), &pointer)
         {
-            anonymous.push(AnonymousResourceWitness {
-                name: witness.name().to_owned(),
-                variable: *variable,
-                program_type: witness.program_type(),
-            });
+            anonymous.push(witness);
         }
         let value = ProgramValue::typed_pointer(pointer, witness.program_type());
         state.locals.bind_logical_typed(
@@ -17144,9 +17151,24 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         // already spelling the current proposition, so retain that checked
         // consequence for later ensures. Ownership and auxiliary definedness
         // facts remain scoped to checking the body.
+        let private_witnesses = PrivateResourceWitnesses::new(
+            definition
+                .witnesses()
+                .iter()
+                .filter_map(|witness| {
+                    let value = retained_witnesses?.get(witness.name())?;
+                    AnonymousResourceWitness::of(
+                        witness.name(),
+                        witness.program_type(),
+                        value.pointer()?.address(),
+                    )
+                })
+                .collect(),
+            [folded.resource()],
+        );
         body_clauses
             .iter()
-            .map(|clause| clause.proposition.clone())
+            .map(|clause| private_witnesses.close(clause.proposition.clone()))
             // As with unfold, caller membership belongs to fact admission.
             .filter(|fact| seen.insert(fact.clone()))
             .collect()

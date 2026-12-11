@@ -1806,7 +1806,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     };
     if let Some(instantiated) = &instantiated {
         for fact in &instantiated.propositions {
-            available_pure_facts.insert(fact.clone());
+            available_pure_facts.insert(prepared.close_body_fact(fact.clone()));
         }
         record_observed_composite_surface_facts(
             definition,
