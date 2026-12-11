@@ -8974,6 +8974,16 @@ fn substitute_pointer_variable_in_spec_expression(
                 count, from, to,
             )),
         },
+        SpecExpression::PointerWithAddress { pointer, address } => {
+            SpecExpression::PointerWithAddress {
+                pointer: Box::new(substitute_pointer_variable_in_spec_expression(
+                    pointer, from, to,
+                )),
+                address: Box::new(substitute_pointer_variable_in_spec_expression(
+                    address, from, to,
+                )),
+            }
+        }
         SpecExpression::If {
             condition,
             then_branch,

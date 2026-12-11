@@ -1083,6 +1083,12 @@ impl AnnotationLowerer<'_> {
                     count: Box::new(self.lower_surface_native(count, environment)?),
                 })
             }
+            SurfaceTerm::PointerWithAddress { pointer, address } => {
+                Ok(SpecExpression::PointerWithAddress {
+                    pointer: Box::new(self.lower_surface_native(pointer, environment)?),
+                    address: Box::new(self.lower_surface_native(address, environment)?),
+                })
+            }
             SurfaceTerm::Requires { requirement, value } => Ok(SpecExpression::Requires {
                 requirement: Box::new(self.lower_surface_proposition(requirement, environment)?),
                 value: Box::new(self.lower_surface_native(value, environment)?),
@@ -1892,6 +1898,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::SliceData { .. }
             | SurfaceTerm::SliceCast { .. }
             | SurfaceTerm::SliceFromRawParts { .. }
+            | SurfaceTerm::PointerWithAddress { .. }
             | SurfaceTerm::Requires { .. }
             | SurfaceTerm::NativeMatch { .. }
             | SurfaceTerm::NativeRangeFold { .. }
@@ -3296,6 +3303,20 @@ impl Elaborator<'_> {
             return SurfaceTerm::ToMachine {
                 operand: Box::new(self.integer_surface_term(argument, typing)),
                 destination,
+            };
+        }
+        // `with_address(pointer, word)`, the built-in form.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && name == crate::surface::WITH_ADDRESS
+            && arguments.len() == 2
+        {
+            let SyntaxTerm::Call { arguments, .. } = term else {
+                unreachable!("matched above");
+            };
+            let [pointer, address] = <[SyntaxTerm; 2]>::try_from(arguments).expect("two arguments");
+            return SurfaceTerm::PointerWithAddress {
+                pointer: Box::new(self.native_surface_term(pointer, typing)),
+                address: Box::new(self.native_surface_term(address, typing)),
             };
         }
         // An application of a Click function that returns a C value, as
@@ -6508,6 +6529,12 @@ impl Elaborator<'_> {
         let SyntaxTerm::Call { name, arguments } = term else {
             return None;
         };
+        // `with_address(p, word)` is a C value when its operands are.
+        if name == crate::surface::WITH_ADDRESS && arguments.len() == 2 {
+            return arguments
+                .iter()
+                .find_map(|argument| self.refusal_as_c_value(argument, typing));
+        }
         // A name with no definition, other than a conversion lowering
         // reads itself, is no function lowering can apply.
         let Some(definition) = self.definitions.functions.get(name) else {
