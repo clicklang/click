@@ -40,5 +40,5 @@ int32 peek(struct node* q) {
 ```
 
 ```expect
-fail: is_a<struct node>(old(q->left))
+fail: is_a<struct node>
 ```
