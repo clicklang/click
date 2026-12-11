@@ -13366,6 +13366,57 @@ fn direct_element_displacement<'a>(
     }
 }
 
+/// Keep pointer additions separate from the arithmetic inside an index.
+/// The address's offset tree keeps that distinction for this byte pointer.
+fn synthesize_proof_byte_pointer_displacement(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let AddressBase::Symbolic(variable) = &pointer.base else {
+        return None;
+    };
+    if matches!(pointer.offset.view(), OffsetView::Constant(0)) {
+        return None;
+    }
+    let name = proof_binder_name(*variable)?;
+    let origin = pointer.with_offset(AddressOffset::constant(0));
+    let width = PROOF_BINDER_VALUES.with(|slot| {
+        let slot = slot.borrow();
+        let SyntaxTerm::ProgramExpression(expression) = slot.get(&name)? else {
+            return None;
+        };
+        let held = expression.pointer_literal()?;
+        if held.address() != &origin || held.is_wide() {
+            return None;
+        }
+        let pointee = held.program_type().pointee_type()?;
+        matches!(pointee, ProgramType::UInt8 | ProgramType::Int8).then_some(pointee.byte_width())
+    })?;
+    let mut expression = name.reference();
+    let mut offsets = vec![&pointer.offset];
+    while let Some(offset) = offsets.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match offset.view() {
+            OffsetView::Add(left, right) => offsets.extend([right, left]),
+            OffsetView::Constant(0) => {}
+            _ => {
+                let address = origin.with_offset(offset.clone());
+                let index = synthesis_element_index(&address, &origin, width)?;
+                let index = pointer_indices::raise(
+                    index.operand_view(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?;
+                expression = SyntaxTerm::Add(Box::new(expression), Box::new(index));
+            }
+        }
+    }
+    Some(expression)
+}
+
 /// The parameter whose argument is a pointer, naming that pointer's
 /// address: the parameter itself, or `s.as_ptr()` when the argument is a
 /// slice `s`, whose name is the slice and not its data pointer
@@ -14947,6 +14998,14 @@ fn synthesize_surface_pointer_expression_routes(
     }
     if let Some(witness) = synthesize_open_witness(pointer, None, state) {
         return Some(witness);
+    }
+    if let Some(expression) = synthesize_proof_byte_pointer_displacement(
+        pointer,
+        parameter_binding,
+        state,
+        bound_variables,
+    ) {
+        return Some(expression);
     }
     if matches!(pointer.offset.view(), OffsetView::Constant(0))
         && let Some((name, pointer_type)) =
