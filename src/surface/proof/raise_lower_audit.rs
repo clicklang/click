@@ -2167,9 +2167,11 @@ pass
 "#,
         );
         assert!(
-            records
-                .iter()
-                .any(|row| row[7] == "to_integer(a as int32 + b as int32) <= 2"),
+            records.iter().any(|row| {
+                row[6] == "to_integer(a as int32 + b as int32) <= 2"
+                    && row[7].contains("a as int32")
+                    && row[7].contains("b as int32")
+            }),
             "{records:#?}"
         );
         assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
