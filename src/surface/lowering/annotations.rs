@@ -2836,6 +2836,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     lowerer.local_type_state = Some(current_type_state);
     let mut context = context;
     context.at_exceptional_exit = declarations.at_exceptional_exit;
+    context.resource_values = declarations.resource_values;
     context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
     // Reserve captured values referenced by this proposition, including native
@@ -9680,6 +9681,9 @@ pub(in crate::surface) struct FixedStateDeclarations {
     pub(in crate::surface) at_exceptional_exit: bool,
     pub(in crate::surface) parameter_pointer_structs: BTreeMap<String, String>,
     pub(in crate::surface) click_parameter_types: BTreeMap<String, ClickType>,
+    /// The resource each `Resource` parameter of a theorem an application
+    /// instantiates is bound to: the resource its argument names.
+    pub(in crate::surface) resource_values: PersistentBinderMap<crate::kernel::Resource>,
 }
 
 /// The struct each struct-pointer parameter points to, by name: what the
@@ -10189,6 +10193,7 @@ fn point_environment(
         integer_values: environment.integer_values.clone(),
         algebraic_values: environment.algebraic_values.clone(),
         array_refs: array_refs.into_iter().collect(),
+        resource_values: environment.resource_values.clone(),
         // The state's own memory is the memory here; an outer
         // binding's state does not reach into it.
         array_points: PersistentBinderMap::default(),

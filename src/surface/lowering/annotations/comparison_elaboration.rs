@@ -2364,8 +2364,15 @@ impl AnnotationLowerer<'_> {
             R::ParameterObject { region, name } => {
                 self.lower_region_parameter_memory(region, name, environment)
             }
-            R::Parameter { index, .. } => Ok(SpecResource::Value(
-                crate::kernel::Resource::Parameter(crate::kernel::Variable(*index as u64)),
+            // A parameter an application binds is the resource its
+            // argument names; an unbound one is the theorem's own.
+            R::Parameter { name, index } => Ok(SpecResource::Value(
+                match environment.resource_values.get(name) {
+                    Some(resource) => resource.clone(),
+                    None => {
+                        crate::kernel::Resource::Parameter(crate::kernel::Variable(*index as u64))
+                    }
+                },
             )),
             R::Captured { value } => Ok(SpecResource::Value(value.clone())),
             // Reads a contract segment, in the state
