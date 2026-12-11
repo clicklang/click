@@ -26,5 +26,5 @@ int32 f() {
 ```
 
 ```expect
-fail: goal: statement(0).call(g, 0).result != 0
+fail: unproved obligation: `statement(0).call(g, 0).result != 0`
 ```
