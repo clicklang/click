@@ -117,6 +117,59 @@ impl SourceContext {
         }
     }
 
+    /// Whether the fixed-state proposition driver can check an outcome arm
+    /// step. An arm with an interface has its own proposition goal. A bare
+    /// arm can add facts and bindings before rejoining the outcome's goals.
+    pub(in crate::surface::proof) fn admits_return_arm_step(
+        tactic: &ProofTactic,
+        has_interface: bool,
+    ) -> bool {
+        match tactic {
+            ProofTactic::Have(_) | ProofTactic::ApplyFact(_) | ProofTactic::ApplyTheorem(_) => true,
+            ProofTactic::Close
+            | ProofTactic::Solve
+            | ProofTactic::Deduce(_)
+            | ProofTactic::Both(_)
+            | ProofTactic::All(_)
+            | ProofTactic::IntroBlock { .. } => has_interface,
+            // The fixed-state runner and the outcome cursor must agree on
+            // the leaf operation. An opaque plan has no source operation
+            // whose scope we can establish here.
+            ProofTactic::PlannedStep(_) => false,
+            _ if !Self::PostExecution.admits_leaf(tactic)
+                || !Self::PureGoal.admits_leaf(tactic) =>
+            {
+                false
+            }
+            // Only a range observation is a checked fact about existing
+            // views. Observing a composite projects views.
+            ProofTactic::ObserveResource(resource) => matches!(
+                resource,
+                ResourceClause::OwnMemory(_) | ResourceClause::ViewMemory(_)
+            ),
+            ProofTactic::ObserveSubject(subject) => {
+                let mut subject = subject;
+                while let ResourceSubject::At { resource, .. } = subject {
+                    subject = resource;
+                }
+                matches!(
+                    subject,
+                    ResourceSubject::Memory(_) | ResourceSubject::SavedMemory { .. }
+                )
+            }
+            ProofTactic::CloseByFact
+            | ProofTactic::ArithmeticUsing(_)
+            | ProofTactic::Rewrite(_)
+            | ProofTactic::Preserve(_)
+            | ProofTactic::Witness(_)
+            | ProofTactic::Intro
+            | ProofTactic::IntroAs(_)
+            | ProofTactic::IntroBinder(_)
+            | ProofTactic::Enumerate => has_interface,
+            _ => true,
+        }
+    }
+
     /// Whether this context runs `tactic` at all, as a leaf or through its
     /// own checked transition. At an execution frontier the linear
     /// continuation hands the first tactic outside this set, with its
