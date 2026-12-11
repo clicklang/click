@@ -2328,9 +2328,9 @@ void *prev(void *q) {
             include_str!("../../../mdtests/a_by_value_argument_is_read_at_the_function_entry.md"),
         );
         assert!(
-            records
-                .iter()
-                .any(|row| row[0] == "same" && row[7] == "at(statement(0).entry, p->a) == old(p->a)"),
+            records.iter().any(
+                |row| row[0] == "same" && row[7] == "at(statement(0).entry, p->a) == old(p->a)"
+            ),
             "{records:#?}"
         );
     }
