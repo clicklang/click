@@ -435,9 +435,18 @@ pub(super) fn apply_witness_tactic(
         }
         let witness = crate::kernel::StoredMachineTerm::from_value(numeric.into_value())
             .expect("checked machine witness");
-        return Ok(substitute_int32_variable_in_proposition(
-            &body, *var, witness,
-        ));
+        let closed_witness = witness.operand_view().written_literal().is_some();
+        let instantiated = substitute_int32_variable_in_proposition(&body, *var, witness);
+        if closed_witness
+            && matches!(instantiated, Proposition::And(..))
+            && has_false_closed_conjunct(&instantiated)
+        {
+            return Ok(Proposition::condition_is(
+                StoredConditionTerm::constant(false),
+                true,
+            ));
+        }
+        return Ok(instantiated);
     }
     if let Sort::ProgramPointer(expected) | Sort::ProgramObjectPointer(expected, _) = &sort {
         let Some(pointer) = witness_value.pointer() else {
@@ -462,4 +471,41 @@ pub(super) fn apply_witness_tactic(
         "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: unsupported existential witness sort for `{}`",
         name
     )))
+}
+
+/// Instantiating a conversion's domain can make a necessary guard false.
+/// Keep the impossible obligation as `false` instead of retaining an
+/// out-of-domain conversion that could not be written in the proof state.
+/// Inspect only conjuncts and guards whose antecedent is literally true.
+fn has_false_closed_conjunct(proposition: &Proposition) -> bool {
+    let mut pending = vec![proposition];
+    while let Some(proposition) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match proposition {
+            Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
+            Proposition::Implies(premise, conclusion)
+                if premise.literal_condition() == Some((true, true)) =>
+            {
+                pending.push(conclusion);
+            }
+            Proposition::ConditionIs(condition, expected) => {
+                let view = condition.producer_view();
+                let value = view.constant().or_else(|| {
+                    let (_, _, operands) = view.comparison()?;
+                    if operands
+                        .iter()
+                        .any(|operand| operand.written_literal().is_none())
+                    {
+                        return None;
+                    }
+                    crate::kernel::proof::fact_reasoning::trivial_condition_value(condition)
+                });
+                if value == Some(!expected) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }

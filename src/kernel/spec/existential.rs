@@ -66,6 +66,10 @@ impl ScopedExistentialBranch {
                 }
             }
         }
+        let written_conjunct = |proposition: &Proposition| {
+            crate::kernel::proof::proposition_identity_key(proposition)
+                .is_some_and(|key| written.contains(&key))
+        };
         proposition_and_all(
             self.facts
                 .iter()
@@ -75,8 +79,12 @@ impl ScopedExistentialBranch {
                         .into_iter()
                         .map(|obligation| obligation.proposition)
                         .filter(|proposition| {
-                            !crate::kernel::proof::proposition_identity_key(proposition)
-                                .is_some_and(|key| written.contains(&key))
+                            // Lowering a right conjunct guards its requirements
+                            // with the preceding conjuncts. An explicitly written
+                            // requirement already implies that guarded form.
+                            !written_conjunct(proposition)
+                                && !matches!(proposition, Proposition::Implies(_, consequent)
+                                    if written_conjunct(consequent))
                         }),
                 )
                 .chain(std::iter::once(self.proposition))
