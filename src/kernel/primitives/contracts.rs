@@ -2220,6 +2220,18 @@ impl PredicateUnfolding {
             *resource_state_dependent |=
                 super::super::spec::predicate_dependencies::observes_resource_state(&body);
         }
+        Self::from_lowered_contract(predicate, body, clause)
+    }
+
+    /// The contract lowerer has already classified the predicate definition
+    /// and its callees before substituting the actual arguments. Scanning the
+    /// instantiated body here would turn an explicit value such as the count
+    /// in `one(count(ticket(p)))` into a second, implicit state argument.
+    pub(crate) fn from_lowered_contract(
+        predicate: SpecProposition,
+        body: SpecProposition,
+        clause: PredicateClause,
+    ) -> Self {
         Self {
             predicate,
             body,

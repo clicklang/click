@@ -4128,7 +4128,7 @@ fn function_contract_summary_with_source(
             Ok((proposition, opaque_predicate)) => {
                 if let Some(predicate) = opaque_predicate {
                     predicate_unfoldings.push(
-                        PredicateUnfolding::new(
+                        PredicateUnfolding::from_lowered_contract(
                             predicate,
                             proposition.clone(),
                             crate::kernel::PredicateClause::Requirement(requires.len()),
@@ -4186,7 +4186,7 @@ fn function_contract_summary_with_source(
         ) {
             Ok((proposition, opaque_predicate)) => {
                 if let Some(predicate) = opaque_predicate {
-                    predicate_unfoldings.push(PredicateUnfolding::new(
+                    predicate_unfoldings.push(PredicateUnfolding::from_lowered_contract(
                         predicate,
                         proposition.clone(),
                         crate::kernel::PredicateClause::Ensure(ensures.len()),
