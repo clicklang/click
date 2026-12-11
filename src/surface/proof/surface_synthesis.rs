@@ -7543,18 +7543,9 @@ fn raise_kernel_term_dispatch(
             KernelType::Program(ProgramType::Bool) => {
                 synthesize_bool_word(input.value(), parameter_binding, state, bound_variables)?
             }
-            KernelType::Program(ty)
-                if MachineIntegerType::from_program_type(*ty)
-                    .is_some_and(|format| format.format().bits() >= 32) =>
-            {
-                synthesize_surface_bitvector(
-                    input.value(),
-                    parameter_binding,
-                    state,
-                    bound_variables,
-                )?
+            ty => {
+                return None.or_declined(|| format!("imported {ty:?} scalar: no kernel spelling"));
             }
-            _ => return None,
         },
         Node::ObservedPointer(value) => recurse(value.source())?,
         Node::CallArgument(argument) => synthesize_legacy_call_argument(
@@ -7647,12 +7638,9 @@ fn raise_kernel_term_dispatch(
                 bound_variables,
             )?
         }
-        Node::MemoryLoad { .. } => synthesize_surface_bitvector(
-            term.machine_read_leaf()?,
-            parameter_binding,
-            state,
-            bound_variables,
-        )?,
+        Node::MemoryLoad { .. } => {
+            return None.or_declined(|| "memory load: no read version point".to_string());
+        }
         Node::Variable(variable)
             if let KernelType::Program(ty @ (ProgramType::Float32 | ProgramType::Float64)) =
                 term.ty() =>
