@@ -235,6 +235,13 @@ impl KernelTermImport {
                 KernelTermNode::Variable(name) if !crate::kernel::eval::is_load_variable(name) => {
                     node.with_machine_observation_type(result)
                 }
+                // Arithmetic import refuses an address observation; refuse
+                // it here without exporting the node to find that out.
+                KernelTermNode::IntegerAddress { .. }
+                    if mode == WrittenOperatorImport::Arithmetic =>
+                {
+                    return None;
+                }
                 _ => {
                     let output;
                     let word = if let Some(input) = node

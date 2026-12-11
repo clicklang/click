@@ -2547,6 +2547,15 @@ impl KernelTerm {
     }
 
     fn from_written_word_input(format: MachineIntegerType, value: WrittenWordInput) -> Self {
+        // A whole 64-bit address word is the address observation import
+        // builds, so both producers of one word intern one node.
+        if matches!(
+            format,
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        ) && let WrittenWordInput::Word(WrittenWordSlot::Address(address, class, _)) = &value
+        {
+            return Self::numeric_address_term(format, address, class.clone());
+        }
         Self::intern(
             KernelType::Program(format.program_type()),
             KernelTermNode::WrittenMachine(KernelWrittenMachine::expression(format, value)),

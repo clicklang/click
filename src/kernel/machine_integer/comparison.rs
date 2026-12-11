@@ -3295,3 +3295,47 @@ mod canonical_condition_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod address_word_identity_tests {
+    use super::*;
+    use crate::kernel::{
+        Address, AddressObjectClass, KernelTermImport, MachineBinaryOp, Variable,
+        VerificationSession,
+    };
+
+    /// An address word imported from its Old form and the same word retained
+    /// as a written operand are one node, so `addr(w) + 1 == addr(w) + 1`
+    /// built from the two producers stays retained, as lowering retains
+    /// identical operands, instead of folding because the roots differ.
+    #[test]
+    fn both_producers_of_an_address_word_build_one_node() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let word = OldMachineTerm::IntegerAddress(
+            Box::new(Address::symbolic(Variable(1_031_002))),
+            AddressObjectClass::NONE,
+        );
+        let imported = KernelTermImport::for_exact_field_inputs().machine(format, &word);
+        let written = KernelTerm::written_machine_operand(format, &word);
+        assert_eq!(imported, written);
+        let one = KernelTerm::written_machine_operand(format, &OldMachineTerm::uint64_constant(1));
+        let [left, right] = [imported, written].map(|address| {
+            KernelTerm::machine_binary_shared_as(
+                format,
+                format,
+                MachineBinaryOp::Add,
+                [address, one.clone()],
+            )
+        });
+        assert_eq!(left, right);
+        assert_eq!(
+            logical_comparison_decision(
+                format,
+                CompareRelation::Equal,
+                [&left, &right].map(MachineOperandView::Shared),
+            ),
+            None
+        );
+    }
+}
