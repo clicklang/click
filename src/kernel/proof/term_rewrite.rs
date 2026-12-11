@@ -4737,8 +4737,19 @@ impl<'a> TermRewrite<'a> {
                         }
                         PointerEquality::Address(arguments) => {
                             let addresses = arguments.each_ref().map(|address| {
-                                self.pointer(&address.export().expect("written address operand"))
-                                    .into_shared()
+                                let written = address.export().expect("written address operand");
+                                let updated = self.pointer(&written);
+                                // A rewritten index can become a constant displacement.
+                                // Pointer arithmetic in source lowers that displacement as bytes.
+                                if !renaming()
+                                    && updated.offset != written.offset
+                                    && let Some(bytes) = updated.offset.as_const()
+                                {
+                                    return updated
+                                        .with_offset(AddressOffset::constant(bytes))
+                                        .into_shared();
+                                }
+                                updated.into_shared()
                             });
                             if self.checked_work_exhausted() {
                                 return exhausted_proposition();

@@ -5136,6 +5136,18 @@ fn synthesize_surface_atomic_proposition(
                 {
                     raise_call(name, arguments, parameter_binding, state, bound_variables)?
                 }
+                // A pthread handle keeps its declared unsigned carrier in
+                // an equality, which compares both words at the same width.
+                crate::kernel::KernelTermNode::ThreadHandle(_)
+                    if relation == CompareRelation::Equal =>
+                {
+                    raise_kernel_term(
+                        &root.with_machine_observation_type(MachineIntegerType::UInt64),
+                        parameter_binding,
+                        state,
+                        bound_variables,
+                    )?
+                }
                 // A read there is likewise the read as written, `s.value`,
                 // and not a typed word read at the equality's signedness
                 // (`load<int64>(&s)`), which lowers to a different read.
@@ -6758,6 +6770,7 @@ fn raise_whole_pointer(
         None => exact_pointer_holder(pointer, state)
             .map(SyntaxTerm::ProgramExpression)
             .or_else(|| synthesize_open_witness(pointer.address(), Some(pointer), state))
+            .or_else(|| synthesize_pointer_model_field(pointer.address(), Some(pointer), state))
             .or_else(|| {
                 // A constructor or call argument retains the whole converted
                 // pointer. Its word and declared cast type give it a spelling
@@ -13361,6 +13374,9 @@ fn synthesis_element_index(
         } if byte_width == i64::from(element_width) => Some(pointer_indices::SourceIndex::Shared(
             pointer_indices::source_index(&index, unsigned),
         )),
+        OffsetView::Constant(_) => pointer
+            .shared_wide_element_index_from_base(base, element_width)
+            .map(pointer_indices::SourceIndex::Shared),
         _ => None,
     }
 }
@@ -15051,6 +15067,9 @@ fn synthesize_surface_pointer_expression_routes(
     }
     if let Some(witness) = synthesize_open_witness(pointer, None, state) {
         return Some(witness);
+    }
+    if let Some(field) = synthesize_pointer_model_field(pointer, None, state) {
+        return Some(field);
     }
     if let Some(expression) = synthesize_proof_byte_pointer_displacement(
         pointer,
