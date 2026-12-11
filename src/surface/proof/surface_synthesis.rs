@@ -155,6 +155,30 @@ pub(in crate::surface) struct SynthesisStructOwners {
     storage_source_names: BTreeMap<String, SyntaxTerm>,
 }
 
+impl SynthesisStructOwners {
+    pub(super) fn from_theorem_parameters(
+        types: &BTreeMap<String, ClickType>,
+        resources: Option<&ResourceEnvironment>,
+    ) -> Option<std::sync::Arc<Self>> {
+        let layouts = resources?.struct_layouts();
+        let locals: BTreeMap<_, _> = types
+            .iter()
+            .filter_map(|(name, ty)| {
+                let ClickType::CObjectPointer { struct_name, .. } = ty else {
+                    return None;
+                };
+                Some((name.clone().into(), layouts.get(struct_name)?.clone()))
+            })
+            .collect();
+        (!locals.is_empty()).then(|| {
+            std::sync::Arc::new(Self {
+                locals,
+                ..Self::default()
+            })
+        })
+    }
+}
+
 /// A scalar field of a global or static struct object.
 struct StorageField {
     object: crate::kernel::BindingName,
@@ -168,6 +192,10 @@ struct StorageField {
 pub(in crate::surface) struct LocalStructLayoutScope(Option<std::sync::Arc<SynthesisStructOwners>>);
 
 impl LocalStructLayoutScope {
+    pub(super) fn enter_owners(owners: std::sync::Arc<SynthesisStructOwners>) -> Self {
+        Self(SYNTHESIS_STRUCT_OWNERS.with(|slot| slot.replace(Some(owners))))
+    }
+
     pub(in crate::surface) fn enter(
         function: &crate::languages::interface::ImportedFunction,
         block: &FunctionBlock,
@@ -333,7 +361,7 @@ impl LocalStructLayoutScope {
             callback_sources: function.callback_statement_sources().clone(),
             storage_arrays,
         };
-        Self(SYNTHESIS_STRUCT_OWNERS.with(|slot| slot.replace(Some(std::sync::Arc::new(owners)))))
+        Self::enter_owners(std::sync::Arc::new(owners))
     }
 }
 

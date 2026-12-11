@@ -2878,6 +2878,27 @@ void inspect(struct node* p) {
     }
 
     #[test]
+    fn a_theorems_record_range_keeps_its_parameter_layout() {
+        let records = round_trip_records(
+            "generic_pointer_struct_parameters.md",
+            include_str!("../../../mdtests/generic_pointer_struct_parameters.md"),
+        );
+        let ranges = records
+            .iter()
+            .filter(|row| {
+                row[1] == "goal" && row[2] == "ResourceContains" && row[11].contains("(in padded)")
+            })
+            .collect::<Vec<_>>();
+        assert!(!ranges.is_empty(), "{records:#?}");
+        assert!(
+            ranges
+                .iter()
+                .all(|row| row[0] == "same" && row[7].contains("memory(p[0..4])")),
+            "{ranges:#?}"
+        );
+    }
+
+    #[test]
     fn a_viewable_range_uses_the_link_read_that_supplied_its_base() {
         let c = r#"
 struct node { int value; struct node *next; };
