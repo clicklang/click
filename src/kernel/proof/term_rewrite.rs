@@ -5977,6 +5977,21 @@ impl<'a> TermRewrite<'a> {
                         && v.bounds_owner() == from.bounds_owner())
                     .then(|| to.clone())
                 });
+                let folded_address = shifted_source
+                    .filter(|(from, to)| {
+                        shifted_replacement.is_some()
+                            && !v.is_wide()
+                            && !from.is_wide()
+                            && !to.is_wide()
+                    })
+                    .and_then(|(from, to)| {
+                        let offset = self.rewrite_folded_displacement(
+                            &v.address().offset,
+                            &from.address().offset,
+                            &to.address().offset,
+                        )?;
+                        Some(to.address().with_offset(offset))
+                    });
                 let retain_view = shifted_source.is_some() && shifted_replacement.is_none();
                 let replacement = shifted_replacement.or_else(|| match &v.address().base {
                     AddressBase::Symbolic(variable) | AddressBase::FunctionSymbolic(variable) => {
@@ -6098,6 +6113,10 @@ impl<'a> TermRewrite<'a> {
                 let mut mapped = mapped
                     .with_provenance(provenance)
                     .with_bounds_owner(bounds_owner);
+                if let Some(address) = folded_address {
+                    self.changed = true;
+                    mapped = mapped.with_address(address);
+                }
                 if retain_view && let Some((from, _)) = shifted_source {
                     // The numeric consequence cannot identify the base's own
                     // domain with a different view's domain. Nested reads still
@@ -7857,6 +7876,42 @@ impl<'a> TermRewrite<'a> {
         })?;
         self.changed |= replaced.get();
         (!self.checked_work_exhausted()).then_some(root).ok_or(())
+    }
+
+    /// Recover the displacement when the source's trailing constant was folded
+    /// into the final offset, as in substituting `base + 2` through `base + 6`.
+    fn rewrite_folded_displacement(
+        &mut self,
+        offset: &AddressOffset,
+        from: &AddressOffset,
+        mut to: &AddressOffset,
+    ) -> Option<AddressOffset> {
+        let (OffsetView::Add(base, bytes), OffsetView::Add(source_base, source_bytes)) =
+            (offset.view(), from.view())
+        else {
+            return None;
+        };
+        if base != source_base {
+            return None;
+        }
+        let mut distance = bytes.as_const()?.checked_sub(source_bytes.as_const()?)?;
+        while let OffsetView::Add(base, addend) = to.view()
+            && let Some(addend) = addend.as_const()
+        {
+            self.charge_rewrite_work(1);
+            if self.checked_work_exhausted() {
+                return None;
+            }
+            distance = addend.checked_add(distance)?;
+            to = base;
+        }
+        if let Some(bytes) = to.as_const() {
+            return Some(AddressOffset::constant(bytes.checked_add(distance)?));
+        }
+        Some(AddressOffset::add(
+            to.clone(),
+            AddressOffset::constant(distance),
+        ))
     }
 
     fn offset(&mut self, v: &AddressOffset) -> AddressOffset {
@@ -15189,6 +15244,44 @@ mod tests {
 #[cfg(test)]
 mod pointer_integer_rewrite_tests {
     use super::*;
+
+    #[test]
+    fn full_pointer_rewrite_keeps_a_folded_displacement() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let argument = |coordinate, allocation| {
+            Pointer::new(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(coordinate)), 1),
+                ),
+                ProgramType::UInt8Pointer,
+            )
+            .with_provenance(Address::new(
+                AddressBase::ExternalObject(Variable(allocation)),
+                AddressOffset::constant(0),
+            ))
+        };
+        let displace = |pointer: &Pointer, bytes| {
+            let offset = AddressOffset::add(
+                pointer.address().offset.clone(),
+                AddressOffset::constant(bytes),
+            );
+            pointer
+                .clone()
+                .with_address(pointer.address().with_offset(offset))
+        };
+        let base = argument(996_020, 996_021);
+        let middle = argument(996_022, 996_023);
+        let from = displace(&base, 2);
+        let to = displace(&middle, 3);
+        let input = ProgramValue::Pointer(displace(&base, 6));
+        let mut rewrite = TermRewrite::for_pointer_value_exact(&from, &to);
+        assert_eq!(
+            rewrite.value(&input),
+            ProgramValue::Pointer(displace(&middle, 7))
+        );
+        assert!(rewrite.replaced_anything());
+    }
 
     #[test]
     fn full_pointer_rewrite_keeps_the_read_version_and_state() {
