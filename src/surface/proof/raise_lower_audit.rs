@@ -2284,6 +2284,31 @@ void *prev(void *q) {
                 .any(|row| { row[0] == "same" && row[2] == "ResourceSeparate" && row[7] == fact }),
             "{records:#?}"
         );
+        let written = records
+            .iter()
+            .filter(|row| {
+                row[2] == "ResourceSeparate" && row[6] == "separate(memory(t->tag), memory(q[0]))"
+            })
+            .collect::<Vec<_>>();
+        assert!(!written.is_empty(), "{records:#?}");
+        assert!(written.iter().all(|row| row[0] == "same"), "{written:#?}");
+    }
+
+    #[test]
+    fn rewriting_an_index_preserves_the_range_bound_type() {
+        let records = round_trip_records(
+            "saved_memory_indices_do_not_freeze_at_entry.md",
+            include_str!("../../../mdtests/saved_memory_indices_do_not_freeze_at_entry.md"),
+        );
+        let rewritten = records
+            .iter()
+            .filter(|row| row[2] == "ResourceSeparate" && row[4] == "rewrite")
+            .collect::<Vec<_>>();
+        assert!(!rewritten.is_empty(), "{records:#?}");
+        assert!(
+            rewritten.iter().all(|row| row[0] == "same"),
+            "{rewritten:#?}"
+        );
     }
 
     #[test]

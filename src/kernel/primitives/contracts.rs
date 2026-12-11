@@ -3520,9 +3520,21 @@ impl MemoryRange {
         end: OldMachineTerm,
     ) -> Self {
         let format = self.kind.machine_format();
+        let bound = |term: OldMachineTerm| {
+            // A word equality can supply an unsigned literal for a signed
+            // index. The range still reads those bits as a signed index.
+            let term = if format == MachineIntegerType::Int32
+                && let Some((MachineIntegerType::UInt32, bits)) = term.written_literal_bits()
+            {
+                OldMachineTerm::constant(bits as u32)
+            } else {
+                term
+            };
+            StoredMachineTerm::new(format, term)
+        };
         Self {
-            start_bound: StoredMachineTerm::new(format, start),
-            end_bound: StoredMachineTerm::new(format, end),
+            start_bound: bound(start),
+            end_bound: bound(end),
             base,
             holes: Default::default(),
             ..self.clone()
