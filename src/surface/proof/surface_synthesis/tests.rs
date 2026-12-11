@@ -4983,10 +4983,10 @@ fn a_variable_a_later_mint_draws_again_is_spelled_by_the_instance_that_holds_it_
 }
 
 #[test]
-fn recorded_cells_offer_the_points_that_held_a_value_newest_first() {
+fn recorded_cells_name_a_value_at_the_newest_point_that_held_it() {
     // A value two stores put in a cell, between which a store overwrote
-    // it, is offered at both points that recorded it there, newest first;
-    // a value no cell held is offered nowhere.
+    // it, is named at the newer of the two points that recorded it there,
+    // the one point the raise selects; a value no cell held has none.
     let cell = Address::new(
         AddressBase::Concrete("cell-introduced".into()),
         AddressOffset::constant(0),
@@ -5012,14 +5012,13 @@ fn recorded_cells_offer_the_points_that_held_a_value_newest_first() {
     for (index, memory) in [entry, first, overwritten, again].into_iter().enumerate() {
         recorded_states.insert(point(index), ExecutionState::new().with_memory(memory));
     }
-    let offered = |term: &OldMachineTerm| {
+    let selected = |term: &OldMachineTerm| {
         recorded_states
-            .points_holding_cell_integer(term)
+            .newest_point_holding_cell_integer(term)
             .map(|(selector, _)| selector.clone())
-            .collect::<Vec<_>>()
     };
-    assert_eq!(offered(&value), vec![point(3), point(1)]);
-    assert!(offered(&OldMachineTerm::var(Variable(940_002))).is_empty());
+    assert_eq!(selected(&value), Some(point(3)));
+    assert_eq!(selected(&OldMachineTerm::var(Variable(940_002))), None);
 }
 
 #[test]
@@ -14996,5 +14995,90 @@ mod naming_prologue {
             .with_step_result(3, ExecutionValue::Shared(root.clone()))
             .with_local("r", held(call_word()));
         assert_eq!(raise(&root, &state).as_deref(), Some("r"));
+    }
+}
+
+/// A program variable no binder or live local names is raised by what
+/// minted it; holdings name only an ordinary variable with no minting
+/// provenance.
+mod variable_provenance {
+    use super::*;
+    use crate::kernel::{KernelTerm, KernelTermNode, LoadKind, MachineOperandView};
+
+    fn leaf(variable: Variable) -> KernelTerm {
+        let root = KernelTerm::written_machine_operand_view(
+            MachineIntegerType::Int32,
+            MachineOperandView::Old(&OldMachineTerm::var(variable)),
+        );
+        assert!(
+            matches!(root.node(), KernelTermNode::Variable(_)),
+            "{root:?}"
+        );
+        root
+    }
+
+    /// Recorded states in which the local `saved` held `variable`.
+    fn recorded_holding(variable: Variable) -> RecordedStates {
+        let mut recorded = RecordedStates::new();
+        recorded.insert(
+            ProgramPointSelector::Mark("held".into()),
+            ExecutionState::new()
+                .with_local("saved", crate::kernel::int32(OldMachineTerm::var(variable))),
+        );
+        recorded
+    }
+
+    fn raise(root: &KernelTerm) -> Option<String> {
+        raise_kernel_term(
+            root,
+            ParameterBinding::default(),
+            &ExecutionState::new(),
+            &BTreeMap::new(),
+        )
+        .map(|raised| diagnostics::describe_contract_expression(&raised))
+    }
+
+    /// An ordinary variable with no minting provenance is named by the
+    /// recorded local that held it.
+    #[test]
+    fn an_unminted_variable_is_named_by_its_recorded_local() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let variable = Variable(1_056_101);
+        let recorded = recorded_holding(variable);
+        let _points = SynthesisRecordedPointsScope::enter(&recorded);
+        let raised = raise(&leaf(variable));
+        assert!(
+            raised.as_deref().is_some_and(|text| text.contains("saved")),
+            "{raised:?}"
+        );
+    }
+
+    /// Membership selects: a variable a registered load minted is raised
+    /// by its load or refused. Here its read is in no state this raise can
+    /// see, so it is refused, although a recorded local held it and would
+    /// name an unminted variable.
+    #[test]
+    fn a_load_minted_variable_whose_read_does_not_spell_is_refused() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let cell = Address::new(
+            AddressBase::Concrete("provenance-cell".into()),
+            AddressOffset::constant(0),
+        );
+        let memory = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block("provenance-cell", 4));
+        let site = memory.program_point();
+        let variable = crate::kernel::load_variable_for_cell_with_origin(
+            &site,
+            &cell,
+            LoadKind::Int32,
+            4,
+            &site,
+        );
+        assert!(crate::kernel::registered_load_for_variable(&variable).is_some());
+        let recorded = recorded_holding(variable);
+        let _points = SynthesisRecordedPointsScope::enter(&recorded);
+        assert_eq!(raise(&leaf(variable)), None);
     }
 }

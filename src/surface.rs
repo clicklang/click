@@ -3942,10 +3942,6 @@ fn surface_parameter_binding(binding: &crate::kernel::BindingName) -> crate::ker
     }
 }
 
-/// How many recorded points whose memory held a value's fingerprint the
-/// raiser tries.
-const CELL_POINTS_OFFERED: usize = 4;
-
 /// How many recorded points holding a pointer's block the raiser tries.
 const POINTER_POINTS_OFFERED: usize = 4;
 
@@ -6851,34 +6847,24 @@ impl RecordedStates {
         .take(POINTER_POINTS_OFFERED)
     }
 
-    /// The recorded points at which a memory cell held an integer term of
-    /// `term`'s fingerprint, newest first, with their states: at most
-    /// [`CELL_POINTS_OFFERED`]. The caller spells the term in each state.
-    fn points_holding_cell_integer(
+    /// The newest recorded point at which a memory cell held an integer term
+    /// of `term`'s fingerprint, with its state: one keyed lookup, the first
+    /// entry of the fingerprint's bucket (keys run newest first).
+    fn newest_point_holding_cell_integer(
         &self,
         term: &crate::kernel::OldMachineTerm,
-    ) -> impl Iterator<Item = (&ProgramPointSelector, &ExecutionState)> {
+    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
         let fingerprint = crate::kernel::held_term_fingerprint(term);
-        let mut key = (fingerprint, 0);
-        let mut first = true;
-        std::iter::from_fn(move || {
-            let found = if std::mem::take(&mut first) {
-                self.cell_points
-                    .get_key_value(&key)
-                    .or_else(|| self.cell_points.get_greater_than(&key))
-            } else {
-                self.cell_points.get_greater_than(&key)
-            };
-            let (found_key, selector) = found?;
-            if found_key.0 != fingerprint {
-                return None;
-            }
-            key = *found_key;
-            crate::instrumentation::record_deterministic_work(1);
-            Some(selector)
-        })
-        .filter_map(|selector| Some((selector, self.get_exact(selector)?)))
-        .take(CELL_POINTS_OFFERED)
+        let key = (fingerprint, 0);
+        let (found_key, selector) = self
+            .cell_points
+            .get_key_value(&key)
+            .or_else(|| self.cell_points.get_greater_than(&key))?;
+        if found_key.0 != fingerprint {
+            return None;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        Some((selector, self.get_exact(selector)?))
     }
 
     fn contains_key<K: RecordedStateKey + ?Sized>(&self, key: &K) -> bool {

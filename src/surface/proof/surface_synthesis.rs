@@ -1198,39 +1198,37 @@ fn synthesize_recorded_local(term: &OldMachineTerm) -> Option<SyntaxTerm> {
 
 /// `at(point, e)` for a term a memory cell held at a recorded point, where
 /// `e` spells it in that point's state: the field or element it is there.
-/// The recorded points are cleared for the inner spelling, so it never
-/// nests.
+/// The point is the newest one recorded with a cell holding the term's
+/// fingerprint; if the term does not spell there, it is refused. The
+/// recorded points are cleared for the inner spelling, so it never nests.
 fn synthesize_recorded_cell_value(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let candidates = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+    synthesize_recorded_cell_value_with(term, |state| {
+        synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
+    })
+}
+
+fn synthesize_recorded_cell_value_with(
+    term: &OldMachineTerm,
+    spell: impl FnOnce(&ExecutionState) -> Option<SyntaxTerm>,
+) -> Option<SyntaxTerm> {
+    let (selector, state) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
-        Some(
-            slot.as_ref()?
-                .points_holding_cell_integer(term)
-                .map(|(selector, state)| (selector.clone(), state.clone()))
-                .collect::<Vec<_>>(),
-        )
+        let (selector, state) = slot.as_ref()?.newest_point_holding_cell_integer(term)?;
+        Some((selector.clone(), state.clone()))
     })?;
-    if candidates.is_empty() {
-        return None;
-    }
     let points = SYNTHESIS_RECORDED_POINTS.with(|slot| slot.replace(None));
-    let spelled = candidates.into_iter().find_map(|(selector, state)| {
-        Some(SyntaxTerm::At {
-            selector,
-            expression: Box::new(synthesize_surface_bitvector(
-                term,
-                parameter_binding,
-                &state,
-                bound_variables,
-            )?),
-        })
-    });
+    let spelled = spell(&state);
     SYNTHESIS_RECORDED_POINTS.with(|slot| slot.replace(points));
-    spelled
+    Some(SyntaxTerm::At {
+        selector,
+        expression: Box::new(spelled.or_declined(|| {
+            "recorded cell: the term does not spell at the newest point holding it".to_string()
+        })?),
+    })
 }
 
 struct SurfaceSynthesisScope(Option<SurfaceSynthesisBudget>);
@@ -6122,6 +6120,182 @@ fn raise_named_machine_value(
     Some(call_step_result(step))
 }
 
+/// The value a parameter was passed, by the parameter's name. No local holds
+/// it now, or a holding would have named it, so if that parameter is a local
+/// of this state it has been reassigned, and its bare name means the new
+/// value; the passed value is the parameter read at function entry.
+fn parameter_value_spelling(name: String, state: &ExecutionState) -> SyntaxTerm {
+    let bare = if crate::surface::is_click_value_name(&name) {
+        SyntaxTerm::ProgramBinding(name.clone())
+    } else {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone().into()))
+    };
+    if state.locals().get(&name).is_some() {
+        SyntaxTerm::At {
+            selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Function,
+                kind: ProgramPointKind::Entry,
+            }),
+            expression: Box::new(bare),
+        }
+    } else {
+        bare
+    }
+}
+
+/// A program variable no binder or live local names, raised by what minted
+/// it. The order is fixed and each step is one keyed lookup:
+///
+/// 1. a proof binder bound to this variable (with its shadow check);
+/// 2. a passed parameter whose value it is. A parameter's value is minted
+///    at function entry; a later read event can return that same variable
+///    (a volatile read of an unchanged parameter) without minting it, so
+///    the parameter comes first;
+/// 3. the running statement's read event or call step whose result it is;
+/// 4. the one route its minting provenance selects, each a lookup keyed by
+///    the variable: a recorded call's result, a population entry count, a
+///    registered load, a model field, a slice's element count, or a binder
+///    origin (not yet raised). Each is a
+///    membership test that selects; once selected, a route that cannot
+///    spell the variable refuses it and no later kind is consulted. The
+///    keyed kinds come before the slice count and the binder origin because
+///    a population entry count is minted kernel-fresh, not ordinary, and a
+///    slice's element count can be the result a recorded call returned;
+///    both are named by those keyed kinds today;
+/// 5. only for an ordinary variable with no minting provenance, a holding:
+///    a local aggregate field, a reference-state local, a recorded local,
+///    the newest recorded cell, or (in smart search) a memory-resident
+///    local. This step is selected by the absence of provenance, so it is
+///    a dispatch, not a fallback from a route that failed.
+fn raise_machine_variable(
+    term: &crate::kernel::KernelTerm,
+    variable: Variable,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let view = MachineOperandView::Shared(term);
+    let old = OldMachineTerm::var(variable);
+    if let Some(name) = proof_binder_name(variable) {
+        return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            name.into(),
+        )));
+    }
+    if let Some(name) =
+        crate::surface::diagnostics::describe_parameter_machine_operand(view, parameter_binding)
+    {
+        return Some(parameter_value_spelling(name, state));
+    }
+    if let Some(region) = SYNTHESIS_RECORDED_POINTS
+        .with(|points| points.borrow().as_ref()?.read_event_naming_scalar(view))
+    {
+        return Some(SyntaxTerm::RegionResult(region));
+    }
+    if let Some(results) = &state.step_results
+        && let Some(result) = state_call_result(results.keyed_by_written_integer(&old), |value| {
+            value.matches_written_integer(&old)
+        })
+    {
+        return result;
+    }
+    if let Some(region) = SYNTHESIS_RECORDED_POINTS
+        .with(|slot| slot.borrow().as_ref()?.call_result_naming_integer(view))
+    {
+        return Some(SyntaxTerm::RegionResult(region));
+    }
+    if state.population_entry_count(variable).is_some()
+        || state.population_with_entry_count(variable).is_some()
+    {
+        return synthesize_population_entry_count(&old, parameter_binding, state);
+    }
+    if let Some((_, pointer)) = crate::kernel::registered_load_for_variable(&variable) {
+        return raise_load_minted_variable(
+            variable,
+            &pointer,
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
+    if model_field_origin_on_path(variable, state).is_some() {
+        return synthesize_scalar_model_field(variable, state);
+    }
+    if variable.counted_slice().is_some() {
+        return slices::raise_slice_count(&old, parameter_binding, state, bound_variables);
+    }
+    if !variable.is_ordinary() {
+        return None.or_declined(|| format!("{variable:?}: no raise for its binder origin"));
+    }
+    synthesize_local_aggregate_field(&old, state)
+        .or_else(|| synthesize_state_local(&old))
+        .or_else(|| synthesize_recorded_local(&old))
+        .or_else(|| {
+            synthesize_recorded_cell_value_with(&old, |cell_state| {
+                raise_kernel_term(term, parameter_binding, cell_state, bound_variables)
+            })
+        })
+        .or_else(|| smart_memory_local_holding(variable, state))
+        .or_declined(|| format!("{variable:?}: no minting provenance and no holding"))
+}
+
+/// A memory-resident scalar local holding exactly this variable reads as its
+/// own name. Looking for aliases is a bounded smart search; a simple
+/// certificate never scans unrelated slots.
+fn smart_memory_local_holding(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
+    if !crate::instrumentation::smart_tactic_active()
+        || STRUCTURAL_GOAL_SYNTHESIS.with(|slot| slot.get())
+    {
+        return None;
+    }
+    let name = state.local_name_holding_bitvector_variable(variable)?;
+    Some(program_operand(ProgramExpression::Variable(
+        surface_local_name(name),
+    )))
+}
+
+/// A variable a registered load minted: the local holding it at that load,
+/// then (in smart search) a memory-resident local, then the read itself in
+/// this state, at function entry, or at the recorded point that holds it.
+fn raise_load_minted_variable(
+    variable: Variable,
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    if let Some(name) = state.local_name_holding_bitvector_variable_at(variable, pointer) {
+        return Some(program_operand(ProgramExpression::Variable(
+            surface_local_name(name),
+        )));
+    }
+    if let Some(named) = smart_memory_local_holding(variable, state) {
+        return Some(named);
+    }
+    if let Some(load) = registered_load_in_state(&variable, state) {
+        return synthesize_surface_bitvector(
+            &load.into_word(),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
+    SYNTHESIS_ENTRY_STATE
+        .with(|slot| {
+            let slot = slot.borrow();
+            let entry = slot.as_ref()?;
+            let load = registered_load_in_state(&variable, entry)?;
+            Some(SyntaxTerm::Old(Box::new(synthesize_surface_bitvector(
+                &load.into_word(),
+                parameter_binding,
+                entry,
+                bound_variables,
+            )?)))
+        })
+        .or_else(|| {
+            synthesize_load_at_recorded_point(&variable, parameter_binding, bound_variables)
+        })
+}
+
 /// `<call>.result` for a selected call step, or a refusal: a step result has
 /// no other name.
 fn call_step_result(step: u32) -> Option<SyntaxTerm> {
@@ -8144,14 +8318,7 @@ fn raise_kernel_term_dispatch(
             ) {
                 named
             } else {
-                // The remaining parameter, recorded read and resource naming
-                // interfaces still compare against native program values.
-                synthesize_surface_bitvector(
-                    &OldMachineTerm::var(*variable),
-                    parameter_binding,
-                    state,
-                    bound_variables,
-                )?
+                raise_machine_variable(term, *variable, parameter_binding, state, bound_variables)?
             }
         }
         Node::MachineCast {
@@ -11613,24 +11780,7 @@ fn synthesize_surface_bitvector_unaudited(
     // to a different proposition, and `both` then refused to split a bundle
     // whose text did not match its goal.
     if let Some(name) = describe_parameter_bitvector(term, parameter_binding) {
-        let reassigned = state.locals().get(&name).is_some();
-        return Some(if reassigned {
-            SyntaxTerm::At {
-                selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region: CodeRegionRef::Function,
-                    kind: ProgramPointKind::Entry,
-                }),
-                expression: Box::new(if crate::surface::is_click_value_name(&name) {
-                    SyntaxTerm::ProgramBinding(name)
-                } else {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable((name).into()))
-                }),
-            }
-        } else if crate::surface::is_click_value_name(&name) {
-            SyntaxTerm::ProgramBinding(name)
-        } else {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable((name).into()))
-        });
+        return Some(parameter_value_spelling(name, state));
     }
     if let Some(variable) = term.written_variable()
         && let Some(name) = proof_binder_name(*variable)

@@ -257,12 +257,13 @@ Review frontend and lowering changes against these checks.
   recorded point with that point's name (`RecordedStates::point_naming_read`),
   in one lookup.
   The raiser never tries recorded states, nearby memories or candidate
-  forms in turn. Three routes are accepted, bounded exceptions:
+  forms in turn. `synthesize_recorded_cell_value` takes the newest point in
+  the held-term fingerprint's range of `cell_points` and refuses a term that
+  does not spell there. Two routes are accepted, bounded exceptions:
   `synthesize_recorded_pointer_expression` (the pointer ladder's step after
-  the current and entry states), `synthesize_recorded_cell_value` and
-  `program_slice_local` take the first of at most four points
-  (`POINTER_POINTS_OFFERED`, `CELL_POINTS_OFFERED`) from one range of
-  `pointer_points` or `cell_points`, keyed by block or held-term fingerprint.
+  the current and entry states) and `program_slice_local` take the first of
+  at most four points (`POINTER_POINTS_OFFERED`) from one range of
+  `pointer_points`, keyed by block.
   Naming at introduction instead was measured over the whole raise-lower
   audit in December 2026, and none of these routes can use it. The blocks
   they name, `Symbolic` (mostly loop-head values) and

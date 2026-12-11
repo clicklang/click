@@ -9647,7 +9647,7 @@ pub(super) fn describe_parameter_bitvector(
     describe_parameter_machine_operand(term.into(), parameter_binding)
 }
 
-fn describe_parameter_machine_operand(
+pub(super) fn describe_parameter_machine_operand(
     term: MachineOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
