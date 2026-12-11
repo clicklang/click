@@ -2554,6 +2554,40 @@ struct node* list_next(struct node* node) {
     }
 
     #[test]
+    fn a_bare_unfold_names_its_selected_witness() {
+        let c = "struct node { unsigned long word; };\nvoid inspect(struct node *p) { return; }";
+        let source = r#"verifying "inspect.c";
+resource chain(p: struct node*) {
+    if p != 0 {
+        owns *p;
+        let next: struct node* where aligned(next, 8)
+            and p->word == address(next) + (p->word & 1u64)
+            and ((p->word & ~1u64) as (struct node*)) == next;
+        owns chain(next);
+    }
+}
+void inspect(struct node* p) {
+    requires p != 0;
+    owns chain(p);
+} by {
+    unfold(chain(p));
+    have contains(chain(p), chain(chain(p).next)) by close();
+    fold(chain(p));
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("inspect.c", c)]).unwrap();
+        });
+        let containment = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|fields| fields[2] == "ResourceContains");
+        let containment = containment.unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(containment[0], "same", "{containment:#?}");
+        assert_eq!(containment[7], "contains(chain(p), chain(chain(p).next))");
+    }
+
+    #[test]
     fn a_viewable_range_uses_the_link_read_that_supplied_its_base() {
         let c = r#"
 struct node { int value; struct node *next; };

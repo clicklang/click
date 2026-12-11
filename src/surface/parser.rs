@@ -9879,6 +9879,25 @@ impl Parser {
             return Ok(ProofTactic::Iterated(IteratedTactic::Unfold(target)));
         }
         let resource = self.parse_grouped_argument(Self::parse_owned_resource_target)?;
+        if let ResourceClause::Declared {
+            name,
+            arguments,
+            resource_type_arguments,
+            resource_arguments,
+            ..
+        } = &resource
+            && resource_type_arguments.is_empty()
+            && resource_arguments.is_empty()
+            && self
+                .declared_resource_witnesses
+                .get(name)
+                .is_some_and(|witnesses| !witnesses.is_empty())
+        {
+            self.names.open_composite_call(SyntaxTerm::Call {
+                name: name.clone(),
+                arguments: arguments.clone(),
+            });
+        }
         Ok(ProofTactic::UnfoldResource(resource))
     }
 
@@ -18637,31 +18656,39 @@ impl Parser {
             };
             if self.peek() == Some(&Token::Dot) && self.declared_resource_fields.contains_key(&name)
             {
-                let target = self
-                    .names
-                    .resource_targets
-                    .select(&call)
-                    .map_err(|()| {
+                let target = self.names.resource_targets.select(&call).map_err(|()| {
+                    self.error(format!(
+                        "resource selector `{}` is ambiguous; use an instance name",
+                        crate::surface::diagnostics::describe_contract_expression(&call)
+                    ))
+                })?;
+                if target.is_none()
+                    && self.names.has_opened_composite_call(&call)
+                    && let Some(Token::Ident(slot)) = self.peek_next()
+                    && self
+                        .declared_resource_witnesses
+                        .get(&name)
+                        .is_some_and(|witnesses| witnesses.contains(slot))
+                {
+                    let selector = crate::surface::diagnostics::describe_contract_expression(&call);
+                    let binding = SyntaxTerm::Binding(format!("{selector}.{slot}"));
+                    self.position += 2;
+                    return Ok(binding);
+                }
+                let target = target.ok_or_else(|| {
+                    let selector = crate::surface::diagnostics::describe_contract_expression(&call);
+                    if self.names.resource_targets.has_from_call(&name) {
                         self.error(format!(
-                            "resource selector `{}` is ambiguous; use an instance name",
-                            crate::surface::diagnostics::describe_contract_expression(&call)
-                        ))
-                    })?
-                    .ok_or_else(|| {
-                        let selector =
-                            crate::surface::diagnostics::describe_contract_expression(&call);
-                        if self.names.resource_targets.has_from_call(&name) {
-                            self.error(format!(
-                                "resource selector `{selector}` has no instance in scope; an \
+                            "resource selector `{selector}` has no instance in scope; an \
                                  instance of `{name}` a step produced took its arguments from \
                                  the call, so select it by its binder name"
-                            ))
-                        } else {
-                            self.error(format!(
-                                "resource selector `{selector}` has no instance in scope"
-                            ))
-                        }
-                    })?;
+                        ))
+                    } else {
+                        self.error(format!(
+                            "resource selector `{selector}` has no instance in scope"
+                        ))
+                    }
+                })?;
                 let ResourceClause::Named { binding, .. } = target else {
                     unreachable!()
                 };

@@ -3434,6 +3434,10 @@ tactics on the path require the exposed child to be held. A model field or
 value captured at the opening. A field read after refolding reads the new
 folded instance's field. See [the checked child path example](https://github.com/clicklang/click/blob/master/mdtests/exposed_child_paths.md).
 
+After a bare `unfold(resource(args))` of an unnamed composite,
+`resource(args).witness` names a witness captured by that unfold within the
+same proof block. The selected body must expose the witness.
+
 **Accepts** a declared resource with a body that the current state holds
 directly, owned or viewed, in a C function proof (at the execution frontier
 before exit, or at a function outcome after the C has returned) or in a `tactic`'s
