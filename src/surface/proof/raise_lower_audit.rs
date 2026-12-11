@@ -2190,20 +2190,11 @@ void caller(struct node* child, int32* slot) {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/cpp_preserve_names_an_ambiguous_read.md");
         let target = crate::cli::load_target_inputs(&path, None).unwrap();
-        let line = target
-            .project
-            .entry_source()
-            .unwrap()
-            .lines()
-            .position(|line| line.starts_with("struct View resize("))
-            .unwrap()
-            + 1;
         let records = capture(|| {
-            crate::surface::verify_project_at(
+            crate::surface::verify_project_functions(
                 &target.project,
                 &target.inputs.program_inputs(),
-                line,
-                1,
+                ["resize".to_owned()],
             )
             .unwrap();
         });
