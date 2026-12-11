@@ -1246,12 +1246,15 @@ fn synthesize_recorded_cell_value_with(
 ) -> Option<SyntaxTerm> {
     let (selector, cell, state) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
-        let (selector, cell, state) = slot.as_ref()?.newest_point_holding_cell_integer(term)?;
-        Some((selector.clone(), cell.clone(), state.clone()))
+        let points = slot.as_ref()?;
+        let (selector, state) = points.newest_point_holding_cell_integer(term)?;
+        let cell = points.newest_cell_holding(term).cloned();
+        Some((selector.clone(), cell, state.clone()))
     })?;
     let points = SYNTHESIS_RECORDED_POINTS.with(|slot| slot.replace(None));
-    let holding = SYNTHESIS_RECORDED_HOLDING_CELL
-        .with(|slot| slot.replace(Some((crate::kernel::held_term_fingerprint(term), cell))));
+    let holding = SYNTHESIS_RECORDED_HOLDING_CELL.with(|slot| {
+        slot.replace(cell.map(|cell| (crate::kernel::held_term_fingerprint(term), cell)))
+    });
     let spelled = spell(&state);
     SYNTHESIS_RECORDED_HOLDING_CELL.with(|slot| slot.replace(holding));
     SYNTHESIS_RECORDED_POINTS.with(|slot| slot.replace(points));
