@@ -3559,6 +3559,12 @@ impl<'a> Proof<'a> {
                 let _points = synthesis::SynthesisRecordedPointsScope::enter(
                     context.fixed_state.recorded_states,
                 );
+                let _result_pointer = synthesis::SynthesisResultPointerScope::enter(
+                    context
+                        .fixed_state
+                        .result
+                        .and_then(crate::surface::FixedStateResult::pointer),
+                );
                 let (bound_variable_names, binder_names) = self.binder_variable_names();
                 synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
                     synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
@@ -3574,6 +3580,11 @@ impl<'a> Proof<'a> {
                 let view = self.premise_fixed_state_view()?;
                 let _points = synthesis::SynthesisRecordedPointsScope::enter(
                     view.fixed_state.recorded_states,
+                );
+                let _result_pointer = synthesis::SynthesisResultPointerScope::enter(
+                    view.fixed_state
+                        .result
+                        .and_then(crate::surface::FixedStateResult::pointer),
                 );
                 let (mut bound_variable_names, binder_names) = self.binder_variable_names();
                 // Once the callback returns, its retained result value is

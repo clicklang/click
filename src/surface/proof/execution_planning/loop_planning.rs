@@ -1,6 +1,51 @@
 use super::*;
 use std::sync::Arc;
 
+fn record_preservation_points(
+    recorded_states: &mut RecordedStates,
+    function_block: &FunctionBlock,
+    loop_index: usize,
+    body_index: usize,
+    preservation: &crate::kernel::LoopPreservationContext,
+) {
+    let entry_state = preservation.loop_entry_state();
+    let entry_selector = ProgramPointSelector::from(ProgramPointRef {
+        region: CodeRegionRef::Loop(loop_index),
+        kind: ProgramPointKind::Entry,
+    });
+    // A proof step before the loop can introduce a value that the head
+    // replaces. Index it while the preceding recorded state is in scope.
+    recorded_states.name_recorded_proof_mints(&entry_selector, entry_state);
+    let entry_scope = recorded_states.scope_names().clone();
+
+    // Record the head first so the two entry selectors keep their names
+    // for program points or memory they share with it.
+    record_loop_program_state(
+        recorded_states,
+        function_block,
+        loop_index,
+        ProgramPointKind::Head,
+        preservation.head_state().clone(),
+    );
+    record_statement_program_state(
+        recorded_states,
+        function_block,
+        body_index,
+        ProgramPointKind::Entry,
+        preservation.state().clone(),
+    );
+    let body_scope = recorded_states.scope_names().clone();
+    recorded_states.restore_scope_names(entry_scope);
+    record_loop_program_state(
+        recorded_states,
+        function_block,
+        loop_index,
+        ProgramPointKind::Entry,
+        entry_state.clone(),
+    );
+    recorded_states.restore_scope_names(body_scope);
+}
+
 /// The proof scope a loop's phase proofs are written in.
 ///
 /// `initialize` and `maintain` bodies are written where the `loop` tactic
@@ -1138,28 +1183,12 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
         case_binders: environment.parent_constants.case_binders.clone(),
         ..ExecutionProofConstants::default()
     };
-    // The head is recorded first: a name the body entry or the loop entry
-    // shares with it, by observation point or memory, stays theirs.
-    record_loop_program_state(
+    record_preservation_points(
         &mut recorded_states,
         environment.function_block,
         loop_index,
-        ProgramPointKind::Head,
-        preservation.head_state().clone(),
-    );
-    record_statement_program_state(
-        &mut recorded_states,
-        environment.function_block,
         loop_body_statement_index,
-        ProgramPointKind::Entry,
-        preservation.state().clone(),
-    );
-    record_loop_program_state(
-        &mut recorded_states,
-        environment.function_block,
-        loop_index,
-        ProgramPointKind::Entry,
-        preservation.loop_entry_state().clone(),
+        preservation,
     );
     let invariant_surfaces =
         loop_invariant_surfaces(environment, loop_index, claim_label.printed())?;
@@ -1517,28 +1546,12 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         ..ExecutionProofConstants::default()
     };
     let mut surface_propositions = environment.surface_propositions.clone();
-    // The head is recorded first: a name the body entry or the loop entry
-    // shares with it, by observation point or memory, stays theirs.
-    record_loop_program_state(
+    record_preservation_points(
         &mut recorded_states,
         environment.function_block,
         loop_index,
-        ProgramPointKind::Head,
-        preservation.head_state().clone(),
-    );
-    record_statement_program_state(
-        &mut recorded_states,
-        environment.function_block,
         loop_body_statement_index,
-        ProgramPointKind::Entry,
-        preservation.state().clone(),
-    );
-    record_code_region_program_state(
-        &mut recorded_states,
-        environment.function_block,
-        CodeRegion::Loop(loop_index),
-        ProgramPointKind::Entry,
-        preservation.loop_entry_state().clone(),
+        preservation,
     );
     // The invariants are available at the body entry as kernel facts. A
     // pre-tested loop also has its condition there; a do-while does not, so
