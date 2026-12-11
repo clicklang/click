@@ -9486,12 +9486,12 @@ impl Parser {
 
     fn parse_function(mut self) -> Result<ImportedFunction, CSyntaxError> {
         self.parse_declarations()?;
-        let function = self.parse_function_definition(false)?;
+        let mut function = self.parse_function_definition(false)?;
         self.parse_declarations()?;
         self.expect_end(function.name())?;
         self.prepare_file_static_bindings();
-        let function = self.link_function_global_objects(function)?;
-        Ok(function.with_file_literals(self.file_literals.into()))
+        function.file_literals = std::mem::take(&mut self.file_literals).into();
+        self.link_function_global_objects(function)
     }
 
     fn parse_functions(self) -> Result<Vec<ImportedFunction>, CSyntaxError> {
