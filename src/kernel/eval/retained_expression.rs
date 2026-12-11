@@ -1492,7 +1492,7 @@ fn retain_written_pointer_index_bounds(
         .clone()
         .assume_proposition(lower.clone())
         .assume_proposition(upper.clone());
-    if let Some((guard, requirement)) = domain.offset_definedness {
+    for (guard, requirement) in domain.offset_definedness {
         // The guard is the machine overflow check for the same arithmetic
         // whose representability the driver proves in the written domain.
         context = context.assume_proposition(guard);
@@ -1524,17 +1524,24 @@ fn pointer_formation_requirement([lower, upper]: [Proposition; 2]) -> ProofOblig
 
 struct WrittenPointerIndexDomain {
     bounds: [Proposition; 2],
-    offset_definedness: Option<(Proposition, ProofObligation)>,
+    offset_definedness: Vec<(Proposition, ProofObligation)>,
 }
 
-/// Read one scaled offset or a constant displacement in its signed index
-/// format. Compound offsets must establish the exactness of any sum separately.
+/// Read a displacement in the signed index format. The caller supplies
+/// the evidence that each compound sum is exact.
 pub(super) fn written_int32_element_index(
     offset: &AddressOffset,
     byte_width: u32,
+    require_sum: &mut impl FnMut([&OldMachineTerm; 2]) -> Option<()>,
 ) -> Option<OldMachineTerm> {
     let stride = i64::from(byte_width);
     match offset.view() {
+        OffsetView::Add(left, right) => {
+            let left = written_int32_element_index(left, byte_width, require_sum)?;
+            let right = written_int32_element_index(right, byte_width, require_sum)?;
+            require_sum([&left, &right])?;
+            Some(OldMachineTerm::add(left, right))
+        }
         OffsetView::Int32Scaled { index, byte_width } if byte_width == stride => {
             Some(index.structural_value().clone())
         }
@@ -1592,17 +1599,40 @@ fn written_pointer_index_domain(
     } else {
         CompareRelation::LessThan
     };
+    let mut offset_definedness = Vec::new();
+    let mut require_sum = |[left, right]: [&OldMachineTerm; 2]| {
+        let guard = StoredConditionTerm::signed_add_overflows(left.clone(), right.clone());
+        if PureFactContext::decide_intrinsic_operand(guard.producer_view()) != Some(false) {
+            let requirement = super::operators::signed_arithmetic_requirement(
+                MachineIntegerType::Int32,
+                Op::Add,
+                [left, right].map(MachineOperandView::Old),
+            );
+            offset_definedness.push((Proposition::condition_is(guard, false), requirement));
+        }
+        Some(())
+    };
     let previous = if *address == base {
         None
     } else if operation == Op::Add && format == MachineIntegerType::Int32 {
-        // One exact prior displacement. A narrowed residue of a wider or
-        // compound byte offset would not justify bounds on the new address.
         let previous = address.offset_from_base(&base)?;
-        Some(written_int32_element_index(&previous, byte_width)?)
+        Some(written_int32_element_index(
+            &previous,
+            byte_width,
+            &mut require_sum,
+        )?)
     } else {
         return None;
     };
-    let mut offset_definedness = None;
+    let accumulated;
+    let index = if let Some(previous) = previous {
+        let next = index.try_written_predicate_operand().ok()?.into_owned();
+        require_sum([&previous, &next])?;
+        accumulated = OldMachineTerm::add(previous, next);
+        MachineOperandView::Old(&accumulated)
+    } else {
+        index
+    };
     let negated;
     let index = if operation == Op::Subtract {
         let operand = index.try_written_predicate_operand().ok()?.into_owned();
@@ -1616,30 +1646,13 @@ fn written_pointer_index_domain(
                     Op::Subtract,
                     [&zero, &operand].map(MachineOperandView::Old),
                 );
-                offset_definedness = Some((Proposition::condition_is(guard, false), requirement));
+                offset_definedness.push((Proposition::condition_is(guard, false), requirement));
             }
             negated = OldMachineTerm::int64_subtract(zero, operand);
         } else {
             negated = OldMachineTerm::subtract(OldMachineTerm::constant(0), operand);
         }
         MachineOperandView::Old(&negated)
-    } else {
-        index
-    };
-    let accumulated;
-    let index = if let Some(previous) = previous {
-        let next = index.try_written_predicate_operand().ok()?.into_owned();
-        let guard = StoredConditionTerm::signed_add_overflows(previous.clone(), next.clone());
-        if PureFactContext::decide_intrinsic_operand(guard.producer_view()) != Some(false) {
-            let requirement = super::operators::signed_arithmetic_requirement(
-                MachineIntegerType::Int32,
-                Op::Add,
-                [&previous, &next].map(MachineOperandView::Old),
-            );
-            offset_definedness = Some((Proposition::condition_is(guard, false), requirement));
-        }
-        accumulated = OldMachineTerm::add(previous, next);
-        MachineOperandView::Old(&accumulated)
     } else {
         index
     };
@@ -1772,7 +1785,7 @@ fn written_pointer_index_domain(
     } else {
         return None;
     };
-    if offset_definedness.is_none()
+    if offset_definedness.is_empty()
         && [lower.producer_view(), upper.producer_view()]
             .into_iter()
             .all(|bound| PureFactContext::decide_intrinsic_operand(bound) == Some(true))
@@ -2203,6 +2216,7 @@ fn prepare_conditional_address_requirements(
     obligations.extend(
         domain
             .offset_definedness
+            .into_iter()
             .map(|(_, requirement)| requirement),
     );
     obligations.push(pointer_index_requirement(domain.bounds, result_use));

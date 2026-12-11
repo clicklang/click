@@ -4325,16 +4325,13 @@ fn written_accumulated_wide_block_bounds(
         written_int32_element_index, written_wide_pointer_index_bounds,
     };
 
-    let OffsetView::Add(left, right) = offset.view() else {
+    let OffsetView::Add(..) = offset.view() else {
         return None;
     };
-    let left = written_int32_element_index(left, byte_width)?;
-    let right = written_int32_element_index(right, byte_width)?;
-    let overflow = StoredConditionTerm::signed_add_overflows(left.clone(), right.clone());
-    if assumptions.decide_boolean_operand(overflow.producer_view()) != Some(false) {
-        return None;
-    }
-    let index = OldMachineTerm::add(left, right);
+    let index = written_int32_element_index(offset, byte_width, &mut |[left, right]| {
+        let overflow = StoredConditionTerm::signed_add_overflows(left.clone(), right.clone());
+        (assumptions.decide_boolean_operand(overflow.producer_view()) == Some(false)).then_some(())
+    })?;
     let count = size.stored_element_count(byte_width)?;
     let (lower, upper) = written_wide_pointer_index_bounds(
         MachineIntegerType::Int32,
