@@ -1162,6 +1162,9 @@ address already contains one exact signed index also keeps the arithmetic
 condition for its accumulated index. A checked reference keeps the
 obligation that its entire referent is live when the memory layout alone
 does not establish it.
+A pointer into a recorded subobject uses that subobject's extent. Comparing
+pointers into distinct objects keeps the condition that excludes comparing
+one object's one-past pointer with the start of the other.
 Other operation checks can still decide safety before emitting an obligation.
 Adding a fact can discharge those checks inline and change which written
 `by` or `requires` proofs the step accepts.
