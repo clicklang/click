@@ -9226,6 +9226,31 @@ pub(super) fn synthesize_surface_resource_subject(
             end: Some(surface_end),
         });
     };
+    let width = range.element_width();
+    // A record range with no scalar of its stride needs the layout that
+    // parsing its written range would retain.
+    let layout = if width > 8 && !wide {
+        range_struct_owners(parameter_binding, state)
+            .into_iter()
+            .find_map(|owner| {
+                if owner.base != semantic_base || owner.layout.size().bytes() != Some(width) {
+                    return None;
+                }
+                let named_range = crate::kernel::MemoryRange::from_pointer_value(
+                    &owner.pointer,
+                    range_start.clone(),
+                    range_end.clone(),
+                    width,
+                );
+                (named_range == *range).then_some(())?;
+                Some(std::sync::Arc::new(StructRangeLayout {
+                    name: owner.layout.class()?.tag().to_owned(),
+                    layout: owner.layout,
+                }))
+            })
+    } else {
+        None
+    };
     Some(ResourceSubject::Memory(ContractSegment {
         element_type: None,
         uninitialized: false,
@@ -9233,10 +9258,18 @@ pub(super) fn synthesize_surface_resource_subject(
         base: semantic_base,
         start,
         end,
-        surface: ContractSegmentSurface::Range {
-            base: surface_base,
-            start: surface_start,
-            end: surface_end,
+        surface: match layout {
+            Some(layout) => ContractSegmentSurface::StructRange {
+                base: surface_base,
+                start: surface_start,
+                end: surface_end,
+                layout,
+            },
+            None => ContractSegmentSurface::Range {
+                base: surface_base,
+                start: surface_start,
+                end: surface_end,
+            },
         },
     }))
 }

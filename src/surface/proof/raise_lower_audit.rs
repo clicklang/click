@@ -2783,6 +2783,21 @@ void inspect(struct node* p) {
     }
 
     #[test]
+    fn an_aggregate_containment_range_uses_the_declared_record_stride() {
+        let records = round_trip_records(
+            "aggregate_array_view_explicit_transport_crosses_a_separated_store.md",
+            include_str!(
+                "../../../mdtests/aggregate_array_view_explicit_transport_crosses_a_separated_store.md"
+            ),
+        );
+        let contains = records
+            .iter()
+            .find(|row| row[2] == "ResourceContains" && row[6].contains("memory(owner[0..2])"));
+        let contains = contains.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(contains[0], "same", "{contains:#?}");
+    }
+
+    #[test]
     fn a_viewable_range_uses_the_link_read_that_supplied_its_base() {
         let c = r#"
 struct node { int value; struct node *next; };
