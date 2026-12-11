@@ -1609,8 +1609,8 @@ cannot represent converts modulo 2^N, as GCC converts it; signed overflow
 within the expression is still refused.
 <!-- verified-example: mdtests/c_expression_typing.md -->
 Logical and conditional expressions evaluate only the branch selected by their
-constant condition. Pointer initializers may use the null pointer constant `0` or the address
-of a declared scalar object. Address constants retain the target's stable
+constant condition. Pointer initializers may use the null pointer constant `0`, a string literal,
+or the address of a declared scalar object. Address constants retain the target's stable
 global or function-qualified static block identity, including when a pointer is
 used through a `const`-qualified pointee view. Floating-point initializers
 remain literal-only, and other dynamic expressions remain unsupported.
@@ -1981,7 +1981,7 @@ creates one literal object.
 String literals accept the same simple, octal, and hexadecimal escapes as
 character literals. An octal escape ends after three digits, so `"\\0012"` is
 the byte 1 followed by `2`.
-Each literal sequence is represented as a fresh function-owned array of plain
+Each literal sequence is represented as a fresh array of plain
 `char` with one explicit trailing NUL byte. The expression has the
 array-to-pointer behavior of a local byte array, so the result can be returned,
 indexed, or passed to a function expecting `uint8*`. Like any character
@@ -1997,7 +1997,7 @@ never a declared object, so a store to a local or static object does not
 change it (`mdtests/a_string_literal_is_distinct_from_a_local_array.md`). The
 existing `viewable` byte-range interface can describe reads from the literal.
 
-Inside a function, a literal may also initialize an element of a `static`
+A literal may also initialize an element of a `static`
 pointer table, such as Linux's
 `static const char *const units_10[] = { "", "k", "M", ... };`. A table of
 such tables, `static const char *const *const units_str[] = { units_10,
@@ -2006,9 +2006,16 @@ conversion applies to any static array named in a static pointer initializer
 (`mdtests/string_get_size_unit_tables_are_static_string_pointer_tables.md`).
 An element read keeps the table's pointee qualification, so initializing a
 `char *` from `units_10[i]` is refused
-(`mdtests/a_string_pointer_table_element_keeps_its_const_pointee.md`). A
-file-scope pointer initializer cannot name a literal yet
-(`mdtests/a_file_scope_string_pointer_table_is_refused.md`).
+(`mdtests/a_string_pointer_table_element_keeps_its_const_pointee.md`).
+
+A file-scope pointer or pointer table can use a literal initializer.
+`"file.c"::static.string_literal(i)` names the literal in the defining
+translation unit, including a file with only data declarations. File-scope
+ordinals count separately from each function's ordinals. A mutable pointer
+can be reassigned while the literal bytes stay read-only.
+
+<!-- verified-example: mdtests/file_scope_string_pointer_table.md -->
+<!-- verified-example: mdtests/file_scope_literal_cross_file.md -->
 
 A literal is also a C string by construction. A call whose contract views
 `click::c::string::cstr_at(p, n)` for a value parameter `n`, or any composite resource whose every piece is
