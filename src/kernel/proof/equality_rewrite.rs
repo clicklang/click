@@ -168,6 +168,69 @@ fn rebuild_goal_machine_comparison(
     rebuilt
 }
 
+/// [`rebuild_goal_machine_comparison`] for a goal comparison whose operands
+/// are both retained: the shared walker substitutes each operand in place,
+/// with the same literal peel, closed-word fold and lowering decision.
+/// Admission is the comparison's shape; 64-bit equality stays native, where
+/// the native decision reads its word encoding.
+fn shared_goal_machine_comparison(
+    condition: &StoredConditionTerm,
+    [from, to]: [MachineOperandView<'_>; 2],
+) -> Option<Result<StoredConditionTerm, AtomicRewriteRefusal>> {
+    let (format, relation, [left, right]) = condition.producer_view().comparison()?;
+    let (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) = (left, right)
+    else {
+        return None;
+    };
+    if format.format().bits() == 64 && relation == CompareRelation::Equal {
+        return None;
+    }
+    let leaf = written_leaf_rewrite(from, to);
+    let (Some(mut new_left), Some(mut new_right)) = (
+        shared::rewrite(left, from, to, &leaf),
+        shared::rewrite(right, from, to, &leaf),
+    ) else {
+        return Some(Err(
+            "`rewrite` cannot substitute this native equality in the selected condition".into(),
+        ));
+    };
+    let narrow = matches!(
+        format,
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32
+    );
+    if narrow {
+        new_left = shared::canonical_literal_operand(format, new_left);
+        new_right = shared::canonical_literal_operand(format, new_right);
+    }
+    if narrow
+        && relation == CompareRelation::Equal
+        && (&new_left != left || &new_right != right)
+        && let (Some(a), Some(b)) = (
+            MachineOperandView::Shared(&new_left).written_word32(),
+            MachineOperandView::Shared(&new_right).written_word32(),
+        )
+    {
+        return Some(Ok(StoredConditionTerm::constant(a == b)));
+    }
+    let rebuilt = StoredConditionTerm::written_machine_comparison(
+        format,
+        relation,
+        [&new_left, &new_right].map(MachineOperandView::Shared),
+    );
+    let (_, _, operands) = rebuilt
+        .producer_view()
+        .comparison()
+        .expect("rewritten comparison");
+    Some(Ok(
+        match crate::kernel::machine_integer::comparison::logical_comparison_decision(
+            format, relation, operands,
+        ) {
+            Some(value) => StoredConditionTerm::constant(value),
+            None => rebuilt,
+        },
+    ))
+}
+
 pub(in crate::kernel) use shared::normalize_node as rebuild_normalized_machine_node;
 pub(crate) use shared::normalize_selected_node as rebuild_selected_machine_node;
 pub(in crate::kernel) use shared::transport_node as rebuild_transported_machine_node;
@@ -3062,6 +3125,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
             Proposition::condition_is(operator.written(a, b), *expected)
         }
         Proposition::ConditionIs(condition, expected) => {
+            if let Some(admitted) = shared_goal_machine_comparison(condition, operands) {
+                return admitted
+                    .map(|condition| Proposition::condition_is(condition, *expected))
+                    .and_then(|rewritten| absent_unless_changed(goal, rewritten));
+            }
             let [left, right] = written_pair();
             let (operator, [goal_left, goal_right]) =
                 condition.written_machine_predicate_operands().ok_or(
@@ -3175,6 +3243,13 @@ fn rewrite_atomic_proposition_by_exact_equality(
             ));
         }
     };
+    absent_unless_changed(goal, rewritten)
+}
+
+fn absent_unless_changed(
+    goal: &Proposition,
+    rewritten: Proposition,
+) -> Result<Proposition, AtomicRewriteRefusal> {
     if &rewritten == goal {
         return Err(AtomicRewriteRefusal::Absent(
             "`rewrite` equality does not occur in the current goal".to_string(),

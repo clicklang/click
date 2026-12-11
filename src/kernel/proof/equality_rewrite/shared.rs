@@ -31,6 +31,11 @@ fn rewrite_retained_leaf(
         leaf(term)?
     };
     let rewritten = rewrite(&original);
+    // An unchanged variable stays written, as native rewriting keeps it; a
+    // re-import would spell a registered load variable as its read.
+    if rewritten == original && matches!(term.node(), KernelTermNode::Variable(_)) {
+        return Some(term.clone());
+    }
     Some(term.rewritten_machine_leaf(format(term), &original, &rewritten))
 }
 fn constant(format: T, bits: u64) -> KernelTerm {
@@ -38,7 +43,7 @@ fn constant(format: T, bits: u64) -> KernelTerm {
 }
 // The native canonicalizer peels the UInt32 spelling for these slots.
 #[track_caller]
-fn canonical_literal_operand(format: T, operand: KernelTerm) -> KernelTerm {
+pub(super) fn canonical_literal_operand(format: T, operand: KernelTerm) -> KernelTerm {
     if let KernelTermNode::MachineLiteral(literal) = operand.node() {
         crate::instrumentation::record_deterministic_work(1);
         let (written_format, bits) = literal.written_bits();
