@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# != 2 ]]; then
-    echo "Usage: $0 /path/to/json-c-checkout {version|array-list|array-index|array-delete-tail|array-delete-invalid|string-length}" >&2
+    echo "Usage: $0 /path/to/json-c-checkout {version|array-list|array-index|array-delete-tail|array-delete-invalid|string-length|string-data}" >&2
     exit 2
 fi
 
@@ -31,6 +31,11 @@ case $2 in
         source_file=json_object.c
         source_options='{"projection": "dependency-closure", "functions": ["json_object_get_string_len"]}'
         sidecars=(string-length-null.click string-length-nonstring.click string-length.click)
+        ;;
+    string-data)
+        source_file=json_object.c
+        source_options='{"projection": "dependency-closure", "functions": ["get_string_component_mutable"]}'
+        sidecars=(string-data-inline.click string-data-heap.click)
         ;;
     *) echo "Unknown json-c proof: $2" >&2; exit 2 ;;
 esac
