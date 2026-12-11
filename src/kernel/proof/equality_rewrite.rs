@@ -2593,6 +2593,20 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 };
                 let (new_left, new_right) = (map(&left), map(&right));
                 if left != new_left || right != new_right {
+                    // Lowering compares a thin pointer with null by address.
+                    // A rewrite that introduces null produces the same test.
+                    if (new_left.is_null() || new_right.is_null())
+                        && !new_left.is_wide()
+                        && !new_right.is_wide()
+                    {
+                        return Ok(Proposition::condition_is(
+                            StoredConditionTerm::address_equal(
+                                new_left.address(),
+                                new_right.address(),
+                            ),
+                            *expected,
+                        ));
+                    }
                     let root = KernelTerm::pointer_equal_raw([
                         new_left.into_shared(),
                         new_right.into_shared(),

@@ -2481,6 +2481,35 @@ int32 lookup() {
     }
 
     #[test]
+    fn a_pointer_rewritten_to_null_raises_as_a_null_test() {
+        let records = round_trip_records(
+            "rewritten_null.md",
+            r#"
+```click
+spec enum Part { Empty, Full(int32*) }
+function root(tree: Part) -> int32* {
+    match tree { Part::Empty => 0, Part::Full(p) => p }
+}
+theorem empty_root(p: int32*) {
+    requires p == 0;
+    ensures root(Part::Empty) == p by {
+        reveal(root(Part::Empty));
+        rewrite(root(Part::Empty), 0);
+        close();
+    }
+}
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| { row[0] == "same" && row[4] == "rewrite" && row[7] == "p == 0" }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn a_defined_read_rewritten_to_null_round_trips_as_false() {
         let records = round_trip_records(
             "pointer_existential_deref_requires_viewable.md",
