@@ -92,6 +92,10 @@ pub(crate) enum CheckedExecutionEvent {
     /// neither the symbolic state nor the path's facts.
     LoopEntry {
         source_after: Arc<ProgramStatement>,
+        repeat: Arc<ProgramStatement>,
+        exit: Option<Arc<ProgramStatement>>,
+        continuing: Arc<ProgramStatement>,
+        continue_keeps_loop: bool,
     },
     /// One opaque call occurrence introduced by the preceding checked
     /// statement. Its registered states are exact recomputed views of that
@@ -2727,60 +2731,22 @@ struct ObservedResourceBody {
     declared: ResourceContext,
     composition: ResourceContext,
     containment: Vec<Proposition>,
+    witnesses: crate::kernel::functions::PrivateResourceWitnesses,
 }
 
 fn observed_containment_facts(
     parent: &Resource,
     children: &[ResourceFact],
-    anonymous_witnesses: &[crate::kernel::functions::AnonymousResourceWitness],
+    witnesses: &crate::kernel::functions::PrivateResourceWitnesses,
 ) -> Vec<Proposition> {
-    let mut parent_variables = std::collections::BTreeSet::new();
-    if !anonymous_witnesses.is_empty() {
-        crate::kernel::reasoning::collect_resource_bitvector_variables(
-            parent,
-            &mut parent_variables,
-        );
-    }
-    let private_witnesses = anonymous_witnesses
-        .iter()
-        .enumerate()
-        .filter(|(_, witness)| !parent_variables.contains(&witness.variable))
-        .map(|(index, witness)| (witness.variable, (index, witness)))
-        .collect::<std::collections::BTreeMap<_, _>>();
     children
         .iter()
         .filter_map(ResourceFact::owned_resource)
         .map(|child| {
-            let mut containment = Proposition::ResourceContains {
+            witnesses.close(Proposition::ResourceContains {
                 parent: Box::new(parent.clone()),
                 child: Box::new(child.clone()),
-            };
-            if private_witnesses.is_empty() {
-                return containment;
-            }
-            let mut child_variables = std::collections::BTreeSet::new();
-            crate::kernel::reasoning::collect_resource_bitvector_variables(
-                child,
-                &mut child_variables,
-            );
-            let mut witnesses = child_variables
-                .iter()
-                .filter_map(|variable| private_witnesses.get(variable).copied())
-                .collect::<Vec<_>>();
-            witnesses.sort_unstable_by_key(|(index, _)| *index);
-            // The selected body's checked child supplies these witnesses.
-            // The view still uses the selected child itself.
-            for (_, witness) in witnesses.into_iter().rev() {
-                if let Some(closed) = crate::kernel::quantifiers::close_exists(
-                    witness.name.clone(),
-                    witness.variable,
-                    crate::kernel::Sort::ProgramPointer(witness.program_type),
-                    &containment,
-                ) {
-                    containment = closed;
-                }
-            }
-            containment
+            })
         })
         .collect()
 }
@@ -2797,6 +2763,14 @@ impl PreparedResourceObservation {
         self.body
             .as_ref()
             .map_or(&[], |body| body.containment.as_slice())
+    }
+
+    /// Keep witnesses scoped to the body that supplied a published fact.
+    pub(crate) fn close_body_fact(&self, fact: Proposition) -> Proposition {
+        match &self.body {
+            Some(body) => body.witnesses.close(fact),
+            None => fact,
+        }
     }
 
     pub(crate) fn finish(
@@ -3069,8 +3043,12 @@ impl CheckedResourceObservation {
             ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(children);
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         allowed.push(Proposition::ResourceComposition(child_context.clone()));
+        let witnesses = crate::kernel::functions::PrivateResourceWitnesses::new(
+            anonymous_witnesses,
+            [observed.resource()],
+        );
         let containment =
-            observed_containment_facts(observed.resource(), &raw_children, &anonymous_witnesses);
+            observed_containment_facts(observed.resource(), &raw_children, &witnesses);
         if projects_body
             && let Some(propositions) =
                 crate::kernel::functions::evaluate_composite_resource_loadable_propositions(
@@ -3092,7 +3070,12 @@ impl CheckedResourceObservation {
                     assumptions,
                 )
         {
-            allowed.extend(instantiated.propositions);
+            allowed.extend(
+                instantiated
+                    .propositions
+                    .into_iter()
+                    .map(|fact| witnesses.close(fact)),
+            );
         }
         load_equality_capture.finish();
         Ok(PreparedResourceObservation {
@@ -3108,6 +3091,7 @@ impl CheckedResourceObservation {
                     .unchecked_with_facts(raw_children),
                 composition: child_context,
                 containment,
+                witnesses,
             }),
         })
     }
@@ -7042,8 +7026,17 @@ fn check_evidence_events(
     mut state: ExecutionState,
     mut remaining: Option<ProgramStatement>,
 ) -> Option<CheckedEvidenceProgress> {
+    enum EvidenceControlFrame {
+        Switch(Option<ProgramStatement>),
+        Loop {
+            repeat: ProgramStatement,
+            exit: Option<ProgramStatement>,
+            continuing: ProgramStatement,
+            continue_keeps_loop: bool,
+        },
+    }
     let mut completed = None;
-    let mut switch_tails = Vec::new();
+    let mut control_frames: Vec<EvidenceControlFrame> = Vec::new();
     for event in events {
         // A completed path's context follows its completion and changes
         // nothing the walk follows.
@@ -7101,7 +7094,27 @@ fn check_evidence_events(
             return None;
         }
         match event {
-            CheckedExecutionEvent::LoopEntry { source_after } => {
+            CheckedExecutionEvent::LoopEntry {
+                source_after,
+                repeat,
+                exit,
+                continuing,
+                continue_keeps_loop,
+            } => {
+                if let Some(EvidenceControlFrame::Loop {
+                    repeat: prev_repeat,
+                    ..
+                }) = control_frames.last()
+                    && remaining.as_ref() == Some(prev_repeat)
+                {
+                    control_frames.pop();
+                }
+                control_frames.push(EvidenceControlFrame::Loop {
+                    repeat: repeat.as_ref().clone(),
+                    exit: exit.as_deref().cloned(),
+                    continuing: continuing.as_ref().clone(),
+                    continue_keeps_loop: *continue_keeps_loop,
+                });
                 remaining = Some(source_after.as_ref().clone());
                 continue;
             }
@@ -7180,8 +7193,12 @@ fn check_evidence_events(
             state = *next_state;
             continue;
         }
-        while remaining.is_none() && !switch_tails.is_empty() {
-            remaining = switch_tails.pop().flatten();
+        while remaining.is_none()
+            && matches!(control_frames.last(), Some(EvidenceControlFrame::Switch(_)))
+        {
+            if let Some(EvidenceControlFrame::Switch(tail)) = control_frames.pop() {
+                remaining = tail;
+            }
         }
         let source = remaining.take()?;
         let (next_statement, tail) = split_checked_evidence_statement(source);
@@ -7200,7 +7217,7 @@ fn check_evidence_events(
                     }
                     match (case, outcome) {
                         (Some(case), StatementOutcome::Jump { state: reached, .. }) => {
-                            switch_tails.push(tail);
+                            control_frames.push(EvidenceControlFrame::Switch(tail));
                             remaining = switch_case_suffix(&next_statement, case, None)
                                 .map(Arc::unwrap_or_clone);
                             state = *reached.clone();
@@ -7218,9 +7235,54 @@ fn check_evidence_events(
                         state = *next_state;
                         remaining = tail;
                     }
-                    StatementOutcome::Break(next_state) if !switch_tails.is_empty() => {
+                    StatementOutcome::Break(next_state) if !control_frames.is_empty() => {
                         state = *next_state;
-                        remaining = switch_tails.pop().flatten();
+                        remaining = match control_frames.pop().expect("non-empty control frames") {
+                            EvidenceControlFrame::Switch(tail) => tail,
+                            EvidenceControlFrame::Loop { exit, .. } => exit,
+                        };
+                    }
+                    StatementOutcome::LoopTestFalse(next_state)
+                        if matches!(
+                            control_frames.last(),
+                            Some(EvidenceControlFrame::Loop { .. })
+                        ) =>
+                    {
+                        state = *next_state;
+                        let Some(EvidenceControlFrame::Loop { exit, .. }) = control_frames.pop()
+                        else {
+                            unreachable!("checked loop frame");
+                        };
+                        remaining = exit;
+                    }
+                    StatementOutcome::Continue(next_state)
+                        if control_frames
+                            .iter()
+                            .any(|frame| matches!(frame, EvidenceControlFrame::Loop { .. })) =>
+                    {
+                        state = *next_state;
+                        while matches!(control_frames.last(), Some(EvidenceControlFrame::Switch(_)))
+                        {
+                            control_frames.pop();
+                        }
+                        let Some(EvidenceControlFrame::Loop {
+                            repeat,
+                            exit,
+                            continuing,
+                            continue_keeps_loop,
+                        }) = control_frames.pop()
+                        else {
+                            unreachable!("checked loop frame");
+                        };
+                        remaining = Some(continuing.clone());
+                        if continue_keeps_loop {
+                            control_frames.push(EvidenceControlFrame::Loop {
+                                repeat,
+                                exit,
+                                continuing,
+                                continue_keeps_loop,
+                            });
+                        }
                     }
                     outcome @ (StatementOutcome::LoopTestFalse(_)
                     | StatementOutcome::Break(_)
@@ -7228,10 +7290,10 @@ fn check_evidence_events(
                     | StatementOutcome::Return { .. }
                     | StatementOutcome::Throw { .. }
                     | StatementOutcome::VerificationDiverges) => {
-                        if tail.is_some() && switch_tails.is_empty() {
+                        if tail.is_some() && control_frames.is_empty() {
                             return None;
                         }
-                        switch_tails.clear();
+                        control_frames.clear();
                         completed = Some(outcome);
                     }
                     StatementOutcome::UndefinedBehavior(_)
@@ -7280,8 +7342,12 @@ fn check_evidence_events(
             }
         }
     }
-    while remaining.is_none() && !switch_tails.is_empty() {
-        remaining = switch_tails.pop().flatten();
+    while remaining.is_none()
+        && matches!(control_frames.last(), Some(EvidenceControlFrame::Switch(_)))
+    {
+        if let Some(EvidenceControlFrame::Switch(tail)) = control_frames.pop() {
+            remaining = tail;
+        }
     }
     Some(CheckedEvidenceProgress {
         state,
@@ -9366,9 +9432,18 @@ impl ExecutionProofCore {
             test_position: test.position,
             try_depth: self.evidence_try_stack.len(),
         };
+        let continue_keeps_loop = sources.continuation.is_some();
+        let continuing = match &sources.continuation {
+            Some(update) => prepend_shared_source(update.clone(), Some(sources.repeat.clone())),
+            None => sources.repeat.clone(),
+        };
         for trace in self.execution_evidence.iter_mut() {
             trace.push(CheckedExecutionEvent::LoopEntry {
                 source_after: entered.clone(),
+                repeat: sources.repeat.clone(),
+                exit: sources.exit.clone(),
+                continuing: continuing.clone(),
+                continue_keeps_loop,
             });
         }
         self.evidence_state = Some(state);

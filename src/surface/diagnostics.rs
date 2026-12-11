@@ -2423,12 +2423,12 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
                     let bounds = format!("{start}..{}", describe_contract_expression(end));
                     format!(
                         "memory({})",
-                        describe_indexed_place(&rendered_base, &bounds, true)
+                        describe_indexed_pointer(&rendered_base, &bounds)
                     )
                 }
                 None => format!(
                     "memory({})",
-                    describe_indexed_place(&rendered_base, &start, true)
+                    describe_indexed_pointer(&rendered_base, &start)
                 ),
             }
         }
@@ -8016,6 +8016,10 @@ fn describe_indexed_place(base: &str, index: &str, explicit_local: bool) -> Stri
     }
     // An element of a Rust slice reads through the slice's data pointer.
     let base = base.strip_suffix(".as_ptr()").unwrap_or(base);
+    describe_indexed_pointer(base, index)
+}
+
+fn describe_indexed_pointer(base: &str, index: &str) -> String {
     if base.starts_with(['&', '*', '-', '!', '~']) {
         format!("({base})[{index}]")
     } else {
@@ -11029,6 +11033,15 @@ mod wide_pointer_description_tests {
         ));
         assert_eq!(describe_program_expression(&length), "s.len()");
         assert_eq!(describe_program_expression(&data), "s.as_ptr()");
+        let saved = ResourceSubject::SavedMemory {
+            base: SyntaxTerm::ProgramExpression(data.clone()),
+            start: SyntaxTerm::IntegerLiteral("0u64".into()),
+            end: Some(SyntaxTerm::ProgramExpression(length)),
+        };
+        assert_eq!(
+            describe_resource_subject(&saved),
+            "memory(s.as_ptr()[0u64..s.len()])"
+        );
         let start = variable("a");
         let subslice_shape = ProgramExpression::SliceFromRawParts {
             data: Box::new(ProgramExpression::Add(Box::new(data), start.clone())),

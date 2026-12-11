@@ -35,5 +35,5 @@ void caller(struct node* p, int* viewed, int* other) {
 ```
 
 ```expect
-fail: it does not require it; it leaves open `separate(list(p), (memory((viewed as (int32 *))[0..1]) * memory((other as (int32 *))[0..1])))`
+fail: it does not require it; it leaves open `p != 0 implies separate(list(p), (memory((viewed as (int32 *))[0..1]) * memory((other as (int32 *))[0..1])))`
 ```

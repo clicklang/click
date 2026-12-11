@@ -180,9 +180,10 @@ Conditional execution follows the same rule. For a statement that evaluates
 An explicit proof at that statement can still address it. A proof that
 reaches a different statement has that statement's own obligations.
 
-This is the design rule for operations with explicit obligation proofs.
-Some arithmetic checks still decide safety before generating an obligation,
-so they can change which proofs `step(...) by` accepts. See
+A primitive can discharge a condition during preparation when its written
+inputs and recorded layout establish it. Internal arithmetic, such as the
+coordinate calculation for a pointer difference, is checked as part of the
+operation. See
 [statement obligations](../reference/tactics/index.md#one-statement-obligation)
 and [fact-stable lowering](raise-lower-principle.md).
 
@@ -207,6 +208,11 @@ construction, so nothing is lent twice. The two agree on what the callee
 receives. The callee's pure preconditions and its returned borrows are read
 against the transferred clause set opened through its definitions, the way the
 callee's own entry reads it.
+
+An explicitly proved call uses its checked owned inputs to state borrow
+separation. A declared resource guard can discharge that input's separation
+obligation when false. The explicit proof can still address the obligation
+when the actual write footprint is empty.
 
 The memory-effect projection of that transition is the only write footprint:
 modular call havoc, refinement containment, certification's effect claims,

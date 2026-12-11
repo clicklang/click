@@ -2703,6 +2703,40 @@ impl<'a> Proof<'a> {
         Ok(())
     }
 
+    fn bind_composite_unfold_projections(
+        &self,
+        locals: &mut ProofLocals,
+        resource: &ResourceClause,
+        names: &[(String, String)],
+        witnesses: &[(String, crate::kernel::StoredProgramValue)],
+    ) {
+        let ResourceClause::Declared {
+            resource_type_arguments,
+            resource_arguments,
+            ..
+        } = resource
+        else {
+            return;
+        };
+        if !names.is_empty()
+            || witnesses.is_empty()
+            || !resource_type_arguments.is_empty()
+            || !resource_arguments.is_empty()
+        {
+            return;
+        }
+        let owner = crate::surface::printing::format_resource_call(resource);
+        let mut values = locals.values.clone();
+        for (slot, value) in witnesses {
+            let name = format!("{owner}.{slot}");
+            values = values.with_inserted(
+                name,
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone())),
+            );
+        }
+        locals.set_values(values);
+    }
+
     /// An application may select an existing instance, but the actual
     /// rewrite always uses that instance's identity.
     pub(super) fn try_unfold_instance_by_arguments(
@@ -2882,6 +2916,12 @@ impl<'a> Proof<'a> {
             true,
         )?;
         let mut locals = self.state().locals().clone();
+        self.bind_composite_unfold_projections(
+            &mut locals,
+            source_resource,
+            names,
+            &checked.witnesses,
+        );
         self.bind_unfold_witness_outputs(
             &mut locals,
             &execution.core.state,
@@ -3223,6 +3263,14 @@ impl<'a> Proof<'a> {
             access == ResourceBodyAccess::Open,
         )?;
         let mut locals = self.state().locals().clone();
+        if access == ResourceBodyAccess::Finalize {
+            self.bind_composite_unfold_projections(
+                &mut locals,
+                source_resource,
+                names,
+                &checked.witnesses,
+            );
+        }
         self.bind_unfold_witness_outputs(
             &mut locals,
             &before,

@@ -349,6 +349,9 @@ struct FunctionResourceTransfer {
     /// dependent addresses have been checked.  It is the sole memory-effect
     /// projection used by modular call havoc and its effect fact.
     memory_effects: Vec<MemoryRange>,
+    /// Entry resources that bound a written call's effects before the entry
+    /// facts decide which members of their footprints can be written.
+    written_write_bounds: Option<Vec<(Resource, Option<Proposition>)>>,
     /// The selected input that contributed an unnamed write effect, if any.
     unbounded_write_source: Option<Box<ResourceFact>>,
     resource_effect_bound: Option<Resource>,
@@ -3948,6 +3951,30 @@ fn execute_verified_function_applications_with_suspension(
         // bound. Separate that bound from the entire retained borrow frame.
         let caller_borrows = caller_state.borrow_ledger();
         let first_write_ordinal = interface.contract_requires().len();
+        let written_write_requirements = transfer.written_write_bounds.as_ref().map(|bounds| {
+            let site = Arc::new(call_site());
+            bounds
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (bound, guard))| {
+                    let ledger = caller_borrows?;
+                    let mut requirement = match bound {
+                        Resource::Memory(range) => ledger.memory_access_requirement(range),
+                        _ => ledger.resource_access_requirement(bound),
+                    }?;
+                    if let Some(guard) = guard {
+                        requirement =
+                            Proposition::Implies(Box::new(guard.clone()), Box::new(requirement));
+                    }
+                    Some(call_borrow_requirement(
+                        requirement,
+                        &site,
+                        first_write_ordinal + index,
+                        CallBorrowEffect::CallWrite,
+                    ))
+                })
+                .collect()
+        });
         let mut write_requirements = if let Some(ledger) =
             caller_borrows.filter(|ledger| ledger.has_active_memory_borrows())
             && transfer
@@ -3976,12 +4003,16 @@ fn execute_verified_function_applications_with_suspension(
                 ));
                 continue;
             };
-            vec![call_borrow_requirement(
-                requirement,
-                &Arc::new(call_site()),
-                first_write_ordinal,
-                CallBorrowEffect::CallWrite,
-            )]
+            written_write_requirements.unwrap_or_else(|| {
+                vec![call_borrow_requirement(
+                    requirement,
+                    &Arc::new(call_site()),
+                    first_write_ordinal,
+                    CallBorrowEffect::CallWrite,
+                )]
+            })
+        } else if let Some(requirements) = written_write_requirements {
+            requirements
         } else {
             verified_call_borrow_requirements(
                 caller_borrows,
@@ -4056,8 +4087,11 @@ fn execute_verified_function_applications_with_suspension(
             .as_ref()
             .map(|plan| &plan.ledger)
             .or_else(|| entry_state.borrow_ledger());
-        let first_mutex_ordinal =
-            interface.contract_requires().len() + transfer.memory_effects.len();
+        let first_mutex_ordinal = first_write_ordinal
+            + transfer
+                .written_write_bounds
+                .as_ref()
+                .map_or(transfer.memory_effects.len(), Vec::len);
         let mutex_requirement_count = if let Some(ranges) = checked_mutex_ranges {
             let ranges = ranges
                 .into_iter()
@@ -5363,14 +5397,12 @@ fn execute_verified_function_applications_with_suspension(
                         .filter(|fact| matches!(fact.resource(), Resource::Composite { .. }))
                         .cloned(),
                 );
-            let Some((_, body_facts)) =
-                expand_all_composite_resource_facts_and_propositions_at_state(
-                    &composite_outputs,
-                    interface.composite_resource_definitions(),
-                    &returned_body_state,
-                    &body_assumptions,
-                )
-            else {
+            let Some(body_facts) = returned_composite_body_propositions_at_state(
+                &composite_outputs,
+                interface.composite_resource_definitions(),
+                &returned_body_state,
+                &body_assumptions,
+            ) else {
                 paths.push(resource_call_failure(
                     "could not instantiate the checked returned resource bodies",
                 ));
@@ -5959,6 +5991,48 @@ fn verified_call_borrow_requirements(
             call_borrow_requirement(requirement, &site, first_ordinal + index, effect)
         })
         .collect()
+}
+
+/// Lower the source guard at the call's entry. A false guard makes the
+/// separation of its write bound vacuous.
+fn written_call_write_guard(
+    resource: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    entry: &ExecutionState,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<Proposition>> {
+    let Resource::Composite { name, arguments } = resource else {
+        return Ok(None);
+    };
+    let Some(definition) = definitions
+        .iter()
+        .find(|definition| definition.name() == name)
+    else {
+        return Ok(None);
+    };
+    let Some(guard) = definition.condition() else {
+        return Ok(None);
+    };
+    let mut evaluation = ExecutionState::at_point(&entry.program_point());
+    if !OwnedFootprintDerivation::bind_parameters(
+        definition,
+        arguments.native_values().as_ref(),
+        &mut evaluation,
+    ) {
+        return Ok(None);
+    }
+    let paths = lower_spec_proposition_at_state_with_loop_entry(
+        &evaluation,
+        guard,
+        None,
+        &assumptions.without_facts(),
+        budget,
+    )?;
+    let Ok([path]) = <[_; 1]>::try_from(paths) else {
+        return Ok(None);
+    };
+    Ok((path.obligations.is_empty() && path.facts.is_empty()).then_some(path.proposition))
 }
 
 fn call_borrow_requirement(
@@ -7716,15 +7790,82 @@ fn prepare_verified_function_call<'a>(
                 .memory_own_range()
                 .is_some_and(|range| freed_objects.contains(&range.base().base))
     };
-    let mut checked_transition_inputs = transfer
-        .borrowed_inputs
-        .iter()
-        .chain(
-            transfer
-                .consumed_inputs
-                .iter()
-                .filter(|input| !freed_cells(input)),
-        )
+    let transition_inputs = transfer.borrowed_inputs.iter().chain(
+        transfer
+            .consumed_inputs
+            .iter()
+            .filter(|input| !freed_cells(input)),
+    );
+    let written_write_bounds = if assumptions.retains_written_statement_domains()
+        && contract_interface.resource_derived_mutable_frame()
+        && !contract_interface.resource_derived_frame_mixed()
+        && !suspend_worker
+        && contract_interface.aggregate_return_mode() != AggregateReturnMode::Construction
+        && contract_interface.construction_parameter().is_none()
+        && caller_state
+            .borrow_ledger()
+            .is_some_and(BorrowLedger::has_active_memory_borrows)
+    {
+        let mut sources = transition_inputs
+            .clone()
+            .filter_map(|input| match &input.fact {
+                ResourceFact::Own(Resource::Memory(range), _) => Some((
+                    input.clause_position,
+                    Resource::Memory(canonical_memory_range(range.clone())),
+                )),
+                ResourceFact::Own(resource, _)
+                    if matches!(
+                        resource,
+                        Resource::Composite { .. }
+                            | Resource::Instance(_)
+                            | Resource::Iterated(_)
+                            | Resource::Parameter(_)
+                            | Resource::Footprint(_)
+                            | Resource::Star(_)
+                    ) =>
+                {
+                    Some((input.clause_position, resource.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        sources.sort_by_key(|(position, _)| *position);
+        let definitions = contract_interface.composite_resource_definitions();
+        let mut bounds = Vec::with_capacity(sources.len());
+        for (_, resource) in sources {
+            // Field-only instances can carry owned model values without
+            // owning memory. A const C++ reference lends one beside the
+            // view of the object that supplies its values.
+            if let Resource::Instance(instance) = &resource
+                && definitions.iter().any(|definition| {
+                    definition.name() == instance.name()
+                        && definition.instance_schema.as_ref() == Some(instance.schema())
+                        && !definition.is_recursive()
+                        && !definition.owned_footprint_reaches_unnamed_memory()
+                        && definition.matched.is_none()
+                        && definition.children.is_empty()
+                        && definition
+                            .contains()
+                            .iter()
+                            .all(|clause| clause.access() != ResourceAccessMode::Own)
+                })
+            {
+                continue;
+            }
+            let guard = written_call_write_guard(
+                &resource,
+                definitions,
+                &footprint_state,
+                assumptions,
+                budget,
+            )?;
+            bounds.push((resource, guard));
+        }
+        Some(bounds)
+    } else {
+        None
+    };
+    let mut checked_transition_inputs = transition_inputs
         .filter(|input| {
             !input
                 .section_index
@@ -7761,6 +7902,24 @@ fn prepare_verified_function_call<'a>(
     }) {
         return Ok(Err(FunctionPath::new(
             FunctionOutcome::RuntimeError(error),
+            facts,
+            obligations,
+        )));
+    }
+    // A source resource can state a consistent write bound for the explicit
+    // proof, but the actual projected bytes must still respect live views.
+    if !mutable_ranges.is_empty()
+        && written_write_bounds.as_ref().is_some_and(|bounds| {
+            bounds
+                .iter()
+                .any(|(bound, _)| !matches!(bound, Resource::Memory(_)))
+        })
+        && let Some(ledger) = caller_state.borrow_ledger()
+        && let Some(diagnostic) =
+            ledger.projected_write_overlap(&mutable_ranges, &effective_assumptions)
+    {
+        return Ok(Err(FunctionPath::new(
+            FunctionOutcome::RuntimeError(RuntimeError::BorrowRefusal(Box::new(diagnostic))),
             facts,
             obligations,
         )));
@@ -7896,6 +8055,7 @@ fn prepare_verified_function_call<'a>(
         }
     }
     transfer.memory_effects = mutable_ranges.clone();
+    transfer.written_write_bounds = written_write_bounds;
     // A resource-derived call is authorized by exactly these checked inputs,
     // borrowed and consumed alike: its write set is projected from them
     // above and from nothing else, so they bound its footprint. A produced
@@ -12838,6 +12998,7 @@ fn prepare_contract_resource_transfer_unexplained(
             ),
             caller_resources_after_requirements: caller_state.resources().clone(),
             memory_effects: Vec::new(),
+            written_write_bounds: None,
             unbounded_write_source: None,
             resource_effect_bound: None,
             post_outputs: None,
@@ -14020,6 +14181,7 @@ fn prepare_contract_resource_transfer_unexplained(
         ),
         caller_resources_after_requirements: return_resources,
         memory_effects: Vec::new(),
+        written_write_bounds: None,
         unbounded_write_source: None,
         resource_effect_bound: None,
         post_outputs: None,
@@ -15347,6 +15509,19 @@ pub(super) struct AnonymousResourceWitness {
     pub(super) program_type: ProgramType,
 }
 
+impl AnonymousResourceWitness {
+    fn of(name: &str, program_type: ProgramType, pointer: &Address) -> Option<Self> {
+        let AddressBase::Symbolic(variable) = &pointer.base else {
+            return None;
+        };
+        (variable.producer() == Some(crate::kernel::Producer::ResourceWitness)).then(|| Self {
+            name: name.to_owned(),
+            variable: *variable,
+            program_type,
+        })
+    }
+}
+
 /// Shared witness producer. Returned bodies pass no held context: their
 /// bindings come from declared word origins or the producer's symbolic names.
 /// Explicit folds retain their separate legacy child-description discovery.
@@ -15442,14 +15617,10 @@ fn bind_composite_witness_values(
             Address::symbolic(variable)
         });
         if let Some(anonymous) = anonymous.as_deref_mut()
-            && let AddressBase::Symbolic(variable) = &pointer.base
-            && variable.producer() == Some(crate::kernel::Producer::ResourceWitness)
+            && let Some(witness) =
+                AnonymousResourceWitness::of(witness.name(), witness.program_type(), &pointer)
         {
-            anonymous.push(AnonymousResourceWitness {
-                name: witness.name().to_owned(),
-                variable: *variable,
-                program_type: witness.program_type(),
-            });
+            anonymous.push(witness);
         }
         let value = ProgramValue::typed_pointer(pointer, witness.program_type());
         state.locals.bind_logical_typed(
@@ -17144,9 +17315,24 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         // already spelling the current proposition, so retain that checked
         // consequence for later ensures. Ownership and auxiliary definedness
         // facts remain scoped to checking the body.
+        let private_witnesses = PrivateResourceWitnesses::new(
+            definition
+                .witnesses()
+                .iter()
+                .filter_map(|witness| {
+                    let value = retained_witnesses?.get(witness.name())?;
+                    AnonymousResourceWitness::of(
+                        witness.name(),
+                        witness.program_type(),
+                        value.pointer()?.address(),
+                    )
+                })
+                .collect(),
+            [folded.resource()],
+        );
         body_clauses
             .iter()
-            .map(|clause| clause.proposition.clone())
+            .map(|clause| private_witnesses.close(clause.proposition.clone()))
             // As with unfold, caller membership belongs to fact admission.
             .filter(|fact| seen.insert(fact.clone()))
             .collect()

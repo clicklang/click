@@ -2836,6 +2836,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     lowerer.local_type_state = Some(current_type_state);
     let mut context = context;
     context.at_exceptional_exit = declarations.at_exceptional_exit;
+    context.resource_values = declarations.resource_values;
     context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
     // Reserve captured values referenced by this proposition, including native
@@ -3278,6 +3279,27 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
     spec_definitions: SpecDefinitions<'_>,
     global_declarations: crate::languages::interface::GlobalDeclarations,
 ) -> Result<SpecProposition, ClickError> {
+    elaborate_contract_proposition(
+        parameter_binding,
+        entry_state,
+        proposition,
+        spec_definitions,
+        global_declarations,
+        None,
+    )
+}
+
+/// [`elaborate_requirement_proposition`], for a clause read at the
+/// function's exit when `result_type` is given: bare `result` names the
+/// contract result, of that type, as in a postcondition.
+pub(in crate::surface) fn elaborate_contract_proposition(
+    parameter_binding: ParameterBinding<'_>,
+    entry_state: &ExecutionState,
+    proposition: &SyntaxProposition,
+    spec_definitions: SpecDefinitions<'_>,
+    global_declarations: crate::languages::interface::GlobalDeclarations,
+    result_type: Option<ProgramType>,
+) -> Result<SpecProposition, ClickError> {
     // A requirement reads only the parameters it names: with the binding's
     // index, the parameter tables hold those alone.
     let parameters: Vec<&crate::languages::interface::ImportedParameter> =
@@ -3307,7 +3329,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         inherits_resource_derived_frame: false,
         spec_definitions,
         entry_state,
-        result_type: ProgramType::Int32,
+        result_type: result_type.unwrap_or(ProgramType::Int32),
         entry_values: Default::default(),
         aggregate_parameters: Default::default(),
         program_parameter_types: parameters
@@ -3359,7 +3381,8 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
     // it is lowered, from the function's declarations alone, as its
     // contract is: its parameters and its global declarations, with no
     // state.
-    let context = SpecElaborationContext::for_function_contract();
+    let mut context = SpecElaborationContext::for_function_contract();
+    context.contract_result_in_scope = result_type.is_some();
     let declared = Elaborator {
         declarations: Declarations {
             entry_state: None,
@@ -3985,23 +4008,6 @@ fn function_contract_summary_with_source(
             },
             Requirement::Resource(_) => continue,
         };
-        let mut called = BTreeSet::new();
-        crate::surface::validation::collect_called_predicates(&proposition, &mut called);
-        let opaque_predicate = called
-            .iter()
-            .any(|name| spec_definitions.predicates.get(name).is_some())
-            .then(|| {
-                let (surface, elaboration_failure) =
-                    declared.elaborate_contract_clause(&proposition, &context);
-                #[cfg(debug_assertions)]
-                elaborator::check_stored_elaboration(&lowerer, &surface, &proposition, &context);
-                lowerer.lower_elaborated_contract_proposition(
-                    &surface,
-                    elaboration_failure,
-                    &context,
-                )
-            })
-            .transpose();
         let predicates = reachable_predicates(&proposition);
         // An entry requirement the contract cannot carry would be neither
         // assumed by the body nor checked at a call, so it is refused rather
@@ -4031,13 +4037,9 @@ fn function_contract_summary_with_source(
             declared.elaborate_contract_clause(&proposition, &context);
         #[cfg(debug_assertions)]
         elaborator::check_stored_elaboration(&lowerer, &surface, &proposition, &context);
-        lowerer.unfolding_predicates = Some(UnfoldingPredicates::default());
-        let unfolded =
-            lowerer.lower_elaborated_contract_proposition(&surface, elaboration_failure, &context);
-        lowerer.unfolding_predicates = None;
-        match unfolded {
-            Ok(proposition) => {
-                if let Ok(Some(predicate)) = opaque_predicate {
+        match lowerer.lower_contract_predicate_forms(&surface, elaboration_failure, &context) {
+            Ok((proposition, opaque_predicate)) => {
+                if let Some(predicate) = opaque_predicate {
                     predicate_unfoldings.push(
                         PredicateUnfolding::new(
                             predicate,
@@ -4078,28 +4080,6 @@ fn function_contract_summary_with_source(
             Ensure::Resource(_) => None,
         })
     {
-        let mut called = BTreeSet::new();
-        crate::surface::validation::collect_called_predicates(proposition, &mut called);
-        let opaque_predicate = called
-            .iter()
-            .any(|name| spec_definitions.predicates.get(name).is_some())
-            .then(|| {
-                let (surface, elaboration_failure) =
-                    declared.elaborate_contract_clause(proposition, &ensures_context);
-                #[cfg(debug_assertions)]
-                elaborator::check_stored_elaboration(
-                    &lowerer,
-                    &surface,
-                    proposition,
-                    &ensures_context,
-                );
-                lowerer.lower_elaborated_contract_proposition(
-                    &surface,
-                    elaboration_failure,
-                    &ensures_context,
-                )
-            })
-            .transpose();
         if !proposition_supported_in_opaque_contract(proposition)
             || !reachable_predicates(proposition)
                 .iter()
@@ -4112,16 +4092,13 @@ fn function_contract_summary_with_source(
             declared.elaborate_contract_clause(proposition, &ensures_context);
         #[cfg(debug_assertions)]
         elaborator::check_stored_elaboration(&lowerer, &surface, proposition, &ensures_context);
-        lowerer.unfolding_predicates = Some(UnfoldingPredicates::default());
-        let unfolded = lowerer.lower_elaborated_contract_proposition(
+        match lowerer.lower_contract_predicate_forms(
             &surface,
             elaboration_failure,
             &ensures_context,
-        );
-        lowerer.unfolding_predicates = None;
-        match unfolded {
-            Ok(proposition) => {
-                if let Ok(Some(predicate)) = opaque_predicate {
+        ) {
+            Ok((proposition, opaque_predicate)) => {
+                if let Some(predicate) = opaque_predicate {
                     predicate_unfoldings.push(PredicateUnfolding::new(
                         predicate,
                         proposition.clone(),
@@ -7555,6 +7532,35 @@ impl AnnotationLowerer<'_> {
         lowered.map_err(|message| self.contract_lowering_error(message))
     }
 
+    /// Retain the clause's named form when lowering actually unfolds a
+    /// predicate. An applied lambda can introduce a call while elaborating
+    /// its body, after a scan of the written clause has finished.
+    fn lower_contract_predicate_forms(
+        &mut self,
+        surface: &SurfaceProposition,
+        elaboration_failure: Option<String>,
+        environment: &SpecElaborationContext,
+    ) -> Result<(SpecProposition, Option<SpecProposition>), ClickError> {
+        self.unfolding_predicates = Some(UnfoldingPredicates::default());
+        let unfolded = self.lower_elaborated_contract_proposition(
+            surface,
+            elaboration_failure.clone(),
+            environment,
+        );
+        let unfolded_any = self
+            .unfolding_predicates
+            .take()
+            .is_some_and(|unfolding| unfolding.unfolded);
+        let unfolded = unfolded?;
+        let named = if unfolded_any {
+            self.lower_elaborated_contract_proposition(surface, elaboration_failure, environment)
+                .ok()
+        } else {
+            None
+        };
+        Ok((unfolded, named))
+    }
+
     /// A contract clause's lowering error: a type error when it is the
     /// type-inference failure that escaped the lowering.
     fn contract_lowering_error(&self, message: String) -> ClickError {
@@ -9692,6 +9698,9 @@ pub(in crate::surface) struct FixedStateDeclarations {
     pub(in crate::surface) at_exceptional_exit: bool,
     pub(in crate::surface) parameter_pointer_structs: BTreeMap<String, String>,
     pub(in crate::surface) click_parameter_types: BTreeMap<String, ClickType>,
+    /// The resource each `Resource` parameter of a theorem an application
+    /// instantiates is bound to: the resource its argument names.
+    pub(in crate::surface) resource_values: PersistentBinderMap<crate::kernel::Resource>,
 }
 
 /// The struct each struct-pointer parameter points to, by name: what the
@@ -10201,6 +10210,7 @@ fn point_environment(
         integer_values: environment.integer_values.clone(),
         algebraic_values: environment.algebraic_values.clone(),
         array_refs: array_refs.into_iter().collect(),
+        resource_values: environment.resource_values.clone(),
         // The state's own memory is the memory here; an outer
         // binding's state does not reach into it.
         array_points: PersistentBinderMap::default(),

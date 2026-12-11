@@ -291,6 +291,7 @@ pub(super) enum ShadowRestore {
         key: (String, String),
         previous: Option<ResourceFieldAccess>,
     },
+    OpenedCompositeCall(SyntaxTerm),
 }
 
 /// A kind of lexical binding the parser tracks by name.
@@ -366,6 +367,7 @@ pub(super) struct NameTable {
     pub(super) resource_bindings: BTreeMap<String, (crate::kernel::ResourceBinder, String)>,
     pub(super) resource_fields: BTreeMap<String, ResourceFieldAccess>,
     pub(super) resource_targets: ResourceTargets,
+    opened_composite_calls: std::collections::HashSet<SyntaxTerm>,
     /// In a resource that declares no fields and names a child: the hidden
     /// parent field that holds each `child.field`.
     pub(super) hidden_child_fields: BTreeMap<(String, String), ResourceFieldAccess>,
@@ -566,6 +568,18 @@ impl NameTable {
             .push(ShadowRestore::InstanceTarget { name, previous });
     }
 
+    /// A bare unfold can give the selected composite's witnesses a scoped
+    /// name by the same written resource application.
+    pub(super) fn open_composite_call(&mut self, call: SyntaxTerm) {
+        if self.opened_composite_calls.insert(call.clone()) {
+            self.undo.push(ShadowRestore::OpenedCompositeCall(call));
+        }
+    }
+
+    pub(super) fn has_opened_composite_call(&self, call: &SyntaxTerm) -> bool {
+        self.opened_composite_calls.contains(call)
+    }
+
     /// Reads `child.field` as the hidden parent field `field` until the
     /// open scope ends.
     pub(super) fn bind_hidden_child_field(
@@ -693,6 +707,9 @@ impl NameTable {
                         self.hidden_child_fields.remove(&key);
                     }
                 },
+                ShadowRestore::OpenedCompositeCall(call) => {
+                    self.opened_composite_calls.remove(&call);
+                }
                 ShadowRestore::StructParam { name, previous } => match previous {
                     Some(layout) => {
                         self.struct_params.insert(name, layout);

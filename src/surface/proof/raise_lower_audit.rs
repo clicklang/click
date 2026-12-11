@@ -919,6 +919,45 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    #[test]
+    fn a_call_reads_through_a_forward_declared_record_pointer() {
+        let records = round_trip_records(
+            "forward_declared_record_pointer.md",
+            r#"
+```c filename=flag.c
+struct node { int value; unsigned long word; };
+unsigned long flag(struct node *node) { return node->word & 1; }
+```
+```c filename=inspect.c
+struct node;
+unsigned long flag(struct node *node);
+unsigned long inspect(struct node *node) { return flag(node); }
+```
+```click
+verifying "flag.c";
+verifying "inspect.c";
+uint64 flag(struct node* node) {
+    views node->word;
+    ensures result == (node->word & 1u64);
+}
+uint64 inspect(struct node* node) {
+    views node->word;
+    ensures result == (node->word & 1u64);
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        let fact = records
+            .iter()
+            .find(|row| row[4] == "step" && row[6].contains("call(flag, 0).result"));
+        let fact = fact.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(fact[0], "same", "{fact:#?}");
+        assert!(fact[7].contains("byte_offset(node, 8)"), "{fact:#?}");
+    }
+
     /// A checked read of a caller's struct field the path leaves unchanged
     /// reads the cell at its function-entry version; it raises as the field
     /// read at entry.
@@ -1887,6 +1926,28 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn a_mark_names_the_original_mutex_acquisition() {
+        let records = round_trip_records(
+            "a_saved_mutex_guard_does_not_name_a_later_acquisition.md",
+            include_str!(
+                "../../../mdtests/a_saved_mutex_guard_does_not_name_a_later_acquisition.md"
+            ),
+        );
+        let guards = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[6].contains("mutex_guard("))
+            .collect::<Vec<_>>();
+        assert!(!guards.is_empty(), "{records:#?}");
+        assert!(guards.iter().all(|row| row[0] == "same"), "{guards:#?}");
+        assert!(
+            guards
+                .iter()
+                .any(|row| row[7].contains("at(first_acquisition, mutex_guard(")),
+            "{guards:#?}"
+        );
+    }
+
+    #[test]
     fn rewriting_equal_signed_and_unsigned_observations_keeps_real_casts() {
         let records = round_trip_records(
             "mixed_word_rewrite.md",
@@ -1959,6 +2020,73 @@ void increment(uint32* p, int32 done, int32 slack) {
     }
 
     #[test]
+    fn rewriting_a_literal_to_an_integer_sum_keeps_unsigned_word_arithmetic() {
+        let records = round_trip_records(
+            "integer_sum_rewrite.md",
+            r#"
+# Unsigned arithmetic observed after replacing an equal signed value
+
+```c filename=increment.c
+void increment(uint32 *p, int32 done, int32 slack) { *p = *p + 2u; }
+```
+
+```click
+verifying "increment.c";
+
+void increment(uint32* p, int32 done, int32 slack) {
+    owns *p;
+    requires to_integer(*p) == to_integer(done);
+    requires to_integer(done) + to_integer(slack) == 2;
+    requires 0 <= done;
+    requires done <= 1;
+    requires 1 <= slack;
+    requires slack <= 2;
+    ensures to_integer(*p) == to_integer(done + 1);
+} by {
+    step_until(function.exit);
+    have to_integer(old(*p) + 2u32) == to_integer(done + 1) by {
+        rewrite(2, to_integer(done) + to_integer(slack));
+        close();
+    }
+}
+```
+
+```expect
+fail: could not establish
+```
+"#,
+        );
+        let sum_rewrites = records
+            .iter()
+            .filter(|row| row[4] == "rewrite" && row[7].contains("slack as uint32"))
+            .collect::<Vec<_>>();
+        assert!(!sum_rewrites.is_empty(), "{records:#?}");
+        assert!(
+            sum_rewrites.iter().all(|row| row[0] == "same"),
+            "{sum_rewrites:#?}"
+        );
+    }
+
+    #[test]
+    fn an_algebraic_rewrite_raises_the_arm_selected_by_its_constructor() {
+        let records = round_trip_records(
+            "an_application_over_an_arm_binding_outside_its_arm_is_unbound.md",
+            include_str!(
+                "../../../mdtests/an_application_over_an_arm_binding_outside_its_arm_is_unbound.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[4] == "rewrite"
+                    && row[7].contains("reparent(T::Empty(), b)")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn discarded_memcpy_result_keeps_the_destination_byte_view() {
         let records = raised_round_trips(
             "memcpy_character_view.md",
@@ -1990,6 +2118,42 @@ void copy(char *dst, const char *src) {
         let (outcome, raised) = equalities[0];
         assert_eq!(outcome, "same", "{raised}");
         assert!(raised.ends_with("== (dst as (uint8 *))"), "{raised}");
+    }
+
+    #[test]
+    fn a_byte_view_of_an_unnamed_pointer_load_round_trips() {
+        let records = round_trip_records(
+            "heap_pointer_byte_view.md",
+            r#"
+```c filename=heap_view.c
+struct base { long tag; };
+struct text {
+    struct base base;
+    long len;
+    union { char *heap; char data[1]; } storage;
+};
+
+char *data(struct base *p) {
+    return ((struct text *)(void *)p)->storage.heap;
+}
+```
+```click
+verifying "heap_view.c";
+
+char *data(struct base *p) {
+    views (p as (void *) as (struct text *))->storage.heap;
+    views ((p as (void *) as (struct text *))->storage.heap)[0..1];
+    ensures result == (p as (void *) as (struct text *))->storage.heap;
+    ensures viewable(result[0..1]);
+}
+```
+"#,
+        );
+        let loadable = records
+            .iter()
+            .find(|row| row[1] == "fact" && row[2] == "MemoryLoadable")
+            .unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(loadable[0], "same", "{loadable:#?}");
     }
 
     #[test]
@@ -2214,6 +2378,264 @@ void by_call(int32* p) {
     }
 
     #[test]
+    fn an_unfolded_struct_range_keeps_its_declared_stride() {
+        let records = round_trip_records(
+            "struct_span.md",
+            r#"
+```c filename=span.c
+struct pair { unsigned long first; unsigned long second; };
+void inspect(struct pair *p, int32 n) { (void)p; (void)n; }
+```
+```click
+verifying "span.c";
+resource span(p: struct pair*, n: int32) {
+    owns p[0..n];
+}
+void inspect(struct pair* p, int32 n) {
+    requires 0 <= n;
+    owns span(p, n);
+} by {
+    unfold(span(p, n));
+    have viewable(p[0..n]) by close();
+    fold(span(p, n));
+    step_until(function.exit);
+    close();
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[2] == "MemoryLoadable" && row[7] == "viewable(p[0..n])"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_defined_byte_read_keeps_its_computed_index() {
+        let records = round_trip_records(
+            "a_wrong_snprintf_count_is_refused.md",
+            include_str!("../../../mdtests/a_wrong_snprintf_count_is_refused.md"),
+        );
+        let indexed = records
+            .iter()
+            .filter(|row| {
+                row[2] == "implies/MemoryReadDefined"
+                    && row[6].contains("defined(buffer[click::c::stdio::decimal_length(42u64)])")
+            })
+            .collect::<Vec<_>>();
+        assert!(!indexed.is_empty(), "{records:#?}");
+        assert!(indexed.iter().all(|row| row[0] == "same"), "{indexed:#?}");
+    }
+
+    #[test]
+    fn a_disjoint_address_or_uses_the_base_as_written() {
+        let records = round_trip_records(
+            "disjoint_address.md",
+            r#"
+```c filename=tag.c
+struct node { unsigned long word; };
+void mark(struct node *node, struct node *child) { node->word |= 1; }
+```
+```click
+verifying "tag.c";
+void mark(struct node* node, struct node* child) {
+    owns node->word;
+    requires (address(child) & 1u64) == 0u64;
+    requires node->word == (address(child) | (node->word & 1u64));
+    ensures true;
+} by {
+    step_until(function.exit);
+    have node->word == (at(function.entry, node->word) | 1u64) by close();
+    have node->word == (address(child) | 1u64) by {
+        rewrite(node->word, at(function.entry, node->word) | 1u64);
+        deduce(
+            (address(child) & 1u64) == 0u64,
+            at(function.entry, node->word) == (address(child) | (at(function.entry, node->word) & 1u64))
+        );
+    }
+}
+```
+"#,
+        );
+        assert!(records.iter().any(|row| row[4] == "apply"), "{records:#?}");
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_constructor_keeps_its_pointer_cast_from_a_recorded_word() {
+        let records = round_trip_records(
+            "constructor_pointer_cast.md",
+            r#"
+```c filename=masked_null.c
+struct node { unsigned long word; };
+void inspect(struct node *node) { (void)node; }
+```
+```click
+verifying "masked_null.c";
+spec enum Label { At(struct node*) }
+function label(ptr: struct node*) -> Label { Label::At(ptr) }
+void inspect(struct node* node) {
+    views node->word;
+    requires ((node->word & ~3u64) as (struct node *)) != 0;
+    ensures ((node->word & ~3u64) as (struct node *)) != 0;
+} by {
+    step_until(function.exit);
+    have ((node->word & ~3u64) as (struct node *)) != 0 by close();
+    reveal(label((node->word & ~3u64) as (struct node *)));
+    close();
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|record| record[0] == "same"
+                && record[2] == "equal:algebraic"
+                && record[4] == "reveal"
+                && record[7].contains("Label::At")),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
+    fn rewriting_the_boolean_guard_selects_the_cast_result() {
+        let records = round_trip_records(
+            "rewritten_boolean_guard.md",
+            r#"
+```click
+theorem cast_guard(a: int32*, b: int32*, other: Bool) {
+    requires address(a) == address(b);
+    ensures 1 == (if address(a) == address(b) { true } else { other }) as int32 by {
+        rewrite(address(a), address(b));
+        close();
+    }
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[4] == "rewrite" && row[7] == "true"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_null_test_raises_the_pointer_cast_from_its_recorded_word() {
+        let records = round_trip_records(
+            "masked_null.md",
+            r#"
+```c filename=masked_null.c
+struct node { unsigned long word; };
+void inspect(struct node *node) { (void)node; }
+```
+```click
+verifying "masked_null.c";
+void inspect(struct node* node) {
+    views node->word;
+    requires ((node->word & ~3u64) as (struct node *)) != 0;
+    ensures ((node->word & ~3u64) as (struct node *)) != 0;
+} by {
+    step_until(function.exit);
+    have ((node->word & ~3u64) as (struct node *)) != 0 by close();
+    close();
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|row| row[2] == "condition:AddressEqual"
+                && row[6].contains("18446744073709551612u64")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_thin_pointer_rewrite_preserves_an_unrelated_slice_value() {
+        let records = round_trip_records(
+            "rewrite_slice_provenance.md",
+            r#"
+```click
+import click::rust::slice;
+function extent(s: Slice<uint8>) -> Integer { to_integer(slice::len(s)) }
+function probe(p: uint8*) -> Integer { 0 }
+theorem unrelated_origin(s: Slice<uint8>, q: uint8*) {
+    requires 2u64 <= slice::len(s);
+    requires slice::as_ptr(s) + 1u64 == q;
+    requires extent(s) == probe(q);
+    ensures extent(s) == probe(slice::as_ptr(s) + 1u64) by {
+        rewrite(slice::as_ptr(s) + 1u64, q);
+        close();
+    }
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        let rewritten = records
+            .iter()
+            .find(|row| row[1] == "goal" && row[4] == "rewrite");
+        let rewritten = rewritten.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(rewritten[0], "same", "{rewritten:#?}");
+        assert_eq!(rewritten[7], "extent(s) == probe(q)", "{rewritten:#?}");
+    }
+
+    #[test]
+    fn rewrite_of_a_masked_word_to_null_raises_as_true() {
+        let records = round_trip_records(
+            "rewrite_masked_word_null.md",
+            r#"
+```c filename=returns.c
+struct node { unsigned long word; };
+int returns(struct node *p) { return 0; }
+```
+```click
+verifying "returns.c";
+int32 returns(struct node* p) {
+    views p->word;
+    requires p->word == 0u64;
+    ensures result == 0;
+} by {
+    step_until(function.exit);
+    have ((p->word & ~3) as (struct node *)) == 0 by {
+        rewrite(p->word, 0u64);
+        close();
+    }
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        let rewritten = records
+            .iter()
+            .find(|row| row[1] == "goal" && row[4] == "rewrite");
+        let rewritten = rewritten.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(rewritten[0], "same", "{rewritten:#?}");
+        assert_eq!(rewritten[7], "true", "{rewritten:#?}");
+    }
+
+    #[test]
     fn a_numeric_pointer_address_raises_from_the_masked_word() {
         let c = include_str!("../../../examples/marked-linked-list/list_next.c");
         let source = r#"
@@ -2258,6 +2680,143 @@ struct node* list_next(struct node* node) {
                 .all(|fields| fields[0] == "same" && fields[7].contains("as Pointer")),
             "{addresses:#?}"
         );
+    }
+
+    #[test]
+    fn a_returned_witness_stays_bound_when_the_resource_is_observed() {
+        let records = round_trip_records(
+            "returned_resource_witness.md",
+            r#"
+```c filename=client.c
+struct node { unsigned long word; };
+void pass(struct node *p) { return; }
+void inspect(struct node *p) { pass(p); }
+```
+```click
+verifying "client.c";
+resource chain(p: struct node*) {
+    if p != 0 {
+        owns *p;
+        let next: struct node* where aligned(next, 8)
+            and p->word == address(next) + (p->word & 1u64)
+            and ((p->word & ~1u64) as (struct node*)) == next;
+        owns chain(next);
+    }
+}
+void pass(struct node* p) {
+    requires p != 0;
+    owns chain(p);
+}
+void inspect(struct node* p) {
+    requires p != 0;
+    owns chain(p);
+} by {
+    step();
+    have exists (tail: struct node*) { contains(chain(p), chain(tail)) } by {
+        let child = obtain(exists (next: struct node*) { contains(chain(p), chain(next)) });
+        witness(child);
+        close();
+    }
+    observe(chain(p));
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[4] == "step"
+                    && row[2] == "exists/ResourceContains"
+                    && row[7].contains("contains(chain(p), chain(next))")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_bare_unfold_names_its_selected_witness() {
+        let c = "struct node { unsigned long word; };\nvoid inspect(struct node *p) { return; }";
+        let source = r#"verifying "inspect.c";
+resource chain(p: struct node*) {
+    if p != 0 {
+        owns *p;
+        let next: struct node* where aligned(next, 8)
+            and p->word == address(next) + (p->word & 1u64)
+            and ((p->word & ~1u64) as (struct node*)) == next;
+        owns chain(next);
+    }
+}
+void inspect(struct node* p) {
+    requires p != 0;
+    owns chain(p);
+} by {
+    unfold(chain(p));
+    have contains(chain(p), chain(chain(p).next)) by close();
+    fold(chain(p));
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("inspect.c", c)]).unwrap();
+        });
+        let containment = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|fields| fields[2] == "ResourceContains");
+        let containment = containment.unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(containment[0], "same", "{containment:#?}");
+        assert_eq!(containment[7], "contains(chain(p), chain(chain(p).next))");
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: audits a complete tree traversal proof"]
+    fn a_constructor_pointer_cast_can_name_a_saved_word_address() {
+        let records = round_trip_records(
+            "rb_next_rejects_a_dropped_context.md",
+            include_str!("../../../mdtests/rb_next_rejects_a_dropped_context.md"),
+        );
+        let casts = records
+            .iter()
+            .filter(|row| {
+                row[2] == "equal:algebraic"
+                    && row[7].contains("RbTree::Node(")
+                    && row[7].contains("let saved_pointer: Pointer")
+            })
+            .collect::<Vec<_>>();
+        assert!(!casts.is_empty(), "{records:#?}");
+        assert!(casts.iter().all(|row| row[0] == "same"), "{casts:#?}");
+    }
+
+    #[test]
+    fn a_refold_binds_the_closed_bodys_private_witness() {
+        let records = round_trip_records(
+            "named_witness_only_resource_refolds.md",
+            include_str!("../../../mdtests/named_witness_only_resource_refolds.md"),
+        );
+        let refold = records
+            .iter()
+            .find(|row| row[1] == "fact" && row[4] == "fold");
+        let refold = refold.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(refold[0], "same", "{refold:#?}");
+        assert!(refold[7].contains("exists (cell:"), "{refold:#?}");
+    }
+
+    #[test]
+    fn an_aggregate_containment_range_uses_the_declared_record_stride() {
+        let records = round_trip_records(
+            "aggregate_array_view_explicit_transport_crosses_a_separated_store.md",
+            include_str!(
+                "../../../mdtests/aggregate_array_view_explicit_transport_crosses_a_separated_store.md"
+            ),
+        );
+        let contains = records
+            .iter()
+            .find(|row| row[2] == "ResourceContains" && row[6].contains("memory(owner[0..2])"));
+        let contains = contains.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(contains[0], "same", "{contains:#?}");
     }
 
     #[test]
@@ -3300,7 +3859,9 @@ struct node* list_prepend(int32 value, struct node* tail) {
         let cast = cast.unwrap_or_else(|| panic!("{records:#?}"));
         assert_eq!(cast[0], "same", "{cast:#?}");
         assert!(
-            cast[7].starts_with("at(statement(4).exit, ((node->word & "),
+            cast[7].starts_with(
+                "(let saved_pointer: Pointer = byte_offset(region(1).allocation, 8); "
+            ) && cast[7].contains("load<uint64>(saved_pointer) & "),
             "{cast:#?}"
         );
     }

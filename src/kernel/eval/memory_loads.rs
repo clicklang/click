@@ -1462,6 +1462,12 @@ fn read_value_equation(
             }
             let left = crate::kernel::spec::program_value_bitvector_input(written)?;
             let right = crate::kernel::spec::program_value_bitvector_input(selected)?;
+            // A 64-bit equality compares bits. Use the same predicate as a
+            // written equality and keep each read at its declared type.
+            let format = match format {
+                MachineIntegerType::UInt64 => MachineIntegerType::Int64,
+                format => format,
+            };
             match (left, right) {
                 (MachineOperandView::Old(left), MachineOperandView::Old(right)) => {
                     StoredConditionTerm::from_written_machine_comparison(
@@ -13610,7 +13616,7 @@ mod pointer_comparison_tests {
         else {
             panic!("written UInt64 operands");
         };
-        assert_eq!(carrier, MachineIntegerType::UInt64);
+        assert_eq!(carrier, MachineIntegerType::Int64);
         assert!(matches!(right, MachineOperandView::Shared(root)
             if root == selected.operand_root()));
         let (point, address, read_kind) = right.written_read_point().expect("selected read");

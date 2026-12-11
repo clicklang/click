@@ -7220,10 +7220,19 @@ impl RecordedStates {
     /// after every program point, so they lead the newest-first walk and
     /// the walk stops at the first program point.
     fn marks(&self, limit: usize) -> Vec<(&ProgramPointSelector, &ExecutionState)> {
-        self.iter_newest_first()
-            .take_while(|(selector, _)| matches!(selector, ProgramPointSelector::Mark(_)))
-            .take(limit)
-            .collect()
+        self.marked_states().take(limit).collect()
+    }
+
+    fn marked_states(&self) -> impl Iterator<Item = (&ProgramPointSelector, &ExecutionState)> {
+        let root = match &self.interface_marks {
+            Some(marks) => &marks.root,
+            None => &self.version.root,
+        };
+        let mut entries = RecordedStatesNewestFirst {
+            pending: Vec::new(),
+        };
+        entries.push_right_spine(root.as_deref());
+        entries.take_while(|(selector, _)| matches!(selector, ProgramPointSelector::Mark(_)))
     }
 }
 
@@ -7473,6 +7482,11 @@ struct SpecElaborationContext {
     integer_values: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
     array_refs: PersistentBinderMap<SpecArrayRef>,
+    /// The resource each bound `Resource` name holds: a theorem
+    /// application's resource parameters, bound to the resources its
+    /// arguments name. A resource value names no state, so it reads the
+    /// same in every one.
+    resource_values: PersistentBinderMap<crate::kernel::Resource>,
     /// The point a bound array name reads at, when its binding names a state
     /// of its own. A theorem argument that names another state (`old(a)`,
     /// `at(mark, a)`) binds the parameter to that state's array reference, and
@@ -7518,6 +7532,7 @@ impl Default for SpecElaborationContext {
             integer_values: PersistentBinderMap::default(),
             algebraic_values: PersistentBinderMap::default(),
             array_refs: PersistentBinderMap::default(),
+            resource_values: PersistentBinderMap::default(),
             array_points: PersistentBinderMap::default(),
             current_point: SpecPoint::Current,
             current_loop_entry: None,
@@ -7597,6 +7612,7 @@ impl SpecElaborationContext {
                 integer_values: self.integer_values.clone(),
                 algebraic_values: self.algebraic_values.clone(),
                 array_refs: PersistentBinderMap::default(),
+                resource_values: self.resource_values.clone(),
                 array_points: PersistentBinderMap::default(),
                 current_point: SpecPoint::FunctionEntry,
                 current_loop_entry: None,
@@ -7638,6 +7654,7 @@ impl SpecElaborationContext {
             integer_values: self.integer_values.clone(),
             algebraic_values: self.algebraic_values.clone(),
             array_refs: PersistentBinderMap::default(),
+            resource_values: self.resource_values.clone(),
             array_points: PersistentBinderMap::default(),
             current_point: SpecPoint::At(entry.clone()),
             current_loop_entry: None,

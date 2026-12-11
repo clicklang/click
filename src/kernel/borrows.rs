@@ -6630,6 +6630,69 @@ impl BorrowLedger {
         }
     }
 
+    /// Check the finite effects behind an opaque write bound against the
+    /// retained views. A proof of the bound cannot license a checked overlap.
+    pub(super) fn projected_write_overlap(
+        &self,
+        writes: &[MemoryRange],
+        assumptions: &PureFactContext,
+    ) -> Option<BorrowRefusalDiagnostic> {
+        let footprint = self.storage.data.active_footprint.resource();
+        let mut pending = vec![&footprint];
+        while let Some(resource) = pending.pop() {
+            match resource {
+                Resource::Memory(view) => {
+                    if let Some(diagnostic) = writes.iter().find_map(|write| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        if write.is_unnamed_footprint() {
+                            return None;
+                        }
+                        let subject = || {
+                            BorrowRefusalSubject::for_write_and_view(write.clone(), view.clone())
+                        };
+                        let physical_overlap = write
+                            .constant_byte_count()
+                            .zip(view.constant_byte_count())
+                            .is_some_and(|(write_bytes, view_bytes)| {
+                                assumptions.numeric_access_byte_overlap(
+                                    &write.start_pointer(),
+                                    write_bytes,
+                                    &view.start_pointer(),
+                                    view_bytes,
+                                ) == Some(crate::kernel::reasoning::AccessByteOverlap::Overlaps)
+                            });
+                        if physical_overlap
+                            || super::primitives::contract_entry_memory_overlap(
+                                write,
+                                view,
+                                assumptions,
+                            )
+                        {
+                            Some(BorrowRefusal::ActiveDependency.proven_overlap_diagnostic(
+                                BorrowRefusalOperation::MemoryAccess,
+                                subject(),
+                            ))
+                        } else {
+                            assumptions
+                                .memory_ranges_overlap_after_base_equality(write, view)
+                                .then(|| {
+                                    BorrowRefusal::UnsupportedPartition.diagnostic_with_subject(
+                                        BorrowRefusalOperation::MemoryAccess,
+                                        subject(),
+                                    )
+                                })
+                        }
+                    }) {
+                        return Some(diagnostic);
+                    }
+                }
+                Resource::Star(children) => pending.extend([&children.1, &children.0]),
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// Name the protected range when the retained footprint is a single range.
     /// A compound footprint needs no walk to report an unbounded call effect.
     pub(super) fn single_protected_range(&self) -> Option<MemoryRange> {

@@ -2130,7 +2130,7 @@ fn execute_program_heap_allocate_to_paths(
             ));
             continue;
         }
-        let size = match requested_allocation_input(value, &effective_assumptions) {
+        let size = match requested_allocation_input(value) {
             Ok(size) => size,
             Err(refusal) => {
                 paths.push(StatementExecutionPath::new(
@@ -2531,23 +2531,22 @@ fn realloc_zeroed_prefix(
     u32::try_from(prefix).ok()
 }
 
-/// Borrow a wide size at the evaluator boundary. A size already fixed to a
-/// number only needs that number in the allocation token.
+/// Borrow a wide size at the evaluator boundary. Its written term determines
+/// the stored width. Facts about a symbolic size check its validity.
 fn requested_allocation_input(
     value: ExecutionValue,
-    assumptions: &PureFactContext,
 ) -> Result<RequestedAllocationSize, RuntimeError> {
     if value.shared().is_some()
         && let Some((format, operand)) = value.written_machine()
     {
         match format {
             MachineIntegerType::Int64 => {
-                if let Some(size) = exact_signed_size_value(operand, assumptions) {
+                if let Some(size) = operand.int64_constant() {
                     return Ok(fixed_allocation_size(size as u64, false));
                 }
             }
             MachineIntegerType::UInt64 => {
-                if let Some(size) = exact_unsigned_size_value(operand, assumptions) {
+                if let Some(size) = operand.uint64_constant() {
                     return Ok(fixed_allocation_size(size, true));
                 }
                 if !value.is_pointer_integer()
@@ -2566,7 +2565,7 @@ fn requested_allocation_input(
     }
     let value = value.into_native();
     let refusal = allocation_size_refusal(&value);
-    allocation_size_value(value, assumptions).ok_or(refusal)
+    allocation_size_value(value).ok_or(refusal)
 }
 
 /// The refusal for a size [`allocation_size_value`] does not accept, or
@@ -2581,15 +2580,12 @@ fn allocation_size_refusal(value: &ProgramValue) -> RuntimeError {
 
 /// The allocation size a C allocation size makes (`design/heap-allocation-sizes.md`,
 /// D1 and D2). A 32-bit or narrower size is a checked 32-bit size, and so
-/// is a 64-bit `size_t`/`long` size the facts fix to a constant that fits
-/// `uint32`. Any other 64-bit size is a `uint64` size, its value as C's
+/// is an intrinsically constant 64-bit `size_t`/`long` size that fits
+/// `uint32`. A symbolic 64-bit size keeps its value as C's
 /// `size_t` argument (a `long` converted). A `uint32` size is admitted here
 /// and must still be bounded by `INT32_MAX`, and a 64-bit one by
 /// `PTRDIFF_MAX` ([`allocation_size_validity_refusal`]).
-fn allocation_size_value(
-    value: ProgramValue,
-    assumptions: &PureFactContext,
-) -> Option<RequestedAllocationSize> {
+fn allocation_size_value(value: ProgramValue) -> Option<RequestedAllocationSize> {
     match value.numeric_value().clone() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Bool(term) => Some(RequestedAllocationSize::int32(
@@ -2619,10 +2615,7 @@ fn allocation_size_value(
             true,
         )),
         ref value @ ProgramValue::Int64(ref term) => Some(
-            match exact_signed_size_value(
-                MachineOperandView::Shared(term.operand_root()),
-                assumptions,
-            ) {
+            match MachineOperandView::Shared(term.operand_root()).int64_constant() {
                 Some(value) => fixed_allocation_size(value as u64, false),
                 None => RequestedAllocationSize::uint64(
                     crate::kernel::spec::program_value_bitvector_term(value)
@@ -2632,10 +2625,7 @@ fn allocation_size_value(
             },
         ),
         ProgramValue::UInt64(term) => Some(
-            match exact_unsigned_size_value(
-                MachineOperandView::Shared(term.operand_root()),
-                assumptions,
-            ) {
+            match MachineOperandView::Shared(term.operand_root()).uint64_constant() {
                 Some(bits) => fixed_allocation_size(bits, true),
                 None => RequestedAllocationSize::wide(
                     AllocationSize::from_stored(term.into_stored())?,
@@ -2696,31 +2686,6 @@ fn heap_element_count_expression(
         }
         _ => None,
     }
-}
-
-fn exact_signed_size_value(
-    term: MachineOperandView<'_>,
-    assumptions: &PureFactContext,
-) -> Option<i64> {
-    if let Some(value) = term.int64_constant() {
-        return Some(value);
-    }
-    if let Some(value) = crate::kernel::assumptions::exact_signed_constant_view(term, assumptions) {
-        return Some(value);
-    }
-    let (MachineIntegerType::Int64, op, [left, right]) = term.binary()? else {
-        return None;
-    };
-    let apply = match op {
-        MachineBinaryOp::Add => i64::checked_add,
-        MachineBinaryOp::Subtract => i64::checked_sub,
-        MachineBinaryOp::Multiply => i64::checked_mul,
-        _ => return None,
-    };
-    apply(
-        exact_signed_size_value(left, assumptions)?,
-        exact_signed_size_value(right, assumptions)?,
-    )
 }
 
 fn exact_unsigned_size_value(
@@ -3112,7 +3077,7 @@ fn execute_program_realloc_result_paths(
                 &size_facts,
                 &size_obligations,
             );
-            let size = match requested_allocation_input(new_size_value, &size_assumptions) {
+            let size = match requested_allocation_input(new_size_value) {
                 Ok(size) => size,
                 Err(refusal) => {
                     paths.push(StatementExecutionPath::new(
