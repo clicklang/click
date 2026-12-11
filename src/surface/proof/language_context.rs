@@ -21,6 +21,8 @@ pub(in crate::surface::proof) struct PureProofContext<'a> {
     /// Built once at the root and shared by every proof successor.
     pub(in crate::surface::proof) source_state: ExecutionState,
     pub(in crate::surface::proof) source_names: BTreeMap<Variable, SurfaceBinder>,
+    pub(in crate::surface::proof) struct_owners:
+        Option<Arc<super::surface_synthesis::SynthesisStructOwners>>,
     pub(in crate::surface::proof) spec_definitions: SpecDefinitions<'a>,
     pub(in crate::surface::proof) theorem_environment: &'a TheoremEnvironment,
     pub(in crate::surface::proof) induction_setup: Option<Arc<PureInductionSetup>>,

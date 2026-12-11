@@ -155,6 +155,30 @@ pub(in crate::surface) struct SynthesisStructOwners {
     storage_source_names: BTreeMap<String, SyntaxTerm>,
 }
 
+impl SynthesisStructOwners {
+    pub(super) fn from_theorem_parameters(
+        types: &BTreeMap<String, ClickType>,
+        resources: Option<&ResourceEnvironment>,
+    ) -> Option<std::sync::Arc<Self>> {
+        let layouts = resources?.struct_layouts();
+        let locals: BTreeMap<_, _> = types
+            .iter()
+            .filter_map(|(name, ty)| {
+                let ClickType::CObjectPointer { struct_name, .. } = ty else {
+                    return None;
+                };
+                Some((name.clone().into(), layouts.get(struct_name)?.clone()))
+            })
+            .collect();
+        (!locals.is_empty()).then(|| {
+            std::sync::Arc::new(Self {
+                locals,
+                ..Self::default()
+            })
+        })
+    }
+}
+
 /// A scalar field of a global or static struct object.
 struct StorageField {
     object: crate::kernel::BindingName,
@@ -168,6 +192,10 @@ struct StorageField {
 pub(in crate::surface) struct LocalStructLayoutScope(Option<std::sync::Arc<SynthesisStructOwners>>);
 
 impl LocalStructLayoutScope {
+    pub(super) fn enter_owners(owners: std::sync::Arc<SynthesisStructOwners>) -> Self {
+        Self(SYNTHESIS_STRUCT_OWNERS.with(|slot| slot.replace(Some(owners))))
+    }
+
     pub(in crate::surface) fn enter(
         function: &crate::languages::interface::ImportedFunction,
         block: &FunctionBlock,
@@ -333,7 +361,7 @@ impl LocalStructLayoutScope {
             callback_sources: function.callback_statement_sources().clone(),
             storage_arrays,
         };
-        Self(SYNTHESIS_STRUCT_OWNERS.with(|slot| slot.replace(Some(std::sync::Arc::new(owners)))))
+        Self::enter_owners(std::sync::Arc::new(owners))
     }
 }
 
@@ -5626,6 +5654,37 @@ fn raise_call_argument(
     }
 }
 
+/// A typed pure function parameter remembers the array's element type.
+/// If the pointer is spelled as a raw load, give the array that type while
+/// leaving the load itself at its original decoding and point.
+fn raise_array_argument_pointer(
+    expression: SyntaxTerm,
+    element_type: ProgramType,
+) -> Option<SyntaxTerm> {
+    let mut value = &expression;
+    while let SyntaxTerm::At { expression, .. }
+    | SyntaxTerm::Old(expression)
+    | SyntaxTerm::Exact(expression) = value
+    {
+        value = expression;
+    }
+    let raw_load = matches!(
+        value,
+        SyntaxTerm::MemoryLoad {
+            value_type: ProgramType::Pointer,
+            ..
+        } | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
+            value_type: ProgramType::Pointer,
+            ..
+        })
+    ) || matches!(value, SyntaxTerm::CUnary { op: CUnaryOp::TypedLoad(shape), .. }
+        if shape.value_type == ProgramType::Pointer);
+    if raw_load && let Some(pointer_type) = element_type.pointer_to() {
+        return synthesize_observation_operand(expression, pointer_type);
+    }
+    Some(expression)
+}
+
 fn raise_call(
     name: &str,
     arguments: &[crate::kernel::KernelTerm],
@@ -5847,6 +5906,16 @@ fn raise_kernel_term_unaudited(
         arguments,
     } = term.node()
     {
+        if (*format, *operator) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract)
+            && let Some(difference) = parameter_pointer_difference(
+                arguments.each_ref().map(MachineOperandView::Shared),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        {
+            return Some(difference);
+        }
         return raise_machine_binary(*format, *operator, arguments, |child| {
             raise_kernel_term(child, parameter_binding, state, bound_variables)
         });
@@ -7496,9 +7565,15 @@ fn raise_kernel_term_dispatch(
         {
             SyntaxTerm::IntegerLiteral("0".into())
         }
-        Node::ArrayReference { point, pointer, .. } => {
+        Node::ArrayReference {
+            point,
+            pointer,
+            element_type,
+        } => {
             let raise = |selected: &ExecutionState| {
-                raise_call_argument(pointer, parameter_binding, selected, bound_variables)
+                let expression =
+                    raise_call_argument(pointer, parameter_binding, selected, bound_variables)?;
+                raise_array_argument_pointer(expression, *element_type)
             };
             match point {
                 Some(point) => synthesize_at_read_origin(point, state, raise)?,
@@ -11570,8 +11645,10 @@ fn synthesize_surface_bitvector_unaudited(
             left,
             right,
         } if let Some(difference) = parameter_pointer_difference(
-            left,
-            right,
+            [
+                MachineOperandView::Shared(left.root()),
+                MachineOperandView::Shared(right.root()),
+            ],
             parameter_binding,
             state,
             bound_variables,
@@ -12801,18 +12878,17 @@ fn direct_element_displacement<'a>(
 /// its own, and C pointer subtraction subtracts the two sign-extended
 /// coordinates: the term this spelling lowers back to.
 fn parameter_pointer_difference(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    [left, right]: [MachineOperandView<'_>; 2],
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     let naming = parameter_binding.naming?;
-    let operand = |term: &OldMachineTerm| {
-        let cast_term!(Int64From32, coordinate) = term else {
+    let operand = |term: MachineOperandView<'_>| {
+        let (MachineCastSpelling::Int64From32, _, _, coordinate) = term.cast()? else {
             return None;
         };
-        let pointer = naming.pointer_with_coordinate(*coordinate.written_variable()?)?;
+        let pointer = naming.pointer_with_coordinate(*coordinate.variable()?)?;
         let OffsetView::Int32Scaled { byte_width, .. } = pointer.offset.view() else {
             return None;
         };

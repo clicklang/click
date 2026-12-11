@@ -875,6 +875,66 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    #[test]
+    fn a_typed_array_argument_keeps_the_raw_pointer_read() {
+        let records = round_trip_records(
+            "typed_call_raw_pointer_load.md",
+            r#"
+```c filename=word.c
+struct cell { unsigned long word; };
+void inspect(struct cell *slot) {}
+```
+```click
+verifying "word.c";
+
+function present(p: int32*) -> int32 {
+    if p == 0 { 0 } else { 1 }
+}
+
+void inspect(struct cell *slot) {
+    owns slot->word;
+    requires present(load<Pointer>(slot) as (int32*)) == 1;
+    ensures true;
+} by {
+    have present(load<Pointer>(slot) as (int32*)) == 1 by close();
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[7].starts_with("present(")
+                    && row[7].contains("load<Pointer>(slot)")
+                    && row[7].contains("as (int32 *)")
+            }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
+    fn arithmetic_over_a_pointer_distance_keeps_its_source_operands() {
+        let rows = round_trip_records(
+            "arithmetic_on_a_pointer_difference_is_integer_arithmetic.md",
+            include_str!(
+                "../../../mdtests/arithmetic_on_a_pointer_difference_is_integer_arithmetic.md"
+            ),
+        );
+        let distance = rows
+            .iter()
+            .filter(|row| row[6].contains("e - p"))
+            .collect::<Vec<_>>();
+        assert!(!distance.is_empty(), "{rows:#?}");
+        assert!(
+            distance
+                .iter()
+                .all(|row| row[0] == "same" && row[7].contains("e - p")),
+            "{distance:#?}"
+        );
+    }
+
     /// A read through a pointer a call returned raises as a read through
     /// that call's result, at the read's own state, whether at the result
     /// or displaced from it.
@@ -1548,6 +1608,25 @@ pass
         );
     }
 
+    #[test]
+    fn a_rebound_loop_field_names_its_complete_constructor() {
+        let records = round_trip_records(
+            "do_while_otherwise_restates_exit_facts.md",
+            include_str!("../../../mdtests/do_while_otherwise_restates_exit_facts.md"),
+        );
+        let rebound = records
+            .iter()
+            .filter(|row| row[6].starts_with("glue(Path::Step(<pointer") && row[4] == "have")
+            .collect::<Vec<_>>();
+        assert!(!rebound.is_empty(), "{records:#?}");
+        assert!(
+            rebound
+                .iter()
+                .all(|row| row[0] == "same" && row[7].contains("glue(c.model, t.model)")),
+            "{rebound:#?}"
+        );
+    }
+
     /// Spelling records a failure only while a fact is raised, keeps the
     /// innermost one on the failing chain, and drops the failures under a
     /// spelling that succeeded.
@@ -1948,6 +2027,28 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn a_call_entry_names_the_unfolded_child_supplied_to_it() {
+        let rows = round_trip_records(
+            "a_retained_word_frames_across_a_call_through_a_loop_alias.md",
+            include_str!(
+                "../../../mdtests/a_retained_word_frames_across_a_call_through_a_loop_alias.md"
+            ),
+        );
+        let separations = rows
+            .iter()
+            .filter(|row| {
+                row[2] == "ResourceSeparate" && row[6].starts_with("separate(word_at(tmp),")
+            })
+            .collect::<Vec<_>>();
+        assert!(!separations.is_empty(), "{rows:#?}");
+        assert!(
+            separations
+                .iter()
+                .all(|row| row[0] == "same" && row[7].starts_with("separate(at(")),
+            "{separations:#?}"
+        );
+    }
+
     fn rewriting_equal_signed_and_unsigned_observations_keeps_real_casts() {
         let records = round_trip_records(
             "mixed_word_rewrite.md",
@@ -2817,6 +2918,27 @@ void inspect(struct node* p) {
             .find(|row| row[2] == "ResourceContains" && row[6].contains("memory(owner[0..2])"));
         let contains = contains.unwrap_or_else(|| panic!("{records:#?}"));
         assert_eq!(contains[0], "same", "{contains:#?}");
+    }
+
+    #[test]
+    fn a_theorems_record_range_keeps_its_parameter_layout() {
+        let records = round_trip_records(
+            "generic_pointer_struct_parameters.md",
+            include_str!("../../../mdtests/generic_pointer_struct_parameters.md"),
+        );
+        let ranges = records
+            .iter()
+            .filter(|row| {
+                row[1] == "goal" && row[2] == "ResourceContains" && row[11].contains("(in padded)")
+            })
+            .collect::<Vec<_>>();
+        assert!(!ranges.is_empty(), "{records:#?}");
+        assert!(
+            ranges
+                .iter()
+                .all(|row| row[0] == "same" && row[7].contains("memory(p[0..4])")),
+            "{ranges:#?}"
+        );
     }
 
     #[test]

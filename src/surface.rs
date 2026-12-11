@@ -6059,6 +6059,34 @@ impl RecordedStates {
             .then_some((selector, self.scope_binder_at(selector, identity)?))
     }
 
+    /// A selected call entry names its supplied instances, including an
+    /// unfolded child that kept its existing identity instead of a new mint.
+    fn name_call_input_resources(
+        &mut self,
+        entry: ProgramPointRef,
+        bindings: &crate::kernel::ResourceBindings,
+    ) {
+        let selector = self.recorded_spelling(entry.into());
+        for (_, actual) in bindings.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            let crate::kernel::ResourceBinder::Instance(identity) = actual else {
+                continue;
+            };
+            if self.scope_binder_at(&selector, identity).is_none() {
+                continue;
+            }
+            if let Some(instance) = self
+                .get(&selector)
+                .and_then(|state| state.resource_instance_at_path(identity, &[]))
+                .filter(|instance| instance.introduction().is_none())
+                .cloned()
+            {
+                self.proof_resource_points
+                    .insert(instance, selector.clone());
+            }
+        }
+    }
+
     /// The recorded transition that made `mint`, with its state at the
     /// transition's end: one lookup. The caller confirms in O(1) that the
     /// state holds what was minted.

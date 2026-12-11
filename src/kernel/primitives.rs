@@ -12882,7 +12882,7 @@ impl ExecutionState {
         self.mint_log.origins.insert(variable, Arc::new(moved));
     }
 
-    /// Records the field a fold built from this constructor. This is
+    /// Records the field a fold built or a loop binder rebound. This is
     /// spelling provenance and never contributes ownership or facts.
     pub(crate) fn record_folded_constructor(
         &mut self,

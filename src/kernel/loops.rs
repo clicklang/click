@@ -7663,6 +7663,11 @@ fn rebind_one_loop_binder_instance(
             ));
             successor.record_mint(mint_id, origins);
         }
+        // The rebound binder also names an exact constructor stored in the
+        // selected instance. Its old fold binder can be out of scope here.
+        for (field_index, (field, _)) in rebound.schema().fields().iter().enumerate() {
+            successor.record_folded_constructor(&rebound, field_index, field);
+        }
     }
     Ok(successor.with_resource_context(
         resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(rebound))),

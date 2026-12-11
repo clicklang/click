@@ -3534,6 +3534,10 @@ impl<'a> Proof<'a> {
                 // The proof's own binders (a `match` arm's payloads, an
                 // `intro`'s or `obtain`'s binder) are named as in a program
                 // proof: an `intro` binder shadows a theorem parameter.
+                let _layouts = context
+                    .struct_owners
+                    .clone()
+                    .map(synthesis::LocalStructLayoutScope::enter_owners);
                 let (intro, binder_names) = self.binder_variable_names();
                 let names = if intro.is_empty() {
                     std::borrow::Cow::Borrowed(&context.source_names)

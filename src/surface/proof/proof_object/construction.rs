@@ -297,6 +297,10 @@ impl<'a> Proof<'a> {
                     .iter()
                     .map(|(var, name)| (*var, name.into()))
                     .collect(),
+                struct_owners: crate::surface::proof::surface_synthesis::SynthesisStructOwners::from_theorem_parameters(
+                    &theorem_context.native_parameter_types,
+                    spec_definitions.resources,
+                ),
                 spec_definitions,
                 theorem_environment,
                 induction_setup: induction_setup.map(Arc::new),

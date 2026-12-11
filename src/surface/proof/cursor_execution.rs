@@ -2387,6 +2387,18 @@ fn execute_step_from_frontier_position_selecting_path(
         ProgramPointKind::Entry,
         current_state.clone(),
     );
+    if let Some(transport) = &function_environment.selected_call_binders {
+        execution
+            .presentation
+            .recorded_states
+            .name_call_input_resources(
+                ProgramPointRef {
+                    region: CodeRegionRef::Region(statement_index),
+                    kind: ProgramPointKind::Entry,
+                },
+                &transport.bindings,
+            );
+    }
     if let Some(loop_index) = loop_index {
         record_loop_program_state(
             &mut execution.presentation.recorded_states,
