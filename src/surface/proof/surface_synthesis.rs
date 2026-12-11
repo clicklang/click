@@ -9536,6 +9536,11 @@ pub(super) fn synthesize_surface_resource_subject(
                         cast(bytes, element_pointer)?
                     }
                 }
+                // Keep the allocation view when the base already has it.
+                Some(ProgramType::UInt8Pointer) if range.carrier_has_known_bounds() => cast(
+                    cast(surface_base, ProgramType::VoidPointer)?,
+                    ProgramType::UInt8Pointer,
+                )?,
                 // A character pointer already counts bytes. Retype any other
                 // base through Click's untyped `Pointer` to keep its view.
                 Some(ProgramType::UInt8Pointer) => {
