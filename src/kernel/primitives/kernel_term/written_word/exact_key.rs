@@ -1001,7 +1001,7 @@ mod tests {
     }
 
     #[test]
-    fn word_call_key_refuses_a_read_without_an_owned_identity_even_after_export() {
+    fn word_call_key_refuses_a_read_until_its_load_is_registered() {
         let _session = VerificationSession::enter();
         let state = crate::kernel::ExecutionState::new().begin_function_entry_memory();
         let site = state.program_point().for_exact_read();
@@ -1019,13 +1019,15 @@ mod tests {
         assert!(!read.has_cached_machine_leaf());
         assert!(!root.node().written_call_has_native_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+        // Opening the compatibility leaf registers the descriptor's load; the
+        // descriptor then names that registered read.
         read.machine_read_leaf().unwrap();
         let warm = KernelTerm::written_word_call(
             format,
             "g".into(),
             [StoredMachineTerm::from_root(read).unwrap().into()],
         );
-        assert!(RetainedUInt64::from_written_call(warm.clone()).is_err());
+        assert!(RetainedUInt64::from_written_call(warm.clone()).is_ok());
         assert!(!warm.node().written_call_has_native_output());
     }
 

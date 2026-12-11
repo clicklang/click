@@ -148,6 +148,8 @@ pub(super) fn has_written_arithmetic_children_in(
             KernelTermNode::IntegerAddress { address, .. } if address.written().is_ok() => {}
             KernelTermNode::Variable(variable)
                 if root.is_machine_variable() && !crate::kernel::is_load_variable(variable) => {}
+            // An owned UInt64 read interned as its typed descriptor.
+            KernelTermNode::MemoryLoad { .. } if root.owned_integer_read().is_some() => {}
             node if node.exact_written_call_key().is_some() => {}
             KernelTermNode::Call { .. } if root.exact_written_scalar_atom().is_some() => {}
             node => match node.written_word_slot() {
@@ -497,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_operator_admission_refuses_unowned_reads_and_preserves_numeric_addresses() {
+    fn retained_operator_admission_refuses_unregistered_reads_and_preserves_numeric_addresses() {
         let _session = VerificationSession::enter();
         let state = ExecutionState::new().begin_function_entry_memory();
         let point = state.program_point().for_indexed_cell_read();
@@ -517,9 +519,12 @@ mod tests {
         assert_eq!(operand.integer_address(), Some(cell.shared()));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let _ = KernelTermExport::machine(&unowned).unwrap();
+        // Exporting the descriptor registers its load; the descriptor then
+        // names that registered read and is admitted.
+        let exported = KernelTermExport::machine(&unowned).unwrap();
         let exports = KernelTermExport::machine_export_count();
-        assert!(RetainedUInt64::from_written_operator(operation(unowned)).is_err());
+        assert!(RetainedUInt64::from_written_operator(operation(unowned)).is_ok());
+        assert!(matches!(exported, OldMachineTerm::MemoryLoad(..)));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

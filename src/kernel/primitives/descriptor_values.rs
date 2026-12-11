@@ -480,7 +480,8 @@ fn typed_uint64_declaration_preserves_the_written_name_and_numeric_observation()
 
 #[derive(Clone, Debug)]
 enum WideWordProducer {
-    Read(KernelTerm),
+    /// A selected read, retained beside its root from the read site.
+    Read(KernelTerm, WrittenMachineRead),
     Call(KernelTerm),
     Arithmetic(RetainedArithmeticWord),
     Atom(KernelTerm, ExactWrittenKey<'static>),
@@ -542,7 +543,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
 
     pub(crate) fn written_read(&self) -> Option<&WrittenMachineRead> {
         match &self.0 {
-            WideWordProducer::Read(root) => Some(Self::held_read(root)),
+            WideWordProducer::Read(_, read) => Some(read),
             _ => None,
         }
     }
@@ -551,7 +552,8 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
         let (point, _, kind) = read.written_read_parts();
         if Self::accepts_read(point, kind) && read.is_registered() {
             Ok(Self(WideWordProducer::Read(
-                KernelTerm::from_owned_machine_read(Self::FORMAT, read),
+                KernelTerm::from_owned_machine_read(Self::FORMAT, read.clone()),
+                read,
             )))
         } else {
             Err(read)
@@ -595,18 +597,11 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
 
     pub(crate) fn into_operator_root(self) -> KernelTerm {
         match self.0 {
-            WideWordProducer::Read(root)
+            WideWordProducer::Read(root, _)
             | WideWordProducer::Call(root)
             | WideWordProducer::Atom(root, _) => root,
             WideWordProducer::Arithmetic(word) => word.into_root(),
         }
-    }
-
-    fn held_read(root: &KernelTerm) -> &WrittenMachineRead {
-        let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() else {
-            unreachable!("an admitted read owns its registered word slot");
-        };
-        read
     }
 
     /// Rule C1 on the selected truth of a Boolean byte.
@@ -944,7 +939,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
         if carrier != Self::FORMAT {
             return None;
         }
-        Self::from_read(read.clone()).ok()
+        Self::from_read(read.into_owned()).ok()
     }
 
     pub(crate) fn from_operator_result(root: KernelTerm) -> Result<Self, KernelTerm> {
@@ -1005,10 +1000,17 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
                 ExactWrittenKey::BooleanCast(format, guard),
             )));
         }
-        if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() {
+        // An owned read: its written slot, or, for UInt64, the typed
+        // descriptor its producer interned at a registered load.
+        let descriptor = matches!(root.node(), KernelTermNode::MemoryLoad { .. });
+        if (!descriptor || Self::FORMAT == MachineIntegerType::UInt64)
+            && let Some(read) = root.owned_integer_read()
+        {
             let (point, _, kind) = read.written_read_parts();
-            return if Self::accepts_read(point, kind) && read.is_registered() {
-                Ok(Self(WideWordProducer::Read(root)))
+            let admitted = Self::accepts_read(point, kind) && read.is_registered();
+            let read = read.into_owned();
+            return if admitted {
+                Ok(Self(WideWordProducer::Read(root, read)))
             } else {
                 Err(root)
             };
@@ -1033,9 +1035,9 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
     pub(crate) fn into_stored(self) -> StoredMachineTerm {
         let carrier = Self::FORMAT;
         match self.0 {
-            WideWordProducer::Read(root) => StoredMachineTerm(
-                RetainedProgramValue::from_machine_read(carrier, Self::held_read(&root).clone()),
-            ),
+            WideWordProducer::Read(_, read) => {
+                StoredMachineTerm(RetainedProgramValue::from_machine_read(carrier, read))
+            }
             WideWordProducer::Call(root) | WideWordProducer::Atom(root, _) => {
                 StoredMachineTerm::from_root(root).expect("wide result")
             }
@@ -1081,14 +1083,7 @@ impl RetainedUInt64 {
                         };
                         read.clone()
                     }
-                    _ => {
-                        let crate::kernel::IntegerReadForm::Slot(read, _) =
-                            root.integer_read_form()?
-                        else {
-                            return None;
-                        };
-                        read.clone()
-                    }
+                    _ => root.owned_integer_read()?.into_owned(),
                 }
             }
         };
@@ -1099,8 +1094,8 @@ impl RetainedUInt64 {
         {
             return None;
         }
-        let root = KernelTerm::from_owned_machine_read(MachineIntegerType::UInt64, read);
-        Some(Self(WideWordProducer::Read(root)))
+        let root = KernelTerm::from_owned_machine_read(MachineIntegerType::UInt64, read.clone());
+        Some(Self(WideWordProducer::Read(root, read)))
     }
 
     pub(crate) fn operator_binary(
@@ -1211,15 +1206,15 @@ impl RetainedUInt64 {
 impl WideWordProducer {
     fn operand_root(&self) -> &KernelTerm {
         match self {
-            Self::Read(root) | Self::Call(root) | Self::Atom(root, _) => root,
+            Self::Read(root, _) | Self::Call(root) | Self::Atom(root, _) => root,
             Self::Arithmetic(word) => word.root(),
         }
     }
 
     fn written_key(&self) -> ExactWrittenKey<'_> {
         match self {
-            WideWordProducer::Read(root) => {
-                let (load, kind) = RetainedUInt64::held_read(root).identity();
+            WideWordProducer::Read(_, read) => {
+                let (load, kind) = read.identity();
                 ExactWrittenKey::Read(load, kind)
             }
             WideWordProducer::Call(root) => {
@@ -1425,20 +1420,17 @@ impl StoredMachineTerm {
         self.0.root()
     }
 
-    /// Borrow a registered read only when the selected producer actually
-    /// carries its original Load. A descriptor or cached output is not a
+    /// A registered read only when the selected producer actually carries
+    /// its original Load: its written read, or an owned read
+    /// ([`KernelTerm::owned_integer_read`]). A cached output is not a
     /// registration source, and a cast is a different written producer.
     pub(in crate::kernel) fn exact_written_read(
         &self,
-    ) -> Option<(MachineIntegerType, &WrittenMachineRead)> {
-        let (carrier, read) = if let Some(read) = self.0.written_machine_read() {
-            read
+    ) -> Option<(MachineIntegerType, std::borrow::Cow<'_, WrittenMachineRead>)> {
+        let (carrier, read) = if let Some((carrier, read)) = self.0.written_machine_read() {
+            (carrier, std::borrow::Cow::Borrowed(read))
         } else {
-            let root = self.root()?;
-            let crate::kernel::IntegerReadForm::Slot(read, _) = root.integer_read_form()? else {
-                return None;
-            };
-            (self.format(), read)
+            (self.format(), self.root()?.owned_integer_read()?)
         };
         let (point, _, kind) = read.written_read_parts();
         (point.read_version_id().is_some()
@@ -1712,11 +1704,10 @@ mod tests {
             .unwrap_or_else(|| site.clone().for_exact_read());
         let exports = KernelTermExport::machine_export_count();
         let retained = site.symbolic_uint64_read(&address);
-        let WideWordProducer::Read(root) = &retained.0 else {
+        let WideWordProducer::Read(_, held) = &retained.0 else {
             panic!("symbolic writer must supply its own registered read");
         };
-        let (point, written_address, written_kind) =
-            RetainedUInt64::held_read(root).written_read_parts();
+        let (point, written_address, written_kind) = held.written_read_parts();
         assert!(point.written_read_key() == selected.written_read_key());
         assert_eq!((written_address, written_kind), (&address, kind));
         assert_eq!(
@@ -4857,7 +4848,7 @@ mod term_payload_contract_tests {
 }
 
 #[test]
-fn exact_written_read_borrows_only_a_held_registration() {
+fn exact_written_read_names_only_a_registered_load() {
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
     let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
@@ -4894,16 +4885,25 @@ fn exact_written_read_borrows_only_a_held_registration() {
         root.integer_read_form(),
         Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none()
     ));
+    // A descriptor at the registered load names that same read.
     let stored = StoredMachineTerm::from_root(raw.clone()).unwrap();
-    assert!(stored.exact_written_read().is_none());
+    let (carrier, held) = stored.exact_written_read().expect("registered load");
+    assert_eq!(carrier, format);
+    assert_eq!(held.identity(), read.identity());
     assert!(!raw.has_cached_machine_leaf());
+    // A descriptor at a cell no read has registered owns no read.
+    let unregistered = Address::symbolic(Variable(997_659));
+    let cold = KernelTerm::scalar_read_descriptor(format, &point, &unregistered, kind).unwrap();
+    let loads = crate::kernel::interned_load_contents();
+    let cold = StoredMachineTerm::from_root(cold).unwrap();
+    assert!(cold.exact_written_read().is_none());
+    assert_eq!(crate::kernel::interned_load_contents(), loads);
     let wrong_carrier =
         StoredMachineTerm::from_root(root.with_machine_observation_type(MachineIntegerType::Int32))
             .unwrap();
     assert!(wrong_carrier.exact_written_read().is_none());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert!(raw.machine_read_leaf().is_some());
-    assert!(stored.exact_written_read().is_none());
 }
 
 #[test]
@@ -4941,7 +4941,10 @@ fn retained_uint64_program_value_loans_the_same_read_to_modular_casts() {
         assert_eq!(operand, &root);
     }
     let signed = ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
-        RetainedUInt64::held_read(&root).clone().into_word(),
+        RetainedUInt64::from_exact_root(&root)
+            .and_then(|word| word.written_read().cloned())
+            .expect("an admitted read")
+            .into_word(),
     ));
     let Some(ProgramValue::UInt64(converted)) =
         crate::kernel::machine_integer::conversion::convert_value(signed, carrier)
@@ -5215,6 +5218,7 @@ mod checked_uint64_constructor_tests {
         let exact_read = WrittenMachineRead::named(exact.clone(), Box::new(address.clone()), kind);
         let indexed_read =
             WrittenMachineRead::named(indexed.clone(), Box::new(address.clone()), kind);
+        let indexed_read_identity = indexed_read.identity();
         let exports = KernelTermExport::machine_export_count();
         let first = RetainedUInt64::from_exact_word(exact_read.clone().into_word()).unwrap();
         let second = RetainedUInt64::from_exact_word(indexed_read.clone().into_word()).unwrap();
@@ -5249,7 +5253,19 @@ mod checked_uint64_constructor_tests {
                 Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none()));
             assert!(!producer.operand_root().has_cached_native_argument());
         }
-        let cold = KernelTerm::scalar_read_descriptor(format, &indexed, &address, kind).unwrap();
+        // A descriptor at the registered load is that read.
+        let descriptor =
+            KernelTerm::scalar_read_descriptor(format, &indexed, &address, kind).unwrap();
+        let admitted = RetainedUInt64::from_operator_result(descriptor.clone())
+            .ok()
+            .and_then(|word| word.written_read().cloned())
+            .expect("registered load");
+        assert_eq!(admitted.identity(), indexed_read_identity);
+        assert!(KernelTermExport::default().argument(&descriptor).is_ok());
+        // A descriptor at a cell no read has registered is refused.
+        let unregistered = Address::symbolic(Variable(1_033_917));
+        let cold =
+            KernelTerm::scalar_read_descriptor(format, &indexed, &unregistered, kind).unwrap();
         assert!(RetainedUInt64::from_operator_result(cold.clone()).is_err());
         assert!(KernelTermExport::default().argument(&cold).is_err());
         assert!(!cold.has_cached_native_argument());
@@ -5264,7 +5280,7 @@ mod checked_uint64_constructor_tests {
     }
 
     #[test]
-    fn checked_owned_rewrap_preserves_the_registered_selection_and_refuses_cold_reads() {
+    fn checked_owned_rewrap_preserves_the_registered_selection_and_refuses_unregistered_reads() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
         let point = ExecutionState::new()
@@ -5295,7 +5311,19 @@ mod checked_uint64_constructor_tests {
             Some(16)
         );
 
-        let cold = KernelTerm::scalar_read_descriptor(format, &point, &address, kind).unwrap();
+        // A descriptor at the registered load is admitted as that read.
+        let descriptor =
+            KernelTerm::scalar_read_descriptor(format, &point, &address, kind).unwrap();
+        let descriptor_input = StoredMachineTerm::from_root(descriptor.clone()).unwrap();
+        let rewrapped = RetainedUInt64::from_stored(&descriptor_input).expect("registered load");
+        assert_eq!(
+            rewrapped.written_read().map(WrittenMachineRead::identity),
+            Some(read.identity())
+        );
+        assert!(!descriptor.has_cached_native_argument());
+        // A descriptor at a cell no read has registered is refused.
+        let unregistered = Address::symbolic(Variable(1_044_398));
+        let cold = KernelTerm::scalar_read_descriptor(format, &point, &unregistered, kind).unwrap();
         let cold_input = StoredMachineTerm::from_root(cold.clone()).unwrap();
         assert!(RetainedUInt64::from_stored(&cold_input).is_none());
         assert_eq!(cold_input.root(), Some(&cold));

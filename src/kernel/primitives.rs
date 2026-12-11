@@ -232,7 +232,7 @@ pub use load::{Load, LoadCell, ReadPoint};
 pub(crate) use load::{
     LoadInternerState, capture_load_interner, clear_load_interner, restore_load_interner,
 };
-pub(crate) use load::{pointer_word_read, read_operands};
+pub(crate) use load::{existing_read_operands, pointer_word_read, read_operands};
 pub(crate) mod program_point;
 pub use program_point::ProgramPoint;
 mod statement_clone;
@@ -10304,7 +10304,7 @@ impl AllocationSize {
             AllocationSizeKind::UInt64 => T::UInt64,
         };
         let root = if let Some((_, read)) = self.bytes.exact_written_read() {
-            KernelTerm::from_owned_machine_read(source, read.clone())
+            KernelTerm::from_owned_machine_read(source, read.into_owned())
         } else {
             KernelTerm::written_machine_operand_view(source, self.byte_operand())
         };

@@ -4705,10 +4705,10 @@ pub(in crate::kernel) fn with_read_over_write_operand<'a, T>(
 ) -> Option<T> {
     let operand = operand.into();
     if let MachineOperandView::Shared(root) = operand
-        && let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form()
+        && let Some(read) = root.owned_integer_read()
         && read.is_registered()
     {
-        return with_selected_read_over_write(read, None, inspect);
+        return with_selected_read_over_write(&read, None, inspect);
     }
     let word = operand.read_source()?;
     let read = viewed_as_written_read(&word)?;
@@ -4792,11 +4792,11 @@ fn with_selected_read_over_write<T>(
         )
         && stored.program_type() == format.program_type()
         && LoadKind::of_type(format.program_type()) == Some(kind)
-        && let Some(crate::kernel::IntegerReadForm::Slot(held, _)) = root.integer_read_form()
+        && let Some(held) = root.owned_integer_read()
         && held.is_registered()
         && held.written_read_parts().2 == kind
     {
-        if is_same_read(held) {
+        if is_same_read(&held) {
             return None;
         }
         return inspect(value);
@@ -6284,8 +6284,8 @@ pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<Wr
         {
             return Some(read.clone());
         }
-        if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() {
-            return Some(read.clone());
+        if let Some(read) = root.owned_integer_read() {
+            return Some(read.into_owned());
         }
     }
     operand.read_kind()?;
@@ -6922,7 +6922,7 @@ fn canonical_predicate_read(
     {
         return None;
     }
-    canonical_selected_read_value(read)
+    canonical_selected_read_value(&read)
 }
 
 pub(crate) fn canonical_machine_condition(
@@ -11570,7 +11570,11 @@ mod tests {
             let ExpressionOutcome::Value(ExecutionValue::Shared(root)) = retained.outcome else {
                 panic!("the retained path supplies the descriptor");
             };
-            assert!(crate::kernel::RetainedUInt64::from_exact_root(&root).is_none());
+            // The retained descriptor names the registered load the public
+            // path reads.
+            let admitted = crate::kernel::RetainedUInt64::from_exact_root(&root)
+                .and_then(|word| word.written_read().cloned())
+                .expect("the registered descriptor is admitted");
 
             let output = evaluate_indexed_read(
                 version.clone(),
@@ -11587,6 +11591,7 @@ mod tests {
             let read = value.written_read().expect("registered output read");
             let same_cell = crate::kernel::KernelMemoryRead::at(version.clone(), &address);
             assert!(read.identity() == same_cell.written_read(kind).identity());
+            assert!(admitted.identity() == read.identity());
             let (selected, selected_address, selected_kind) = read.written_read_parts();
             assert!(read.is_registered());
             assert!(selected.written_read_key() == version.written_read_key());

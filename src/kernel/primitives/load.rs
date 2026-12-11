@@ -93,6 +93,16 @@ impl Load {
     /// the point's read key and the cell; a later selection with the same
     /// key returns the load already interned, keeping its first point.
     pub(crate) fn at(point: ProgramPoint, cell: &Address) -> Self {
+        Self::interned(point, cell, true).expect("an inserting lookup returns a load")
+    }
+
+    /// The load [`Self::at`] interned for `cell` at `point`, if any. A lookup
+    /// only: it never creates a load.
+    pub(crate) fn existing(point: ProgramPoint, cell: &Address) -> Option<Self> {
+        Self::interned(point, cell, false)
+    }
+
+    fn interned(point: ProgramPoint, cell: &Address, insert: bool) -> Option<Self> {
         use std::hash::{Hash, Hasher};
         // An arena starts only with a verification session, which also
         // clears this interner, and a `Load` keys a legacy point by arena id
@@ -124,12 +134,13 @@ impl Load {
                     Some(known)
                         if known.node.point.read_key() == key && known.node.cell == *cell =>
                     {
-                        return known.clone();
+                        return Some(known.clone());
                     }
                     Some(_) => {
                         crate::instrumentation::record_deterministic_work(1);
                         slot = (slot + 1) % LOAD_ID_RANGE;
                     }
+                    None if !insert => return None,
                     None => {
                         assert!(
                             interner.len() < LOAD_INTERNER_CAPACITY,
@@ -147,7 +158,7 @@ impl Load {
                         crate::kernel::fact_stability::undo_when_shadow_ends(move || {
                             LOAD_INTERNER.with(|interner| interner.borrow_mut().remove(&slot));
                         });
-                        return load;
+                        return Some(load);
                     }
                 }
             }
@@ -435,6 +446,20 @@ impl std::fmt::Debug for LoadCell {
 /// `build_support/read_construction.rs` keeps it so.
 pub(crate) fn read_operands(point: ProgramPoint, address: Box<Address>) -> (ReadPoint, LoadCell) {
     let load = Load::at(point.clone(), &address);
+    operands_of(point, address, load)
+}
+
+/// [`read_operands`] of a read whose load is already interned
+/// ([`Load::existing`]); `None` creates nothing.
+pub(crate) fn existing_read_operands(
+    point: ProgramPoint,
+    address: Box<Address>,
+) -> Option<(ReadPoint, LoadCell)> {
+    let load = Load::existing(point.clone(), &address)?;
+    Some(operands_of(point, address, load))
+}
+
+fn operands_of(point: ProgramPoint, address: Box<Address>, load: Load) -> (ReadPoint, LoadCell) {
     (ReadPoint(point), LoadCell { load, address })
 }
 

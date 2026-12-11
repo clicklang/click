@@ -149,3 +149,34 @@ fn one_load_per_cell_regardless_of_exactness_or_type() {
         "{samples:?}"
     );
 }
+
+/// [`Load::existing`] is [`Load::at`]'s probe without the insert: finding an
+/// interned load and missing one cost the same however many loads of other
+/// cells the session holds, and a miss interns nothing.
+#[test]
+fn finding_an_existing_load_is_flat_and_a_miss_creates_nothing() {
+    let mut hits = Vec::new();
+    let mut misses = Vec::new();
+    for loads in [16u64, 256, 4096] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point().for_exact_read();
+        for index in 0..loads {
+            Load::at(point.clone(), &cell(index));
+        }
+        let before = interned_load_count();
+        let (hit, work) = crate::instrumentation::measure_deterministic_work(|| {
+            Load::existing(point.clone(), &cell(0))
+        });
+        assert_eq!(hit, Some(Load::at(point.clone(), &cell(0))));
+        hits.push(work);
+        let (miss, work) = crate::instrumentation::measure_deterministic_work(|| {
+            Load::existing(point.clone(), &cell(loads))
+        });
+        assert!(miss.is_none());
+        assert_eq!(interned_load_count(), before);
+        misses.push(work);
+    }
+    assert!(hits.iter().all(|&work| work == hits[0]), "{hits:?}");
+    assert!(misses.iter().all(|&work| work == misses[0]), "{misses:?}");
+}

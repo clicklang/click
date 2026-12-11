@@ -52,6 +52,31 @@ impl WrittenMachineRead {
         Self { point, cell, kind }
     }
 
+    /// The read a typed descriptor names, at its own point and address, when
+    /// its producer already interned its load. A lookup: it creates no load.
+    ///
+    /// The load's key is identical by construction: `Address` is a
+    /// `repr(transparent)` wrapper of `SharedAddress`, and
+    /// [`super::SharedAddress::written`] reinterprets this same handle, so
+    /// [`super::Load::at`] hashes and compares exactly what it would for the
+    /// native address. Do not replace the view with
+    /// [`super::SharedAddress::export`]: that allocates, and for an inline
+    /// block re-interns the block. An inline block whose export re-interns
+    /// it names no read here; its read keeps its written slot.
+    pub(in crate::kernel) fn from_descriptor(
+        point: &super::ProgramPoint,
+        address: &super::SharedAddress,
+        kind: super::LoadKind,
+    ) -> Option<Self> {
+        if !address.export_keeps_handle() {
+            return None;
+        }
+        let address = address.written().ok()?;
+        let (point, cell) =
+            super::existing_read_operands(point.clone(), Box::new(address.clone()))?;
+        Some(Self { point, cell, kind })
+    }
+
     pub(crate) fn from_word(value: OldMachineTerm) -> Result<Self, OldMachineTerm> {
         match value {
             OldMachineTerm::MemoryLoad(point, cell, kind) => Ok(Self { point, cell, kind }),

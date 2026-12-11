@@ -25,10 +25,8 @@ pub(super) fn transport_framed_index(
 
 /// A selected index read can be imported at either signed reading of its
 /// width without opening its written word.
-fn held_index_read(root: &KernelTerm) -> Option<&WrittenMachineRead> {
-    let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() else {
-        return None;
-    };
+fn held_index_read(root: &KernelTerm) -> Option<std::borrow::Cow<'_, WrittenMachineRead>> {
+    let read = root.owned_integer_read()?;
     let KernelType::Program(ty) = root.ty() else {
         return None;
     };
@@ -61,7 +59,7 @@ fn transport_framed_index_read(
         return Ok(None);
     };
     if let Some(read) = held_index_read(root) {
-        let transported = transport_framed_read(read, after, assumptions).ok_or(())?;
+        let transported = transport_framed_read(&read, after, assumptions).ok_or(())?;
         if transported.borrowed_identity() == read.borrowed_identity() {
             return Ok(Some(root.clone()));
         }

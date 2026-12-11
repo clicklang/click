@@ -1398,7 +1398,7 @@ fn canonical_slice_count_keeps_its_own_checked_read_after_registry_restore() {
 }
 
 #[test]
-fn exact_written_read_borrows_only_a_held_registration() {
+fn exact_written_read_names_only_a_registered_load() {
     let _session = VerificationSession::enter();
     let point = ExecutionState::new()
         .begin_function_entry_memory()
@@ -1410,20 +1410,27 @@ fn exact_written_read_borrows_only_a_held_registration() {
     let kind = LoadKind::Bits64;
     let bare = cell.scalar_operand(format, kind);
     let descriptor = StoredMachineTerm::from_root(bare.clone()).unwrap();
+    // No read has registered this cell's load: the descriptor owns no read,
+    // and asking creates none.
+    let loads = crate::kernel::interned_load_contents();
+    assert!(descriptor.exact_written_read().is_none());
+    assert_eq!(crate::kernel::interned_load_contents(), loads);
     let held = cell.written_read(kind);
     let owned = StoredMachineTerm::from_uint64_read(held.clone());
     let loads = crate::kernel::interned_load_contents();
     let exports = KernelTermExport::machine_export_count();
-    assert!(descriptor.exact_written_read().is_none());
     assert!(!bare.has_cached_machine_leaf());
     let (carrier, read) = owned.exact_written_read().expect("held load");
     assert_eq!(carrier, format);
     assert_eq!(read.identity(), held.identity());
     assert!(!owned.has_written_output());
+    // Once registered, the descriptor names that same load.
+    let (carrier, read) = descriptor.exact_written_read().expect("registered load");
+    assert_eq!(carrier, format);
+    assert_eq!(read.identity(), held.identity());
     assert_eq!(crate::kernel::interned_load_contents(), loads);
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     bare.machine_read_leaf().expect("compatibility leaf");
-    assert!(descriptor.exact_written_read().is_none());
 }
 
 #[test]

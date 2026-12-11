@@ -220,14 +220,46 @@ impl KernelTerm {
         }
     }
 
-    /// Borrow a producer's registered read without creating a compatibility word.
-    pub(in crate::kernel) fn held_written_machine_read(&self) -> Option<&WrittenMachineRead> {
-        if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = self.integer_read_form() {
+    /// The registered read this root owns, without creating a load or a
+    /// compatibility word: the read beside a `Slot` root, or, for an owned
+    /// UInt64 read interned as its typed descriptor, its read-site load.
+    ///
+    /// Ownership is a registered load at the descriptor's point and cell. The
+    /// descriptor and that read name one load by construction, so the lookup
+    /// finds it in O(1) and never creates one.
+    pub(in crate::kernel) fn owned_integer_read(
+        &self,
+    ) -> Option<std::borrow::Cow<'_, WrittenMachineRead>> {
+        match self.integer_read_form()? {
+            IntegerReadForm::Slot(read, _) => Some(std::borrow::Cow::Borrowed(read)),
+            IntegerReadForm::Descriptor {
+                point,
+                address,
+                kind,
+            } => {
+                let format = MachineIntegerType::UInt64;
+                if self.ty() != &KernelType::Program(format.program_type())
+                    || LoadKind::of_type(format.program_type()) != Some(kind)
+                {
+                    return None;
+                }
+                let read = WrittenMachineRead::from_descriptor(point, address, kind)?;
+                read.is_registered()
+                    .then_some(std::borrow::Cow::Owned(read))
+            }
+        }
+    }
+
+    /// A producer's registered read without creating a compatibility word.
+    pub(in crate::kernel) fn held_written_machine_read(
+        &self,
+    ) -> Option<std::borrow::Cow<'_, WrittenMachineRead>> {
+        if let Some(read) = self.owned_integer_read() {
             Some(read)
         } else {
             self.written_machine_slot()?
                 .written_machine_read()
-                .map(|(_, read)| read)
+                .map(|(_, read)| std::borrow::Cow::Borrowed(read))
         }
     }
 
