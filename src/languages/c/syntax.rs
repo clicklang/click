@@ -8993,11 +8993,30 @@ impl Parser {
         Ok(())
     }
 
-    /// Whether the `static` declaration at the cursor declares a function:
-    /// its first parenthesis outside an attribute directly follows the
-    /// declared name. `static int (*callback)(int);` declares an object, and
-    /// so does anything that reaches `=`, `[`, `;`, or `{` first.
+    /// A function typedef followed by a bare name declares a prototype.
+    /// A star instead declares a pointer object, handled by the type parser.
+    fn function_alias_prototype(&self, offset: usize) -> Option<&CallbackInterface> {
+        let Token::Ident(alias) = self.peek_n(offset)? else {
+            return None;
+        };
+        let CTypeAlias::Function(ty) = self.typedefs.get(alias)? else {
+            return None;
+        };
+        if !matches!(self.peek_n(offset + 1), Some(Token::Ident(_)))
+            || self.peek_n(offset + 2) != Some(&Token::Semicolon)
+        {
+            return None;
+        }
+        ty.function_pointer_signature.as_ref()
+    }
+
+    /// Apart from a function typedef, a static function declarator's first
+    /// parenthesis outside an attribute directly follows the declared name.
+    /// `static int (*callback)(int);` declares an object.
     fn static_function_declarator_ahead(&self) -> bool {
+        if self.function_alias_prototype(1).is_some() {
+            return true;
+        }
         let mut offset = 1;
         loop {
             match self.peek_n(offset) {
@@ -9985,14 +10004,10 @@ impl Parser {
             && self.peek_n(3) == Some(&Token::LBrace)
     }
 
-    fn parse_function_header(
+    fn parse_function_return_type(
         &mut self,
         internal_linkage: bool,
-    ) -> Result<CFunctionHeader, CSyntaxError> {
-        let declaration_line = self.positions[self.position].line;
-        self.parsing_function_header = true;
-        self.opaque_function_signature = false;
-        self.opaque_signature_types.clear();
+    ) -> Result<(InterfaceType, bool, Option<String>, Option<String>), CSyntaxError> {
         let parsed_return_type = if self.legacy_main_ahead(internal_linkage) {
             self.parse_named_type("int".to_string())?
         } else {
@@ -10043,12 +10058,44 @@ impl Parser {
         } else {
             parsed_return_type.interface_type
         };
+        Ok((
+            return_type,
+            parsed_return_type.pointee_constant,
+            return_struct_name,
+            return_pointer_struct_name,
+        ))
+    }
+
+    fn parse_function_header(
+        &mut self,
+        internal_linkage: bool,
+    ) -> Result<CFunctionHeader, CSyntaxError> {
+        let declaration_line = self.positions[self.position].line;
+        self.parsing_function_header = true;
+        self.opaque_function_signature = false;
+        self.opaque_signature_types.clear();
+        let prototype = self.function_alias_prototype(0).cloned();
+        let (return_type, return_pointee_constant, return_struct_name, return_pointer_struct_name) =
+            if let Some(signature) = &prototype {
+                self.position += 1;
+                // Callback signatures permit struct pointers but no by-value records.
+                (
+                    signature.return_type,
+                    signature.return_pointee_constant,
+                    None,
+                    signature.return_struct_name.clone(),
+                )
+            } else {
+                self.parse_function_return_type(internal_linkage)?
+            };
         if self.peek() == Some(&Token::LParen) {
             return Err(self.error_here("function-pointer declarations are not supported by Click"));
         }
         let name_position = self.here();
         let source_name = self.expect_ident("function name")?;
-        self.expect(Token::LParen)?;
+        if prototype.is_none() {
+            self.expect(Token::LParen)?;
+        }
         self.push_scope();
         let empty_parameter_list = self.peek() == Some(&Token::RParen);
         let local_function =
@@ -10059,14 +10106,36 @@ impl Parser {
         self.next_local_binding = 0;
         self.compound_literal_bindings.clear();
         let unnamed_before = self.unnamed_parameters;
-        let parameters = self.parse_parameters()?;
+        let parameters = if let Some(signature) = &prototype {
+            signature
+                .parameters
+                .iter()
+                .map(|parameter| {
+                    let mut imported = ImportedParameter::from_binding(
+                        parameter.interface_type,
+                        self.unnamed_parameter_binding(),
+                        parameter.struct_name.clone(),
+                    )
+                    .with_pointee_constant(parameter.pointee_constant);
+                    imported.pointee_struct_layout = parameter
+                        .struct_name
+                        .as_ref()
+                        .and_then(|name| self.structs.get(name).cloned());
+                    imported
+                })
+                .collect()
+        } else {
+            self.parse_parameters()?
+        };
         self.parsing_binding_parameters = false;
         let has_unnamed_parameter = self.unnamed_parameters != unnamed_before;
         let variadic = self.peek() == Some(&Token::Ellipsis);
         if variadic {
             self.position += 1;
         }
-        self.expect(Token::RParen)?;
+        if prototype.is_none() {
+            self.expect(Token::RParen)?;
+        }
         let name = if internal_linkage {
             FunctionName::translation_unit(local_function)
         } else {
@@ -10087,7 +10156,7 @@ impl Parser {
             opaque_signature_types: std::mem::take(&mut self.opaque_signature_types),
             opaque_attributes: false,
             return_type,
-            return_pointee_constant: parsed_return_type.pointee_constant,
+            return_pointee_constant,
             return_struct_name,
             return_pointer_struct_name,
             source_name,
@@ -10540,6 +10609,21 @@ impl Parser {
         Ok(())
     }
 
+    fn unnamed_parameter_binding(&mut self) -> BindingName {
+        self.unnamed_parameters += 1;
+        let binding = self.new_automatic_binding(None);
+        self.scopes
+            .last_mut()
+            .expect("parameter scope")
+            .push(ScopeBinding {
+                source_name: None,
+                kernel_name: binding.clone(),
+                shadowed: None,
+                previous_visible: None,
+            });
+        binding
+    }
+
     fn parse_parameters(&mut self) -> Result<Vec<ImportedParameter>, CSyntaxError> {
         let mut parameters = Vec::new();
         if self.peek() == Some(&Token::RParen) {
@@ -10614,18 +10698,7 @@ impl Parser {
             // An unnamed prototype parameter still has its own declaration
             // identity. Definitions must spell every parameter's source name.
             let kernel_name = if matches!(self.peek(), Some(Token::Comma | Token::RParen)) {
-                self.unnamed_parameters += 1;
-                let binding = self.new_automatic_binding(None);
-                self.scopes
-                    .last_mut()
-                    .expect("parameter scope")
-                    .push(ScopeBinding {
-                        source_name: None,
-                        kernel_name: binding.clone(),
-                        shadowed: None,
-                        previous_visible: None,
-                    });
-                binding
+                self.unnamed_parameter_binding()
             } else {
                 let name = self.expect_ident("parameter name")?;
 

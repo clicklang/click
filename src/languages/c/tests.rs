@@ -14394,6 +14394,33 @@ fn c_callback_typedefs_reject_signature_erasure_in_unmodeled_positions() {
 }
 
 #[test]
+fn function_typedef_prototypes_preserve_tags_and_qualifiers() {
+    let declarations = "
+        struct item;
+        struct other;
+        typedef const struct item *lookup(const struct item *);
+        extern lookup find;
+    ";
+    let definition = "const struct item *find(const struct item *p) { return p; }";
+    syntax::parse_functions(&format!("{declarations}{definition}"))
+        .expect("a function typedef declares an ordinary prototype");
+    for conflict in [
+        "const struct item *find(struct item *p);",
+        "const struct item *find(const struct other *p);",
+        "struct item *find(const struct item *p);",
+        "const struct other *find(const struct item *p);",
+        "const struct item *find(void);",
+    ] {
+        let error = syntax::parse_functions(&format!("{declarations}{conflict}{definition}"))
+            .expect_err("the declaration must agree with the typedef");
+        assert!(
+            error.message().contains("conflicting declarations"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn c_function_type_typedef_requires_an_explicit_pointer_to_a_prototype() {
     for (declaration, expected) in [
         (
