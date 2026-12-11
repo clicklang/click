@@ -2787,13 +2787,18 @@ pub(crate) fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Pr
 pub(crate) fn signed_shift_bound_mask_identity(goal: &Proposition) -> Option<Proposition> {
     use crate::kernel::machine_integer::comparison::structural_boolean_comparison_view;
     if let Some((left, right)) = integer_less_equal_sides(goal)
-        && let (IntegerTerm::Machine(lhs), IntegerTerm::Machine(rhs)) =
-            (left.as_ref(), right.as_ref())
-        && let (
-            MachineIntegerType::Int32 | MachineIntegerType::Int64,
-            unsigned @ (MachineIntegerType::UInt32 | MachineIntegerType::UInt64),
-        ) = (lhs.ty(), rhs.ty())
-        && lhs.ty().format().bits() == unsigned.format().bits()
+        && let IntegerTerm::Machine(rhs) = right.as_ref()
+        && let unsigned @ (MachineIntegerType::UInt32 | MachineIntegerType::UInt64) = rhs.ty()
+        && match left.as_ref() {
+            IntegerTerm::Machine(lhs) => {
+                matches!(
+                    lhs.ty(),
+                    MachineIntegerType::Int32 | MachineIntegerType::Int64
+                ) && lhs.ty().format().bits() == unsigned.format().bits()
+            }
+            IntegerTerm::Constant(_) => true,
+            _ => false,
+        }
     {
         return signed_shift_bound_mask_identity_view(unsigned, rhs.operand_view());
     }

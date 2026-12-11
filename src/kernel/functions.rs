@@ -10808,6 +10808,7 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
         // of the verified contract.
         let lowering_assumptions = ensure_assumptions
             .clone()
+            .without_written_statement_domains()
             .allow_symbolic_contract_loads()
             .defer_non_exact_loadability_obligations();
         let ensure_paths = if lowering == EnsureLowering::PopulationIdentityOnly {

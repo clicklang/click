@@ -8882,7 +8882,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
         let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {
             retained_states
                 .newest_point_holding_cell_integer(&value(6 * size))
-                .map(|(selector, _)| selector.clone())
+                .map(|(selector, _, _)| selector.clone())
         });
         assert_eq!(cell, Some(ProgramPointSelector::from(point(0))));
         assert!(

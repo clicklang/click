@@ -5545,7 +5545,11 @@ impl ResourceContext {
         include_views: bool,
     ) -> Option<&MemoryRange> {
         crate::instrumentation::record_deterministic_work(1);
-        let entries = self.storage.index.memory_by_base.get(base)?;
+        let entries = if include_views {
+            self.storage.index.memory_by_base.get(base)?
+        } else {
+            self.storage.index.owned_memory_by_base.get(base)?
+        };
         if entries.len() != 1 {
             return None;
         }

@@ -213,7 +213,6 @@ pub(crate) use eval::written_read_operand;
 pub(crate) use eval::{ScalarReadObservation, scalar_read_observation};
 pub(crate) use eval::{
     UndefinedBehaviorSite, locate_undefined_behavior, locate_undefined_behavior_in_condition,
-    statement_has_conditional_divisor,
 };
 pub(crate) use eval::{arithmetic_comparison_form, comparison_form};
 pub(crate) use eval::{canonical_form_of_load_at, canonical_read_at};
