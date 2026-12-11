@@ -2081,6 +2081,19 @@ is first given the default argument promotions (C11 6.5.2.2p6-7):
 | `unsigned int` | `UInt(uint32)` |
 | `long`, `long long` | `Long(int64)` |
 | `unsigned long`, `unsigned long long` | `ULong(uint64)` |
+| `char *`, `const char *`, plain character arrays and string literals | `CharPtr(uint8*)`, the address as a byte pointer |
+
+A character array decays to a pointer to its first element. The pointer
+keeps its address and offset. A `CharPtr` carries no permission to read or
+write its target. The contract must separately require the appropriate
+view or ownership. A null character pointer is still a `CharPtr`.
+A view of a named parameter can cover a pointer extracted from the list
+when the contract relates that pointer to the parameter and bounds its
+offset. A specification function call cannot itself serve as a resource
+argument.
+
+<!-- verified-example: mdtests/variadic_char_pointer_read.md -->
+<!-- verified-example: mdtests/variadic_pointer_needs_a_view.md -->
 
 The contract states what the function requires and ensures with ordinary
 Click functions over that list:
@@ -2094,6 +2107,7 @@ function first_int(args: List<VarArg>) -> int32 {
             VarArg::Int(value) => value,
             VarArg::UInt(value) => 0,
             VarArg::Long(value) => 0,
+            VarArg::CharPtr(p) => 0,
             VarArg::ULong(value) => 0,
         },
     }
@@ -2120,7 +2134,7 @@ The contract has `...args` exactly when C declares the function with
 `...`; either mismatch is refused
 (`mdtests/a_variadic_contract_without_variable_arguments_is_refused.md`,
 `mdtests/variable_arguments_on_a_fixed_arity_function_are_refused.md`). A
-variable argument of another type, such as a pointer or a `double`, is
+variable argument of another type, such as an `int *` or a `double`, is
 refused at the call's line
 (`mdtests/a_variable_argument_of_an_unmodeled_type_is_refused.md`).
 `printf` and `fprintf` have Click contracts over their variable arguments
@@ -3505,7 +3519,7 @@ These are not general C features yet:
   only target ABI size, alignment, and aggregate layout are recognized
 - variadic function definitions, their addresses, and variadic
   function-pointer signatures; only the body-less prototype is retained.
-  A call's variable arguments are modeled when each is an integer
+  A call's variable arguments may be integers or plain character pointers
   ([variadic calls](#variadic-calls))
 - volatile forms outside the sequential scalar model described above
 - const-qualified automatic struct objects, and broader qualifier

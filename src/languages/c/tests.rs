@@ -468,7 +468,7 @@ fn goto_slice_rejects_unknown_backward_duplicate_and_unsupported_targets() {
 fn imported_variadic_prototype_is_retained_and_refuses_an_unmodeled_variable_argument() {
     let prototype = "# 1 \"include/linux/report.h\" 1\nvoid report(const char *format, ...);\n# 1 \"lib/tu.c\" 2\n";
     let (source, map) = source_map::CSourceMap::decode(&format!(
-        "{prototype}int32 keep(int32 x) {{ return x; }}\n"
+        "{prototype}void keep(void) {{ report(\"x\", \"y\"); }}\n"
     ))
     .expect("line markers should decode");
     let unit = match syntax::parse_translation_unit_for_import(
@@ -484,7 +484,7 @@ fn imported_variadic_prototype_is_retained_and_refuses_an_unmodeled_variable_arg
     assert_eq!(unit.functions.len(), 1);
 
     let (source, map) = source_map::CSourceMap::decode(&format!(
-        "{prototype}void run(void) {{\n    report(\"x\", \"y\");\n}}\n"
+        "{prototype}void run(unsigned char *p) {{\n    report(\"x\", p);\n}}\n"
     ))
     .expect("line markers should decode");
     let error = match syntax::parse_translation_unit_for_import(
@@ -493,7 +493,7 @@ fn imported_variadic_prototype_is_retained_and_refuses_an_unmodeled_variable_arg
         &map,
         syntax::PromiseAttributes::Accept,
     ) {
-        Ok(_) => panic!("a string variable argument has no model"),
+        Ok(_) => panic!("unsigned char pointers are distinct from plain char pointers"),
         Err(error) => error,
     };
     let rendered = error.to_string();

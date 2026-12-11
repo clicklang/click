@@ -26,6 +26,7 @@ function first_int(args: List<VarArg>) -> int32 {
             VarArg::Int(value) => value,
             VarArg::UInt(value) => 0,
             VarArg::Long(value) => 0,
+            VarArg::CharPtr(p) => 0,
             VarArg::ULong(value) => 0,
         },
     }
@@ -38,6 +39,7 @@ function first_is_int(args: List<VarArg>) -> Bool {
             VarArg::Int(value) => true,
             VarArg::UInt(value) => false,
             VarArg::Long(value) => false,
+            VarArg::CharPtr(p) => false,
             VarArg::ULong(value) => false,
         },
     }

@@ -6848,6 +6848,17 @@ fn raise_constructor_field(
         }
         let expression =
             raise_constructor_pointer(pointer, parameter_binding, state, bound_variables)?;
+        // A byte pointer field can hold a plain char pointer converted
+        // from a signed-char target. Its source address alone loses the
+        // byte view when the constructor is read back.
+        if matches!(
+            field_type,
+            Some(crate::kernel::AlgebraicValueType::Program(
+                ProgramType::UInt8Pointer
+            ))
+        ) {
+            return synthesize_observation_operand(expression, ProgramType::UInt8Pointer);
+        }
         if let Some(crate::kernel::AlgebraicValueType::ObjectPointer(
             ProgramType::Int32Pointer,
             crate::kernel::effective_type::CAccessClass::Struct(record),
@@ -11206,7 +11217,10 @@ fn synthesize_cell_place(
     } else {
         value_type
     };
-    let address = if value_type == ProgramType::UInt8 {
+    // A direct pure call already names the pointer used by the typed
+    // load. A C byte-view cast would require a C object expression here.
+    let address = if value_type == ProgramType::UInt8 && !matches!(address, SyntaxTerm::Call { .. })
+    {
         // Static storage can be named by an aggregate declaration rather
         // than a scalar pointer. Take its byte view through `void *`.
         let address = if pointer.base.is_static_storage_block() {

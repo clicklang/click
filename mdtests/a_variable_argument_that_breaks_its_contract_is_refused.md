@@ -21,6 +21,7 @@ function first_is_int(args: List<VarArg>) -> Bool {
             VarArg::Int(value) => true,
             VarArg::UInt(value) => false,
             VarArg::Long(value) => false,
+            VarArg::CharPtr(p) => false,
             VarArg::ULong(value) => false,
         },
     }

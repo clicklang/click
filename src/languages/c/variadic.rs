@@ -27,7 +27,7 @@ pub(crate) const VARIABLE_ARGUMENT_TYPE: &str = "VarArg";
 pub(crate) const STDARG_MODULE: &str = "library/c/stdarg.click";
 
 /// The `VarArg` variant that holds an argument of each promoted type.
-const VARIANTS: [(&str, InterfaceType); 4] = [
+const VARIANTS: [(&str, InterfaceType); 5] = [
     ("Int", InterfaceType::Int32),
     ("UInt", InterfaceType::UInt32),
     (
@@ -38,6 +38,7 @@ const VARIANTS: [(&str, InterfaceType); 4] = [
         "ULong",
         InterfaceType::UInt64(crate::languages::c::syntax::LongRank::Long),
     ),
+    ("CharPtr", InterfaceType::UInt8Pointer),
 ];
 
 fn variable_argument_value_type() -> AlgebraicValueType {
