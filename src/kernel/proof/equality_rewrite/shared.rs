@@ -1079,6 +1079,16 @@ pub(super) fn rewrite<'a>(
                     Err(_) => term.clone(),
                 }
             }
+            // A call or Boolean conversion is rewritten by the shared walker,
+            // as its native leaf was, without exporting it. A refused
+            // occurrence stays as it was.
+            KernelTermNode::Call { .. } | KernelTermNode::BoolCast { .. } => {
+                let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from, to);
+                match rewrite.shared_machine_operand(term) {
+                    Some(value) if rewrite.refusal().is_none() => value,
+                    _ => term.clone(),
+                }
+            }
             KernelTermNode::MachineIf { arguments } => {
                 let guard = rewrite_guard(&arguments[0], from, to, &rewrite_leaf)?;
                 // A guard the rewrite changed selects its arm as lowering
