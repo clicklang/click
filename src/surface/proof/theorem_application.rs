@@ -1129,15 +1129,36 @@ pub(super) fn theorem_application_bindings(
     context: &TheoremApplicationContext<'_>,
     assumptions: &PureFactContext,
     spec_definitions: SpecDefinitions<'_>,
-) -> Result<
-    (
-        ProgramValueBindings,
-        ClickArrayRefs,
-        PersistentBinderMap<SpecAlgebraicExpression>,
-        PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    ),
-    String,
-> {
+) -> Result<TheoremArgumentBindings, String> {
+    theorem_argument_bindings(
+        theorem.name(),
+        &theorem.generic_pointer_parameters,
+        theorem.parameters().iter().zip(&application.arguments),
+        context,
+        assumptions,
+        spec_definitions,
+    )
+}
+
+/// A theorem's parameter values, its array-ref views, and its algebraic and
+/// Integer parameter values, as an application binds them.
+pub(super) type TheoremArgumentBindings = (
+    ProgramValueBindings,
+    ClickArrayRefs,
+    PersistentBinderMap<SpecAlgebraicExpression>,
+    PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+);
+
+/// Binds each listed theorem parameter to its argument's value at the
+/// application. Parameters left out of `arguments` are not bound.
+pub(super) fn theorem_argument_bindings<'p>(
+    theorem_name: &str,
+    generic_pointer_parameters: &BTreeSet<String>,
+    arguments: impl IntoIterator<Item = (&'p FunctionParameter, &'p SyntaxTerm)>,
+    context: &TheoremApplicationContext<'_>,
+    assumptions: &PureFactContext,
+    spec_definitions: SpecDefinitions<'_>,
+) -> Result<TheoremArgumentBindings, String> {
     let active_functions = BTreeSet::new();
     let mut values = ProgramValueBindings::new();
     let mut array_refs = BTreeMap::new();
@@ -1147,12 +1168,12 @@ pub(super) fn theorem_application_bindings(
     // resulting parameter bindings separately; otherwise an earlier callee
     // parameter can capture a later argument with the same spelling.
     let mut integer_values = PersistentBinderMap::default();
-    for (parameter, argument) in theorem.parameters().iter().zip(&application.arguments) {
+    for (parameter, argument) in arguments {
         if parameter.click_type() == &ClickType::Resource {
             if !matches!(argument, SyntaxTerm::Resource(_)) {
                 return Err(format!(
                     "theorem `{}` parameter `{}` expects Resource",
-                    theorem.name(),
+                    theorem_name,
                     parameter.name()
                 ));
             }
@@ -1161,7 +1182,7 @@ pub(super) fn theorem_application_bindings(
         if matches!(argument, SyntaxTerm::Resource(_)) {
             return Err(format!(
                 "theorem `{}` parameter `{}` does not accept Resource",
-                theorem.name(),
+                theorem_name,
                 parameter.name()
             ));
         }
@@ -1198,7 +1219,7 @@ pub(super) fn theorem_application_bindings(
             let ClickType::Algebraic(expected_type) = parameter.click_type() else {
                 return Err(format!(
                     "theorem `{}` parameter `{}` has unresolved type {}",
-                    theorem.name(),
+                    theorem_name,
                     parameter.name(),
                     validation::describe_click_type(parameter.click_type())
                 ));
@@ -1286,7 +1307,7 @@ pub(super) fn theorem_application_bindings(
             if !type_matches {
                 return Err(format!(
                     "theorem `{}` parameter `{}` expects algebraic type `{}`, got `{}`",
-                    theorem.name(),
+                    theorem_name,
                     parameter.name(),
                     expected_type.name,
                     value.algebraic_type.name
@@ -1382,7 +1403,7 @@ pub(super) fn theorem_application_bindings(
                 click_array_element_type(parameter_type).ok_or_else(|| {
                     format!(
                         "theorem `{}` parameter `{}` is not an array-ref parameter",
-                        theorem.name(),
+                        theorem_name,
                         parameter.name()
                     )
                 })?;
@@ -1392,7 +1413,7 @@ pub(super) fn theorem_application_bindings(
             ) {
                 return Err(format!(
                     "theorem `{}` parameter `{}` expects {:?} array elements, got {:?}",
-                    theorem.name(),
+                    theorem_name,
                     parameter.name(),
                     expected_element_type,
                     array_ref.element_type
@@ -1402,9 +1423,7 @@ pub(super) fn theorem_application_bindings(
             // original-object requirement. Its concrete body was checked with
             // declared-only pointer metadata, so binding grants no provenance.
             let value = if let Some(class) = parameter.pointer_object_class()
-                && !theorem
-                    .generic_pointer_parameters
-                    .contains(parameter.name())
+                && !generic_pointer_parameters.contains(parameter.name())
             {
                 let captured = evaluate_retained_theorem_argument(
                     argument,
@@ -1425,7 +1444,7 @@ pub(super) fn theorem_application_bindings(
                 });
                 refined.ok_or_else(|| format!(
                     "theorem `{}` parameter `{}` requires original object class `{class}` or null",
-                    theorem.name(),
+                    theorem_name,
                     parameter.name()
                 ))?
             } else {
@@ -1449,7 +1468,7 @@ pub(super) fn theorem_application_bindings(
                     crate::surface::diagnostics::value_naming_tables(context.values);
                 return Err(format!(
                     "theorem `{}` parameter `{}` expects {}, got `{}` of type `{}`",
-                    theorem.name(),
+                    theorem_name,
                     parameter.name(),
                     describe_interface_type(parameter_type),
                     crate::surface::diagnostics::describe_execution_value(
