@@ -25,7 +25,8 @@ void alias_frame(struct node *p, struct node *n, struct node *g) {
     requires g->left == p;
     ensures p->right == 0;
 } by {
-    step(); step(); step(); mark stored;
+    step(); step(); step();
+    let stored = statement(1).exit;
     step(); step();
     have separate(memory(n->left), memory(p->right)) by close();
     have separate(statement(2).footprint, at(stored, memory(p->right))) by close();

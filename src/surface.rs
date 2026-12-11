@@ -4081,9 +4081,8 @@ struct RecordedStates {
         >,
     >,
     version: std::sync::Arc<RecordedStateVersion>,
-    /// A temporary interface lowering scope reads marks from the common
-    /// tree without exposing its incidental program points.
-    interface_marks: Option<std::sync::Arc<RecordedInterfaceMarks>>,
+    /// The interface target shadows the common history while lowering the join.
+    interface_history: Option<std::sync::Arc<RecordedInterfaceHistory>>,
     /// The labels the proof gave loops on this path. A program point is
     /// recorded once, under its loop's first label when it has one and as
     /// `loop(N)` otherwise; a lookup by either spelling, or by another label
@@ -4426,7 +4425,7 @@ struct RecordedStateVersion {
     origin: std::sync::Arc<()>,
 }
 
-struct RecordedInterfaceMarks {
+struct RecordedInterfaceHistory {
     root: Option<std::sync::Arc<RecordedStateNode>>,
     call_result_snapshots: imbl::OrdMap<ProgramPointSelector, RecordedCallResults>,
 }
@@ -4447,7 +4446,7 @@ impl Default for RecordedStates {
                 history: None,
                 origin: std::sync::Arc::new(()),
             }),
-            interface_marks: None,
+            interface_history: None,
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
@@ -4898,7 +4897,7 @@ impl RecordedStates {
         Self::default()
     }
 
-    /// The abstract interface can read its target and shared proof marks.
+    /// The abstract interface can read its target and shared recorded states.
     /// Its target is only a lowering input. Publication at the continuation
     /// adds the checked successor to the ordinary indexes once.
     fn for_branch_interface(
@@ -4919,7 +4918,7 @@ impl RecordedStates {
                 history: None,
                 origin: std::sync::Arc::new(()),
             }),
-            interface_marks: Some(std::sync::Arc::new(RecordedInterfaceMarks {
+            interface_history: Some(std::sync::Arc::new(RecordedInterfaceHistory {
                 root: common.version.root.clone(),
                 call_result_snapshots: common.call_result_snapshots.clone(),
             })),
@@ -4927,7 +4926,7 @@ impl RecordedStates {
             source_layout: self.source_layout.clone(),
             loop_iterations: self.loop_iterations.clone(),
             loop_iteration_variables: self.loop_iteration_variables.clone(),
-            // Marks read from the common tree read their names from it too.
+            // Shared states retain their own binding scopes.
             scope_names: self.scope_names.clone(),
             scope_at: common.scope_at.clone(),
             ..Self::new()
@@ -5214,10 +5213,8 @@ impl RecordedStates {
     fn call_results_at(&self, selector: &ProgramPointSelector) -> Option<&RecordedCallResults> {
         crate::instrumentation::record_deterministic_work(1);
         let selector = self.recorded_spelling(selector.clone());
-        if matches!(selector, ProgramPointSelector::Mark(_))
-            && let Some(marks) = &self.interface_marks
-        {
-            return marks.call_result_snapshots.get(&selector);
+        if let Some(history) = self.interface_history_for(&selector) {
+            return history.call_result_snapshots.get(&selector);
         }
         self.call_result_snapshots.get(&selector)
     }
@@ -6522,13 +6519,19 @@ impl RecordedStates {
         }
     }
 
+    fn interface_history_for<K: RecordedStateKey + ?Sized>(
+        &self,
+        key: &K,
+    ) -> Option<&RecordedInterfaceHistory> {
+        let history = self.interface_history.as_deref()?;
+        let target = self.version.root.as_ref()?;
+        (!key.compare(&target.selector).is_eq()).then_some(history)
+    }
+
     fn get_exact<K: RecordedStateKey + ?Sized>(&self, key: &K) -> Option<&ExecutionState> {
-        let root = match &self.interface_marks {
-            Some(marks) if matches!(key.to_selector(), ProgramPointSelector::Mark(_)) => {
-                &marks.root
-            }
-            _ => &self.version.root,
-        };
+        let root = self
+            .interface_history_for(key)
+            .map_or(&self.version.root, |history| &history.root);
         let mut node = root.as_deref();
         while let Some(current) = node {
             match key.compare(&current.selector) {
@@ -7288,7 +7291,7 @@ impl RecordedStates {
     }
 
     fn marked_states(&self) -> impl Iterator<Item = (&ProgramPointSelector, &ExecutionState)> {
-        let root = match &self.interface_marks {
+        let root = match &self.interface_history {
             Some(marks) => &marks.root,
             None => &self.version.root,
         };

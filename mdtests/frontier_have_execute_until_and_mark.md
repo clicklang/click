@@ -1,9 +1,9 @@
-# frontier facts, statement states, and marks act at the current frontier
+# frontier facts, statement states, and point aliases work at the current frontier
 
 This checks the frontier proof shapes from the proof-workflow concept page:
 `have` before a loop sees the facts the preceding steps established,
 `step_until` pauses at a statement whose entry state a later `have`
-reads, and `mark` names the reached state for a later comparison.
+reads, and `let` names the entry point for a later comparison.
 
 ```c filename=fill_zero.c
 int32 fill_zero(int32 p[], int32 n) {
@@ -79,7 +79,7 @@ int32 bump_first(int32 p[]) {
     owns p[0..1];
     ensures p[0] == old(p[0]) + 1;
 } by {
-    mark before_write;
+    let before_write = statement(0).entry;
     step();
     have p[0] == at(before_write, p[0]) + 1 by close();
 }

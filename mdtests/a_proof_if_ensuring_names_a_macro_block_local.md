@@ -51,8 +51,6 @@ uint64 reduce(uint64 blk_size, uint32 divisor) {
         step();
     }
     have __base as uint64 != 0u64 by { deduce(1000u32 <= __base); }
-    mark div;
-    have at(div, __base) == divisor;
     have at(region(2).entry, __base) == divisor;
     step_until(function.exit);
     close();

@@ -1,8 +1,7 @@
-# An interface compares a current pointer read with a proof mark
+# An interface compares a current pointer read with a shared program point
 
-A mixed comparison is state-parametric on its current side. Treating any
-mention of a proof mark as wholly historical skipped the interface certificate
-and made the kernel reject the join after both arms had proved the fact.
+Both arms write `child->other`. The interface compares the current tag with
+its value before the split, when `child` was already bound.
 
 ```c filename=probe.c
 struct pair { struct pair *tag; int32 other; };
@@ -22,7 +21,7 @@ void put(struct pair *p, struct pair *q, int32 x) {
     ensures q->tag == old(q->tag);
 } by {
     step(); step();
-    mark before;
+    let before = statement(1).entry;
     branch ensuring {
         fact child->tag == at(before, child->tag);
     } {

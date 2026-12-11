@@ -373,9 +373,10 @@ and materializes omitted phase proofs at the loop keyword.
 
 **Form:** `mark name;`
 
-**Specialized.** Write it to name the current state so a later fact can refer to
-it with `at(name, ...)`. Give the current point a proof-local name without
-advancing C.
+**Specialized.** Save the current proof state for a later `at(name, ...)`
+without advancing C. For example, a mark between two `fold` tactics records
+which resources the proof held after the first fold. To name a source
+location, prefer a point alias such as `let before_write = statement(0).entry;`.
 
 **Accepts** a name not yet marked on the current path in a C function's
 execution script, including branch arms, loop `maintain` proofs, and the

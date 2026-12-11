@@ -167,17 +167,17 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 rewrite(color_bit(Color::Red), 0); close();
             }
             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == p by { close(); }
-            mark m0; step();
-            have *((&node->__rb_parent_color) as (int32 **)) == at(m0, *((&node->__rb_parent_color) as (int32 **))) by close();
+            step();
+            have *((&node->__rb_parent_color) as (int32 **)) == at(function.entry, *((&node->__rb_parent_color) as (int32 **))) by close();
             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == p by { close(); }
-            mark m1; step();
-            have *((&node->__rb_parent_color) as (int32 **)) == at(m1, *((&node->__rb_parent_color) as (int32 **))) by close();
+            step();
+            have *((&node->__rb_parent_color) as (int32 **)) == at(function.entry, *((&node->__rb_parent_color) as (int32 **))) by close();
             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == p by { close(); }
-            mark m2; step();
-            have *((&node->__rb_parent_color) as (int32 **)) == at(m2, *((&node->__rb_parent_color) as (int32 **))) by close();
+            step();
+            have *((&node->__rb_parent_color) as (int32 **)) == at(function.entry, *((&node->__rb_parent_color) as (int32 **))) by close();
             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == p by { close(); }
-            mark m3; step();
-            have *((&node->__rb_parent_color) as (int32 **)) == at(m3, *((&node->__rb_parent_color) as (int32 **))) by close();
+            step();
+            have *((&node->__rb_parent_color) as (int32 **)) == at(function.entry, *((&node->__rb_parent_color) as (int32 **))) by close();
             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == p by { close(); }
             let focus = fold(sized_at(node), { model: old(state.model), metadata: n_size, right: n_right, left: n_left });
             let state = fold(sized_mirrored_context_flip_at(node,root), { phase: SizedMirroredContextFlipPhase::Before(g, p, u), model: old(state.model), context: old(state.context), outer: old(state.outer), seed: old(state.seed), parent_value: old(state.parent_value), grand_value: old(state.grand_value), other: old(state.other), uncle: old(state.uncle), focus: focus, path: path });
@@ -359,33 +359,33 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                 rewrite(color_bit(Color::Red), 0); close();
                             }
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
-                            mark c0; step();
-                            have *((&x->__rb_parent_color) as (int32 **)) == at(c0, *((&x->__rb_parent_color) as (int32 **))) by close();
+                            step();
+                            have *((&x->__rb_parent_color) as (int32 **)) == at(iteration, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
-                            mark c1; step();
-                            have *((&x->__rb_parent_color) as (int32 **)) == at(c1, *((&x->__rb_parent_color) as (int32 **))) by close();
+                            step();
+                            have *((&x->__rb_parent_color) as (int32 **)) == at(iteration, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
-                            mark c2; step();
-                            have *((&x->__rb_parent_color) as (int32 **)) == at(c2, *((&x->__rb_parent_color) as (int32 **))) by close();
+                            step();
+                            have *((&x->__rb_parent_color) as (int32 **)) == at(iteration, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
-                            mark c3; step();
-                            have *((&x->__rb_parent_color) as (int32 **)) == at(c3, *((&x->__rb_parent_color) as (int32 **))) by close();
+                            step();
+                            have *((&x->__rb_parent_color) as (int32 **)) == at(iteration, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
-                            mark c4; step();
-                            have *((&x->__rb_parent_color) as (int32 **)) == at(c4, *((&x->__rb_parent_color) as (int32 **))) by close();
+                            step();
+                            have *((&x->__rb_parent_color) as (int32 **)) == at(iteration, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
-                            mark c5; step();
-                            have *((&x->__rb_parent_color) as (int32 **)) == at(c5, *((&x->__rb_parent_color) as (int32 **))) by close();
+                            step();
+                            have *((&x->__rb_parent_color) as (int32 **)) == at(iteration, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
                             have gparent == x by close();
                             step();
                             have *((&x->__rb_parent_color) as (int32 **)) == at(statement(1).statement(3).entry, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
-                            mark c7; step();
-                            have *((&x->__rb_parent_color) as (int32 **)) == at(c7, *((&x->__rb_parent_color) as (int32 **))) by close();
+                            step();
+                            have *((&x->__rb_parent_color) as (int32 **)) == at(iteration, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
-                            mark c8; step();
-                            have *((&x->__rb_parent_color) as (int32 **)) == at(c8, *((&x->__rb_parent_color) as (int32 **))) by close();
+                            step();
+                            have *((&x->__rb_parent_color) as (int32 **)) == at(iteration, *((&x->__rb_parent_color) as (int32 **))) by close();
                             have ((x->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(at(iteration,state.outer),0) by { close(); }
                             have tmp == z by { close(); }
                             have gparent == x by { close(); }
