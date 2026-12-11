@@ -2577,6 +2577,21 @@ pass
     }
 
     #[test]
+    fn a_signed_pointer_offset_converts_its_unsigned_operand_before_subtraction() {
+        let records = round_trip_records(
+            "promoted_pointer_offsets_expose_stable_bounds.md",
+            include_str!("../../../mdtests/promoted_pointer_offsets_expose_stable_bounds.md"),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[7].contains("0i64 - i as int64")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_rewritten_zero_index_keeps_the_parameter_address() {
         let records = round_trip_records(
             "unknown_pointer_formation_keeps_zero_offsets_one_past_and_full_aliases.md",
@@ -2591,6 +2606,40 @@ pass
             "{records:#?}"
         );
         assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_guarded_read_names_its_typed_null_return_value() {
+        let records = round_trip_records(
+            "an_omitted_proof_folds_the_resource_its_contract_produces.md",
+            include_str!(
+                "../../../mdtests/an_omitted_proof_folds_the_resource_its_contract_produces.md"
+            ),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[7].contains("load<int32>(at(function.exit, result))")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn an_address_comparison_keeps_the_stride_of_a_member_array() {
+        let records = round_trip_records(
+            "a_loop_walking_a_member_array_stays_in_it.md",
+            include_str!("../../../mdtests/a_loop_walking_a_member_array_stays_in_it.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[2] == "condition:AddressEqual"
+                    && row[6].contains("loop(0).head")
+                    && row[7].contains("r->arr[0]")
+            }),
+            "{records:#?}"
+        );
     }
 
     #[test]

@@ -6368,8 +6368,17 @@ fn synthesize_pointer_equality_proposition(
                         bound_variables,
                     );
                 }
+                let address = address.export().ok()?;
+                if let Some(member) = synthesize_member_array_element_address(
+                    &address,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                ) {
+                    return Some(member);
+                }
                 synthesize_surface_pointer_expression(
-                    &address.export().ok()?,
+                    &address,
                     parameter_binding,
                     state,
                     bound_variables,
@@ -10148,6 +10157,53 @@ fn synthesize_named_member_range_base(
         })
 }
 
+/// A one-dimensional array whose elements have scalar C place syntax.
+fn scalar_array_field_element_type(
+    field: &crate::languages::interface::RecordField,
+) -> Option<ProgramType> {
+    if field.array_shape().is_some_and(|shape| shape.len() > 1)
+        || field.struct_name().is_some()
+        || field.union_name().is_some()
+    {
+        return None;
+    }
+    field
+        .interface_type()
+        .to_kernel_type()
+        .array_element_type()
+        .filter(|ty| !ty.is_pointer() && !matches!(ty, ProgramType::Float32 | ProgramType::Float64))
+}
+
+fn scalar_array_member_place(
+    owner: &StructOwner,
+    name: &str,
+    field: &crate::languages::interface::RecordField,
+) -> (ProgramExpression, SyntaxTerm) {
+    let lowered = ProgramExpression::TypedLoad {
+        pointer: Box::new(ProgramExpression::Subobject {
+            pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
+                owner.base.clone(),
+                field.offset(),
+            )),
+            width: field.byte_width(),
+        }),
+        value_type: field.interface_type().to_kernel_type(),
+        volatile: false,
+        pointee_constant: field.pointee_is_constant(),
+        access_class: None,
+        source: Default::default(),
+    };
+    let surface = SyntaxTerm::Field {
+        pointee_struct: None,
+        base: Box::new(program_operand(owner.base.clone())),
+        field: name.to_owned(),
+        field_type: Some(field.interface_type()),
+        lowered: lowered.clone(),
+        offset_bytes: field.offset(),
+    };
+    (lowered, surface)
+}
+
 /// A range over a scalar array member of a struct the call names, `p->data[a..b]`
 /// or the one element `p->data[j]`, spelled from the range's member carrier:
 /// the object it was selected within is a struct owner's pointee, and the
@@ -10178,50 +10234,14 @@ fn synthesize_member_array_range(
             continue;
         };
         let Some((name, field, index)) = owner.layout.fields().iter().find_map(|(name, field)| {
-            if field.array_shape().is_some_and(|shape| shape.len() > 1)
-                || field.struct_name().is_some()
-                || field.union_name().is_some()
-            {
-                return None;
-            }
-            // A scalar element, as the parser's indexed scalar field
-            // takes it: no pointer or floating-point arrays.
-            let element_type = field
-                .interface_type()
-                .to_kernel_type()
-                .array_element_type()
-                .filter(|element| {
-                    !element.is_pointer()
-                        && !matches!(element, ProgramType::Float32 | ProgramType::Float64)
-                })?;
+            let element_type = scalar_array_field_element_type(field)?;
             let from = offset.checked_sub(field.offset_bytes())?;
             (element_type.byte_width() == width && from < field.byte_width() && from % width == 0)
                 .then(|| (name, field, from / width))
         }) else {
             continue;
         };
-        let member = ProgramExpression::TypedLoad {
-            pointer: Box::new(ProgramExpression::Subobject {
-                pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
-                    owner.base.clone(),
-                    field.offset(),
-                )),
-                width: field.byte_width(),
-            }),
-            value_type: field.interface_type().to_kernel_type(),
-            volatile: false,
-            pointee_constant: field.pointee_is_constant(),
-            access_class: None,
-            source: Default::default(),
-        };
-        let member_surface = SyntaxTerm::Field {
-            pointee_struct: None,
-            base: Box::new(program_operand(owner.base.clone())),
-            field: name.clone(),
-            field_type: Some(field.interface_type()),
-            lowered: member.clone(),
-            offset_bytes: field.offset(),
-        };
+        let (member, member_surface) = scalar_array_member_place(&owner, name, field);
         let (start, end) = range.bound_terms();
         if index == 0 {
             let start_surface =
@@ -10266,6 +10286,58 @@ fn synthesize_member_array_range(
                 end: SyntaxTerm::ProgramExpression(one),
             },
         }));
+    }
+    None
+}
+
+/// Name an offset in a scalar array member at the member's element stride.
+fn synthesize_member_array_element_address(
+    address: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    if address.base != AddressBase::ExternalArgument {
+        return None;
+    }
+    let OffsetView::Add(base, offset) = address.offset.view() else {
+        return None;
+    };
+    let (index, width) = match offset.view() {
+        OffsetView::Int32Scaled { index, byte_width }
+        | OffsetView::Int64Scaled {
+            index, byte_width, ..
+        } => (index, byte_width),
+        _ => return None,
+    };
+    let member_base = address.with_offset(base.clone());
+    for owner in range_struct_owners(parameter_binding, state) {
+        let mut members = owner.layout.fields().iter().filter(|(_, field)| {
+            scalar_array_field_element_type(field)
+                .is_some_and(|ty| i64::from(ty.byte_width()) == width)
+                && owner.pointer.address().offset_by_layout(field.offset()) == member_base
+        });
+        let (Some((name, field)), None) = (members.next(), members.next()) else {
+            continue;
+        };
+        let (_, member) = scalar_array_member_place(&owner, name, field);
+        let first = SyntaxTerm::Index(
+            Box::new(member),
+            Box::new(program_operand(ProgramExpression::value(int32(0)))),
+        );
+        let first = SyntaxTerm::CUnary {
+            operand: Box::new(first),
+            op: CUnaryOp::AddressOf { member: None },
+        };
+        return Some(SyntaxTerm::Add(
+            Box::new(first),
+            Box::new(pointer_indices::raise(
+                index.operand_view(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?),
+        ));
     }
     None
 }
@@ -10821,6 +10893,9 @@ fn synthesize_cell_place(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<(SyntaxTerm, ProgramType)> {
+    if let Some(read) = synthesize_null_result_read(pointer, value_type) {
+        return Some((read, value_type));
+    }
     let untyped = value_type == ProgramType::Pointer;
     let spelled = |expression: SyntaxTerm| {
         let ty = spelled_load_type(&expression).unwrap_or(value_type);
@@ -12187,6 +12262,11 @@ fn synthesize_surface_bitvector_unaudited(
                     parameter_binding,
                     bound_variables,
                 );
+            }
+            if let Some(value_type) = kind.scalar_read_type()
+                && let Some(read) = synthesize_null_result_read(kernel_pointer, value_type)
+            {
+                return Some(read);
             }
             // Address-only names are valid only after selecting this read's
             // epoch. A qualified object or owned field names current memory
@@ -13555,6 +13635,16 @@ fn synthesize_memory_load(operand: SyntaxTerm, value_type: ProgramType) -> Synta
         volatile: false,
         pointee_constant: false,
     }
+}
+
+/// A guarded claim can retain a logical read through its null return value.
+/// The return's name supplies the pointer type needed by the load.
+fn synthesize_null_result_read(pointer: &Address, value_type: ProgramType) -> Option<SyntaxTerm> {
+    if pointer != &Address::null() {
+        return None;
+    }
+    let address = function_result_pointer_name(|result| result.address() == pointer)?;
+    Some(synthesize_memory_load(address, value_type))
 }
 
 fn typed_load_expression(pointer: ProgramExpression, value_type: ProgramType) -> ProgramExpression {
