@@ -1637,6 +1637,41 @@ pass
         );
     }
 
+    /// A volatile read of an unchanged parameter returns the parameter's own
+    /// value. That value is minted at function entry, so it raises by the
+    /// parameter's name rather than by the read event that observed it.
+    #[test]
+    fn a_parameter_value_read_by_a_volatile_access_raises_by_its_parameter() {
+        let name = "volatile_read_event_results.md";
+        let fixture = crate::cli::parse_mdtest(
+            std::path::Path::new(name),
+            include_str!("../../../mdtests/volatile_read_event_results.md"),
+        )
+        .unwrap();
+        let sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>();
+        let lines = capture(|| {
+            let _ = crate::surface::verify_c_sources(
+                fixture.click_source.as_deref().unwrap(),
+                &sources,
+            );
+        });
+        let rows = lines
+            .iter()
+            .map(|line| line.trim_end_matches('\n').split('\t').collect::<Vec<_>>())
+            .filter(|fields| fields[6] == "value == value")
+            .collect::<Vec<_>>();
+        assert!(!rows.is_empty(), "{lines:#?}");
+        assert!(
+            rows.iter()
+                .all(|fields| fields[0] == "same" && fields[7] == "value == value"),
+            "{rows:#?}"
+        );
+    }
+
     /// A raised form that does not lower records the lowering error as its
     /// reason.
     #[test]
