@@ -735,7 +735,6 @@ fn store_values_proven_equal(
 
 #[test]
 fn matching_signed_store_values_borrow_the_read_across_carriers() {
-    use crate::kernel::primitives::WrittenWordSlot;
     use crate::kernel::{ExecutionValue, KernelMemoryRead, KernelTerm, StoredMemoryValue};
 
     let _session = crate::kernel::VerificationSession::enter();

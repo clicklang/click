@@ -120,9 +120,9 @@ impl Elaborator<'_> {
     /// lowered in: its connectives, and each construct under them by
     /// `elaborate_leaf`. Connectives do not change the context, so each
     /// construct is elaborated in the context lowering would use for it.
-    pub(super) fn elaborate_proposition<'s>(
+    pub(super) fn elaborate_proposition(
         &self,
-        proposition: &'s SyntaxProposition,
+        proposition: &SyntaxProposition,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceProposition {
         crate::surface::elaborate_connectives(proposition, &mut |leaf| {
@@ -135,9 +135,9 @@ impl Elaborator<'_> {
     /// where the binder is in scope, and each other construct with its
     /// operands typed. One elaboration refuses becomes `Refused` with the
     /// reason, which lowering reports where it reaches the construct.
-    fn elaborate_leaf<'s>(
+    fn elaborate_leaf(
         &self,
-        leaf: &'s SyntaxProposition,
+        leaf: &SyntaxProposition,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceProposition {
         let unelaborated = |form: &str| SurfaceProposition::Refused {

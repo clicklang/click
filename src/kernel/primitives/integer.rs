@@ -1719,7 +1719,7 @@ impl SharedMachineIntegerTerm {
         }
         let key = MachineIntegerKey {
             ty,
-            source: MachineIntegerSourceKey::shared(ty, &root),
+            source: MachineIntegerSourceKey::shared(ty, root),
         };
         Some(Self::find_existing(&key))
     }

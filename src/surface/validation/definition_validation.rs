@@ -467,7 +467,21 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                     &BinderSet::new(),
                     &click_function_types,
                     &context,
-                )?;
+                )
+                .map_err(|error| {
+                    if function.is_external() && function.signature().has_abstract_types() {
+                        let name = function.signature().name();
+                        error
+                            .with_context(
+                                crate::surface::verification::generic_interface_abstract_type_context(
+                                    name,
+                                ),
+                            )
+                            .at_declaration(name)
+                    } else {
+                        error
+                    }
+                })?;
             } else if let Requirement::Resource(resource) = requirement {
                 validate_resource_clause(
                     resource,
@@ -524,7 +538,21 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                         &BinderSet::new(),
                         &click_function_types,
                         &context,
-                    )?;
+                    )
+                    .map_err(|error| {
+                        if function.is_external() && function.signature().has_abstract_types() {
+                            let name = function.signature().name();
+                            error
+                                .with_context(
+                                    crate::surface::verification::generic_interface_abstract_type_context(
+                                        name,
+                                    ),
+                                )
+                                .at_declaration(name)
+                        } else {
+                            error
+                        }
+                    })?;
                 }
                 Ensure::Resource(resource) => {
                     let context = format!("ensures clause in `{}`", function.signature().name());

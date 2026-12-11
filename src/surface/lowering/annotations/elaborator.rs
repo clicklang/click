@@ -1732,9 +1732,9 @@ impl Elaborator<'_> {
     /// Elaborate a whole clause: its connectives and each construct under
     /// them, a binder form's body where the binder has its declared type,
     /// or a range item the type its endpoints give it.
-    pub(super) fn elaborate_clause<'s>(
+    pub(super) fn elaborate_clause(
         &self,
-        proposition: &'s SyntaxProposition,
+        proposition: &SyntaxProposition,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceProposition {
         self.elaborate_proposition(proposition, typing)
@@ -1743,9 +1743,9 @@ impl Elaborator<'_> {
     /// The Surface form of a binder form, with its body elaborated by
     /// `elaborate_clause` where the binder is in scope; `None` for any
     /// other construct.
-    pub(super) fn elaborate_binder<'s>(
+    pub(super) fn elaborate_binder(
         &self,
-        syntax: &'s SyntaxProposition,
+        syntax: &SyntaxProposition,
         typing: &TypingEnvironment<'_>,
     ) -> Option<SurfaceProposition> {
         use crate::surface::typed_surface::Quantifier;
@@ -1825,9 +1825,9 @@ impl Elaborator<'_> {
 
     /// A function contract clause's Surface, elaborated once before it is
     /// lowered, and the type-inference failure the elaboration recorded.
-    pub(super) fn elaborate_contract_clause<'s>(
+    pub(super) fn elaborate_contract_clause(
         &self,
-        proposition: &'s SyntaxProposition,
+        proposition: &SyntaxProposition,
         context: &SpecElaborationContext,
     ) -> (SurfaceProposition, Option<String>) {
         let scope = super::declared_scope::DeclaredScope::of_context(
@@ -1857,8 +1857,8 @@ pub(in crate::surface) struct ElaboratedProofClause {
 /// each position, and for a function made from a signature the locals it
 /// binds by spelling, none for a bare signature.
 #[allow(clippy::too_many_arguments)]
-pub(in crate::surface) fn elaborate_proof_clause<'s>(
-    proposition: &'s SyntaxProposition,
+pub(in crate::surface) fn elaborate_proof_clause(
+    proposition: &SyntaxProposition,
     function: &crate::languages::interface::ImportedFunction,
     scope: Option<&syntax::CSourceBindings>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,

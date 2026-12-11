@@ -5555,6 +5555,14 @@ pub(in crate::surface) fn external_c_function_with_layouts(
 
 /// An instance block's head for the generic interface `name`'s trait, at
 /// `i32`: `crate_name::Scale<i32>`.
+pub(in crate::surface) fn generic_interface_abstract_type_context(name: &str) -> String {
+    format!(
+        "the generic interface `{}` does not mean something at every type: a value of an abstract type has `==` and `!=` only, so a clause that needs more belongs in an instance's block, such as `trait {}`",
+        crate::languages::rust::names::rust_display_name(name).unwrap_or_else(|| name.to_string()),
+        generic_instance_example(name),
+    )
+}
+
 fn generic_instance_example(name: &str) -> String {
     let display =
         crate::languages::rust::names::rust_display_name(name).unwrap_or_else(|| name.to_string());
@@ -5713,12 +5721,9 @@ pub(in crate::surface) fn build_function_environment(
             &crate::kernel::PureFactContext::new(),
         )
         .map_err(|reason| {
-            ClickError::new(reason).with_context(format!(
-                "the generic interface `{}` does not mean something at every type: a value of an abstract type has `==` and `!=` only, so a clause that needs more belongs in an instance's block, such as `trait {}`",
-                crate::languages::rust::names::rust_display_name(name).unwrap_or_else(|| name.to_string()),
-                generic_instance_example(name),
-            ))
-            .at_declaration(name)
+            ClickError::new(reason)
+                .with_context(generic_interface_abstract_type_context(name))
+                .at_declaration(name)
         })?;
     }
     for (source_path, function) in parsed_sources.values() {

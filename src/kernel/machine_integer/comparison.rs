@@ -43,11 +43,8 @@ pub(crate) fn structural_machine_comparison_view(
 ) -> Option<StructuralComparisonView<'_>> {
     let (format, relation, operands) = condition.comparison()?;
     let [left, right] = operands.map(|operand| {
-        match operand {
-            crate::kernel::MachineOperandView::Old(value) => {
-                return Some(ComparisonOperand::Written(value));
-            }
-            _ => {}
+        if let crate::kernel::MachineOperandView::Old(value) = operand {
+            return Some(ComparisonOperand::Written(value));
         }
         operand
             .try_retain(format)
@@ -3181,9 +3178,7 @@ mod stored_spelling_tests {
 #[cfg(test)]
 mod scalar_atom_comparison_tests {
     use super::*;
-    use crate::kernel::{
-        KernelTermExport, KernelTermImport, KernelType, Variable, VerificationSession,
-    };
+    use crate::kernel::{KernelTermExport, KernelType, Variable, VerificationSession};
 
     /// A typed variable and literal build the comparison their written words
     /// build, at every 32- and 64-bit format, without exporting a word.

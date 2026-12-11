@@ -226,11 +226,11 @@ impl<'a> Proof<'a> {
     /// A proof clause about the focused returned outcome `view`, elaborated
     /// in the parameter scope: once the function has returned, its locals
     /// have left scope.
-    fn elaborate_outcome_clause<'s>(
+    fn elaborate_outcome_clause(
         &self,
         context: &ExecutionProofContext<'_>,
         view: &FixedStateOperationView<'_>,
-        surface: &'s SyntaxProposition,
+        surface: &SyntaxProposition,
         algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
         local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     ) -> crate::surface::lowering::ElaboratedProofClause {
@@ -250,10 +250,10 @@ impl<'a> Proof<'a> {
 
     /// A proof clause of the fixed-state proof `context`, elaborated where
     /// its clauses are written, when the front end records that.
-    fn elaborate_fixed_state_clause<'s>(
+    fn elaborate_fixed_state_clause(
         &self,
         context: &FixedStateProofContext<'_>,
-        surface: &'s SyntaxProposition,
+        surface: &SyntaxProposition,
         algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
         local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     ) -> Option<crate::surface::lowering::ElaboratedProofClause> {
@@ -279,11 +279,11 @@ impl<'a> Proof<'a> {
     /// declarations there: the C names in scope at that statement, or past
     /// the last statement the body's end scope (`design/typed-surface.md`).
     #[allow(clippy::too_many_arguments)]
-    fn elaborate_clause_at_frontier<'s>(
+    fn elaborate_clause_at_frontier(
         &self,
         context: &ExecutionProofContext<'_>,
         next_statement_index: usize,
-        surface: &'s SyntaxProposition,
+        surface: &SyntaxProposition,
         algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
         local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
         result_in_scope: bool,
