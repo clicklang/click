@@ -4919,6 +4919,23 @@ int32 keep(int32* p) {
     }
 
     #[test]
+    fn a_member_array_step_round_trips_after_its_index() {
+        let records = round_trip_records(
+            "a_loop_walking_a_member_array_stays_in_it.md",
+            include_str!("../../../mdtests/a_loop_walking_a_member_array_stays_in_it.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[2] == "condition:AddressEqual"
+                    && row[7].contains("&(r->arr[0]) + at(loop(0).head, i) + 1")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_loaded_pointer_keeps_its_unsigned_index_read() {
         let rows = round_trip_records(
             "a_field_pointer_plus_offset_indexes_as_a_pointer.md",
