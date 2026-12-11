@@ -2495,7 +2495,7 @@ pass
     }
 
     #[test]
-    fn a_signed_conditional_keeps_its_unsigned_neighbors_conversion() {
+    fn signed_wide_comparisons_keep_unsigned_operand_conversions() {
         let records = round_trip_records(
             "conditional_signedness_casts.md",
             include_str!("../../../mdtests/conditional_signedness_casts.md"),
@@ -2503,6 +2503,7 @@ pass
         for spelling in [
             "(if flag == true { x } else { 3i64 }) == (w as int64)",
             "(if flag == true { (w as int64) } else { 3i64 }) == (w as int64)",
+            "(w as int64) < y",
         ] {
             assert!(
                 records

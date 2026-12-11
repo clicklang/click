@@ -5331,6 +5331,19 @@ fn synthesize_surface_atomic_proposition(
             }
         }
     }
+    if format == MachineIntegerType::Int64 && relation != CompareRelation::Equal && !observed.get()
+    {
+        // A 64-bit word can be named by an unsigned binding even when the
+        // retained order interprets it as signed.
+        for expression in [&mut surface_left, &mut surface_right] {
+            if spelled_declared_type(expression, parameter_binding, state)
+                == Some(ProgramType::UInt64)
+            {
+                *expression =
+                    synthesize_observation_operand(expression.clone(), ProgramType::Int64)?;
+            }
+        }
+    }
     // A comparison with an arithmetic operand reads as exact Integer
     // arithmetic of its observations (`docs/reference/language/index.md`). A 64-bit
     // comparison raised without observation keeps its C meaning written with
