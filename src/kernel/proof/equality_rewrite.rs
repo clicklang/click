@@ -10,10 +10,29 @@ fn written_leaf_rewrite<'a>(
     from: MachineOperandView<'a>,
     to: MachineOperandView<'a>,
 ) -> impl Fn(&OldMachineTerm) -> OldMachineTerm + 'a {
+    written_leaf_rewrite_for(from, to, false)
+}
+
+/// [`written_leaf_rewrite`] for a goal's 64-bit equality, where a
+/// recovered `uint32` widening of an `int32` replacement writes the
+/// replacement's conversion, as the native goal rewrite does. A shared
+/// replacement knows its type; its written form may not.
+fn written_leaf_rewrite_for<'a>(
+    from: MachineOperandView<'a>,
+    to: MachineOperandView<'a>,
+    wide_equality: bool,
+) -> impl Fn(&OldMachineTerm) -> OldMachineTerm + 'a {
     let written = std::cell::LazyCell::new(move || {
         [from, to].map(MachineOperandView::written_predicate_operand)
     });
-    move |leaf| rewrite_term(leaf, &written[0], &written[1])
+    let to_format = match to {
+        MachineOperandView::Shared(root) if wide_equality => match root.ty() {
+            KernelType::Program(program) => MachineIntegerType::from_program_type(*program),
+            _ => None,
+        },
+        _ => None,
+    };
+    move |leaf| rewrite_term_as(leaf, &written[0], &written[1], to_format)
 }
 
 fn rewrite_retained_word64<const SIGNED: bool>(
@@ -168,19 +187,16 @@ fn rebuild_goal_machine_comparison(
     rebuilt
 }
 
-/// [`rebuild_goal_machine_comparison`] for a goal comparison whose operands
-/// are both retained: the shared walker substitutes each operand in place,
-/// with the same literal peel, closed-word fold and lowering decision.
-/// Admission is the comparison's shape; 64-bit equality stays native, where
-/// the native decision reads its word encoding.
+/// [`rebuild_goal_machine_comparison`] for a goal comparison: the shared
+/// walker substitutes each operand in place, with the same literal peel,
+/// closed-word fold and lowering decision. A stored old-tree operand enters
+/// through its written import. Admission is the comparison's shape; an
+/// algebraic match operand keeps its native rewrite.
 fn shared_goal_machine_comparison(
     condition: &StoredConditionTerm,
     [from, to]: [MachineOperandView<'_>; 2],
 ) -> Option<Result<StoredConditionTerm, AtomicRewriteRefusal>> {
     let (format, relation, operands) = condition.producer_view().comparison()?;
-    if format.format().bits() == 64 && relation == CompareRelation::Equal {
-        return None;
-    }
     // A stored old-tree operand enters the shared walker through its
     // written import. An algebraic match keeps its native rewrite.
     if operands.iter().any(|operand| {
@@ -198,7 +214,11 @@ fn shared_goal_machine_comparison(
         }
     });
     let (left, right) = (left.as_ref(), right.as_ref());
-    let leaf = written_leaf_rewrite(from, to);
+    let leaf = written_leaf_rewrite_for(
+        from,
+        to,
+        format.format().bits() == 64 && relation == CompareRelation::Equal,
+    );
     let (Some(mut new_left), Some(mut new_right)) = (
         shared::rewrite(left, from, to, &leaf),
         shared::rewrite(right, from, to, &leaf),
@@ -1479,6 +1499,19 @@ fn rewrite_term(
     from: &OldMachineTerm,
     to: &OldMachineTerm,
 ) -> OldMachineTerm {
+    rewrite_term_as(term, from, to, None)
+}
+
+/// [`rewrite_term`] with the replacement's program type when its caller
+/// knows it. A bare written variable does not carry its type, and the
+/// literal widening recovery below needs it to write the conversion its
+/// recovered widening implies.
+fn rewrite_term_as(
+    term: &OldMachineTerm,
+    from: &OldMachineTerm,
+    to: &OldMachineTerm,
+    to_format: Option<MachineIntegerType>,
+) -> OldMachineTerm {
     // Matching compares each subterm's canonical form with the source's;
     // the scope lets a subterm reuse the form its parent's comparison built.
     let _scope = crate::kernel::memory_history::CanonicalFormScope::enter();
@@ -1540,17 +1573,34 @@ fn rewrite_term(
                 },
                 _ => MachineOperandView::from(to).word_argument().0,
             };
-            if let Some((_, cast)) = casts
+            if let Some((source, cast)) = casts
                 .iter()
                 .filter(|(_, cast)| cast(from.clone()) == *term)
                 .min_by_key(|(source, _)| Some(*source) != replacement_format)
             {
+                // A bare written `int32` word under a recovered `uint32`
+                // widening is converted to `uint32` first, as written.
+                if to_format == Some(T::Int32)
+                    && *source == T::UInt32
+                    && to.sign_cast32_operand().is_none()
+                    && to.written_literal_bits().is_none()
+                {
+                    return cast(OldMachineTerm::Cast {
+                        spelling: MachineCastSpelling::Generic,
+                        from: T::Int32,
+                        to: T::UInt32,
+                        value: Box::new(to.clone()),
+                    });
+                }
                 return cast(to.clone());
             }
         }
     }
     let binary = |left: &OldMachineTerm, right: &OldMachineTerm| {
-        (rewrite_term(left, from, to), rewrite_term(right, from, to))
+        (
+            rewrite_term_as(left, from, to, to_format),
+            rewrite_term_as(right, from, to, to_format),
+        )
     };
     // Substituting a constant can leave a two-constant operation
     // (`0 + 1` after `rewrite(len, 0)` in a `len + 1` goal). It folds
@@ -1558,44 +1608,46 @@ fn rewrite_term(
     // back to itself; the fold reads only the two literals.
     match term {
         OldMachineTerm::SharedLeaf(_) => term.clone(),
-        binary_term!(Int32, Multiply, left, right) => {
-            OldMachineTerm::multiply(rewrite_term(left, from, to), rewrite_term(right, from, to))
-        }
-        binary_term!(Int32, BitwiseAnd, left, right) => {
-            OldMachineTerm::bitwise_and(rewrite_term(left, from, to), rewrite_term(right, from, to))
-        }
+        binary_term!(Int32, Multiply, left, right) => OldMachineTerm::multiply(
+            rewrite_term_as(left, from, to, to_format),
+            rewrite_term_as(right, from, to, to_format),
+        ),
+        binary_term!(Int32, BitwiseAnd, left, right) => OldMachineTerm::bitwise_and(
+            rewrite_term_as(left, from, to, to_format),
+            rewrite_term_as(right, from, to, to_format),
+        ),
         binary_term!(Int32, ShiftLeft, left, right) => {
             // The term denotes the shifted bits; signed C overflow is
             // checked separately during expression evaluation. Preserve
             // unsigned high-bit results when substitution makes both
             // operands constant.
             OldMachineTerm::unsigned_shift_left(
-                rewrite_term(left, from, to),
-                rewrite_term(right, from, to),
+                rewrite_term_as(left, from, to, to_format),
+                rewrite_term_as(right, from, to, to_format),
             )
         }
         // The same at `uint32`, whose operators and constants keep their
         // format.
         binary_term!(UInt32, Multiply, left, right) => OldMachineTerm::multiply_at(
             MachineIntegerType::UInt32,
-            rewrite_term(left, from, to),
-            rewrite_term(right, from, to),
+            rewrite_term_as(left, from, to, to_format),
+            rewrite_term_as(right, from, to, to_format),
         ),
         binary_term!(UInt32, BitwiseAnd, left, right) => OldMachineTerm::bitwise_and_at(
             MachineIntegerType::UInt32,
-            rewrite_term(left, from, to),
-            rewrite_term(right, from, to),
+            rewrite_term_as(left, from, to, to_format),
+            rewrite_term_as(right, from, to, to_format),
         ),
         binary_term!(UInt32, ShiftLeft, left, right) => OldMachineTerm::uint32_shift_left(
-            rewrite_term(left, from, to),
-            rewrite_term(right, from, to),
+            rewrite_term_as(left, from, to, to_format),
+            rewrite_term_as(right, from, to, to_format),
         ),
         OldMachineTerm::PureFunctionApplication { name, arguments } => {
             OldMachineTerm::rebuild_pure_application(
                 name.clone(),
                 arguments
                     .iter()
-                    .map(|argument| rewrite_term(argument, from, to))
+                    .map(|argument| rewrite_term_as(argument, from, to, to_format))
                     .collect(),
             )
         }
@@ -1671,9 +1723,9 @@ fn rewrite_term(
                 }
             }
             (_, Some((op, value))) if op.is_bitvector32() => {
-                op.build_raw(rewrite_term(value, from, to))
+                op.build_raw(rewrite_term_as(value, from, to, to_format))
             }
-            (_, Some((op, value))) => op.build(rewrite_term(value, from, to)),
+            (_, Some((op, value))) => op.build(rewrite_term_as(value, from, to, to_format)),
             _ => unreachable!("every other variant has its own arm"),
         },
     }
