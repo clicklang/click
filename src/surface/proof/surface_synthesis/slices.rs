@@ -420,15 +420,14 @@ fn call_result_slice(
         _ => None,
     };
     if let Some((step, found)) = state.step_results.as_ref().and_then(|results| {
-        results.iter().find_map(|(step, value)| {
-            crate::instrumentation::record_deterministic_work(1);
-            match value.pointer() {
+        results
+            .keyed_by_address(data)
+            .find_map(|(step, value)| match value.pointer() {
                 Some(held) if held.is_wide() && held.address() == data => {
-                    Some((*step, element(held)?))
+                    Some((step, element(held)?))
                 }
                 _ => None,
-            }
-        })
+            })
     }) && let Some(result) = crate::surface::diagnostics::step_result_expression(step)
     {
         return Some((result, found));

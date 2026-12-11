@@ -45,18 +45,6 @@ theorem separate_from_sized_callback_reads(table: const int32*, input: Resource)
     }
 }
 
-theorem separate_callback_inputs(a: Resource, b: Resource, c: Resource, d: Resource, view: Resource) {
-    requires separate(a, view);
-    requires separate(b, view);
-    requires separate(c, view);
-    requires separate(d, view);
-    ensures separate(((a * b) * c) * d, view) by {
-        apply(click::separation::separate_star(a, b, view));
-        apply(click::separation::separate_star(a * b, c, view));
-        apply(click::separation::separate_star((a * b) * c, d, view));
-    }
-}
-
 void sized_copy_from_table(struct rb_node* old, struct rb_node* new,
                            const struct rb_augment_callbacks* augment) {
     views sized_callback_table(augment);
@@ -74,18 +62,18 @@ void sized_copy_from_table(struct rb_node* old, struct rb_node* new,
         have separate(target_tree, memory(augment->propagate)) by close();
         have separate(source, memory(augment->propagate)) by close();
         have separate(target, memory(augment->propagate)) by close();
-        apply(separate_callback_inputs(source_tree, target_tree, source, target, memory(augment->propagate)));
         have separate(source_tree, memory(augment->copy)) by close();
         have separate(target_tree, memory(augment->copy)) by close();
         have separate(source, memory(augment->copy)) by close();
         have separate(target, memory(augment->copy)) by close();
-        apply(separate_callback_inputs(source_tree, target_tree, source, target, memory(augment->copy)));
         have separate(source_tree, memory(augment->rotate)) by close();
         have separate(target_tree, memory(augment->rotate)) by close();
         have separate(source, memory(augment->rotate)) by close();
         have separate(target, memory(augment->rotate)) by close();
-        apply(separate_callback_inputs(source_tree, target_tree, source, target, memory(augment->rotate)));
-        apply(separate_from_sized_callback_reads(augment as (const int32 *), ((source_tree * target_tree) * source) * target));
+        apply(separate_from_sized_callback_reads(augment as (const int32 *), source_tree));
+        apply(separate_from_sized_callback_reads(augment as (const int32 *), target_tree));
+        apply(separate_from_sized_callback_reads(augment as (const int32 *), source));
+        apply(separate_from_sized_callback_reads(augment as (const int32 *), target));
         step(CopySizedStructure, {
             source_tree: source_tree, target_tree: target_tree, source: source, target: target
         });
