@@ -4539,6 +4539,23 @@ impl<'a> TermRewrite<'a> {
         }
     }
 
+    fn footprint_separation_operand(&mut self, operand: &Resource, other: &Resource) -> Resource {
+        let changed = self.changed;
+        let rewritten = self.resource(operand);
+        if matches!(other, Resource::Footprint(_))
+            && let (Resource::Memory(before), Resource::Memory(after)) = (operand, &rewritten)
+            && before != after
+            && before.spatial_key() == after.spatial_key()
+        {
+            // A region footprint checks the physical range. An equality
+            // that only changes the range's access carrier has no occurrence
+            // to replace in this separation.
+            self.changed = changed;
+            return operand.clone();
+        }
+        rewritten
+    }
+
     /// Capture-avoiding substitution through an explicitly supplied proposition.
     /// One source reservation and replacement summary are shared by all leaves.
     pub(crate) fn substitute_proposition(&mut self, proposition: &Proposition) -> Proposition {
@@ -4947,8 +4964,8 @@ impl<'a> TermRewrite<'a> {
             Proposition::ResourceSeparate { left, right } => {
                 self.reserve_resource_variables_once(&[left, right]);
                 Proposition::ResourceSeparate {
-                    left: Box::new(self.resource(left)),
-                    right: Box::new(self.resource(right)),
+                    left: Box::new(self.footprint_separation_operand(left, right)),
+                    right: Box::new(self.footprint_separation_operand(right, left)),
                 }
             }
             Proposition::ResourceViewable {
