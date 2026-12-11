@@ -8750,10 +8750,30 @@ impl<'a> TermRewrite<'a> {
                     [left.address().shared(), right.address().shared()],
                 )
             }
-            PointerEqualityKind::Address => KernelTerm::address_equal([
-                left.address().shared().clone(),
-                right.address().shared().clone(),
-            ]),
+            PointerEqualityKind::Address => {
+                let raw = KernelTerm::address_equal([
+                    left.address().shared().clone(),
+                    right.address().shared().clone(),
+                ]);
+                // The rewrite selected an address-only comparison. Use the
+                // same numeric form as a written `address(p) == address(q)`
+                // when both sides name distinct non-null object addresses.
+                if matches!(raw.node(), KernelTermNode::AddressEqual { .. })
+                    && left.program_type().is_object_pointer()
+                    && right.program_type().is_object_pointer()
+                    && !left.is_null()
+                    && !right.is_null()
+                    && left.address() != right.address()
+                {
+                    StoredConditionTerm::numeric_pointer_address_equal(
+                        left.address(),
+                        right.address(),
+                    )
+                    .kernel_operand()
+                } else {
+                    raw
+                }
+            }
             PointerEqualityKind::Complete => {
                 if self.written_pointer_equality_proven(WrittenPointerEquality::Pointer([
                     &left, &right,
@@ -12631,7 +12651,14 @@ mod tests {
         });
         for (result, (name, ty)) in results.iter().zip(declarations) {
             assert!(!result.root().unwrap().has_cached_native_argument());
-            let [local, right] = result.operand_view().pointer_addresses().unwrap();
+            let (format, relation, words) = result
+                .producer_view()
+                .comparison()
+                .expect("numeric address comparison");
+            assert_eq!(format, MachineIntegerType::Int64);
+            assert_eq!(relation, CompareRelation::Equal);
+            let [local, right] =
+                words.map(|word| word.integer_address().expect("retained pointer address"));
             assert_eq!(right.export().unwrap(), *other.address());
             let written = local.export().unwrap();
             let AddressBase::AutomaticLocal { binding, .. } = &written.base else {
