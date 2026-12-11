@@ -2654,6 +2654,10 @@ impl ProgramPoint {
         matches!(self.read, ReadSelection::CellVersion)
     }
 
+    pub(crate) fn is_cell_version_at_function_entry(&self) -> bool {
+        self.is_cell_version() && self.path.node().is_some_and(|node| node.function_entry)
+    }
+
     /// Skip the recorded suffix that is already known to leave the entire
     /// parameter storage alone. An unverified view cannot use the suffix.
     pub(in crate::kernel) fn parameter_read_start(&self, block: &AddressBase) -> Self {
@@ -2687,7 +2691,7 @@ impl ProgramPoint {
     }
 
     /// A recorded version for an array in automatic, static, heap, or caller storage.
-    pub(in crate::kernel) fn indexed_array_version(&self, block: &AddressBase) -> Option<Self> {
+    pub(crate) fn indexed_array_version(&self, block: &AddressBase) -> Option<Self> {
         if indexed_array_object(block) {
             return self.indexed_block_array_version(block);
         }
