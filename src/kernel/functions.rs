@@ -351,7 +351,7 @@ struct FunctionResourceTransfer {
     memory_effects: Vec<MemoryRange>,
     /// Entry resources that bound a written call's effects before the entry
     /// facts decide which members of their footprints can be written.
-    written_write_bounds: Option<Vec<Resource>>,
+    written_write_bounds: Option<Vec<(Resource, Option<Proposition>)>>,
     /// The selected input that contributed an unnamed write effect, if any.
     unbounded_write_source: Option<Box<ResourceFact>>,
     resource_effect_bound: Option<Resource>,
@@ -3956,12 +3956,16 @@ fn execute_verified_function_applications_with_suspension(
             bounds
                 .iter()
                 .enumerate()
-                .filter_map(|(index, bound)| {
+                .filter_map(|(index, (bound, guard))| {
                     let ledger = caller_borrows?;
-                    let requirement = match bound {
+                    let mut requirement = match bound {
                         Resource::Memory(range) => ledger.memory_access_requirement(range),
                         _ => ledger.resource_access_requirement(bound),
                     }?;
+                    if let Some(guard) = guard {
+                        requirement =
+                            Proposition::Implies(Box::new(guard.clone()), Box::new(requirement));
+                    }
                     Some(call_borrow_requirement(
                         requirement,
                         &site,
@@ -5991,6 +5995,48 @@ fn verified_call_borrow_requirements(
         .collect()
 }
 
+/// Lower the source guard at the call's entry. A false guard makes the
+/// separation of its write bound vacuous.
+fn written_call_write_guard(
+    resource: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    entry: &ExecutionState,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<Proposition>> {
+    let Resource::Composite { name, arguments } = resource else {
+        return Ok(None);
+    };
+    let Some(definition) = definitions
+        .iter()
+        .find(|definition| definition.name() == name)
+    else {
+        return Ok(None);
+    };
+    let Some(guard) = definition.condition() else {
+        return Ok(None);
+    };
+    let mut evaluation = ExecutionState::at_point(&entry.program_point());
+    if !OwnedFootprintDerivation::bind_parameters(
+        definition,
+        arguments.native_values().as_ref(),
+        &mut evaluation,
+    ) {
+        return Ok(None);
+    }
+    let paths = lower_spec_proposition_at_state_with_loop_entry(
+        &evaluation,
+        guard,
+        None,
+        &assumptions.without_facts(),
+        budget,
+    )?;
+    let Ok([path]) = <[_; 1]>::try_from(paths) else {
+        return Ok(None);
+    };
+    Ok(path.obligations.is_empty().then_some(path.proposition))
+}
+
 fn call_borrow_requirement(
     requirement: Proposition,
     site: &Arc<CallRequirementSite>,
@@ -7752,7 +7798,7 @@ fn prepare_verified_function_call<'a>(
             .iter()
             .filter(|input| !freed_cells(input)),
     );
-    let written_write_bounds = (assumptions.retains_written_statement_domains()
+    let written_write_bounds = if assumptions.retains_written_statement_domains()
         && contract_interface.resource_derived_mutable_frame()
         && !contract_interface.resource_derived_frame_mixed()
         && !suspend_worker
@@ -7760,8 +7806,8 @@ fn prepare_verified_function_call<'a>(
         && contract_interface.construction_parameter().is_none()
         && caller_state
             .borrow_ledger()
-            .is_some_and(BorrowLedger::has_active_memory_borrows))
-    .then(|| {
+            .is_some_and(BorrowLedger::has_active_memory_borrows)
+    {
         let mut sources = transition_inputs
             .clone()
             .filter_map(|input| match &input.fact {
@@ -7786,8 +7832,21 @@ fn prepare_verified_function_call<'a>(
             })
             .collect::<Vec<_>>();
         sources.sort_by_key(|(position, _)| *position);
-        sources.into_iter().map(|(_, resource)| resource).collect()
-    });
+        let mut bounds = Vec::with_capacity(sources.len());
+        for (_, resource) in sources {
+            let guard = written_call_write_guard(
+                &resource,
+                contract_interface.composite_resource_definitions(),
+                &footprint_state,
+                assumptions,
+                budget,
+            )?;
+            bounds.push((resource, guard));
+        }
+        Some(bounds)
+    } else {
+        None
+    };
     let mut checked_transition_inputs = transition_inputs
         .filter(|input| {
             !input
