@@ -3986,23 +3986,6 @@ fn function_contract_summary_with_source(
             },
             Requirement::Resource(_) => continue,
         };
-        let mut called = BTreeSet::new();
-        crate::surface::validation::collect_called_predicates(&proposition, &mut called);
-        let opaque_predicate = called
-            .iter()
-            .any(|name| spec_definitions.predicates.get(name).is_some())
-            .then(|| {
-                let (surface, elaboration_failure) =
-                    declared.elaborate_contract_clause(&proposition, &context);
-                #[cfg(debug_assertions)]
-                elaborator::check_stored_elaboration(&lowerer, &surface, &proposition, &context);
-                lowerer.lower_elaborated_contract_proposition(
-                    &surface,
-                    elaboration_failure,
-                    &context,
-                )
-            })
-            .transpose();
         let predicates = reachable_predicates(&proposition);
         // An entry requirement the contract cannot carry would be neither
         // assumed by the body nor checked at a call, so it is refused rather
@@ -4032,13 +4015,9 @@ fn function_contract_summary_with_source(
             declared.elaborate_contract_clause(&proposition, &context);
         #[cfg(debug_assertions)]
         elaborator::check_stored_elaboration(&lowerer, &surface, &proposition, &context);
-        lowerer.unfolding_predicates = Some(UnfoldingPredicates::default());
-        let unfolded =
-            lowerer.lower_elaborated_contract_proposition(&surface, elaboration_failure, &context);
-        lowerer.unfolding_predicates = None;
-        match unfolded {
-            Ok(proposition) => {
-                if let Ok(Some(predicate)) = opaque_predicate {
+        match lowerer.lower_contract_predicate_forms(&surface, elaboration_failure, &context) {
+            Ok((proposition, opaque_predicate)) => {
+                if let Some(predicate) = opaque_predicate {
                     predicate_unfoldings.push(
                         PredicateUnfolding::new(
                             predicate,
@@ -4079,28 +4058,6 @@ fn function_contract_summary_with_source(
             Ensure::Resource(_) => None,
         })
     {
-        let mut called = BTreeSet::new();
-        crate::surface::validation::collect_called_predicates(proposition, &mut called);
-        let opaque_predicate = called
-            .iter()
-            .any(|name| spec_definitions.predicates.get(name).is_some())
-            .then(|| {
-                let (surface, elaboration_failure) =
-                    declared.elaborate_contract_clause(proposition, &ensures_context);
-                #[cfg(debug_assertions)]
-                elaborator::check_stored_elaboration(
-                    &lowerer,
-                    &surface,
-                    proposition,
-                    &ensures_context,
-                );
-                lowerer.lower_elaborated_contract_proposition(
-                    &surface,
-                    elaboration_failure,
-                    &ensures_context,
-                )
-            })
-            .transpose();
         if !proposition_supported_in_opaque_contract(proposition)
             || !reachable_predicates(proposition)
                 .iter()
@@ -4113,16 +4070,13 @@ fn function_contract_summary_with_source(
             declared.elaborate_contract_clause(proposition, &ensures_context);
         #[cfg(debug_assertions)]
         elaborator::check_stored_elaboration(&lowerer, &surface, proposition, &ensures_context);
-        lowerer.unfolding_predicates = Some(UnfoldingPredicates::default());
-        let unfolded = lowerer.lower_elaborated_contract_proposition(
+        match lowerer.lower_contract_predicate_forms(
             &surface,
             elaboration_failure,
             &ensures_context,
-        );
-        lowerer.unfolding_predicates = None;
-        match unfolded {
-            Ok(proposition) => {
-                if let Ok(Some(predicate)) = opaque_predicate {
+        ) {
+            Ok((proposition, opaque_predicate)) => {
+                if let Some(predicate) = opaque_predicate {
                     predicate_unfoldings.push(PredicateUnfolding::new(
                         predicate,
                         proposition.clone(),
@@ -7554,6 +7508,35 @@ impl AnnotationLowerer<'_> {
         self.type_inference_failure = elaboration_failure;
         let lowered = self.lower_surface_proposition(surface, environment);
         lowered.map_err(|message| self.contract_lowering_error(message))
+    }
+
+    /// Retain the clause's named form when lowering actually unfolds a
+    /// predicate. An applied lambda can introduce a call while elaborating
+    /// its body, after a scan of the written clause has finished.
+    fn lower_contract_predicate_forms(
+        &mut self,
+        surface: &SurfaceProposition,
+        elaboration_failure: Option<String>,
+        environment: &SpecElaborationContext,
+    ) -> Result<(SpecProposition, Option<SpecProposition>), ClickError> {
+        self.unfolding_predicates = Some(UnfoldingPredicates::default());
+        let unfolded = self.lower_elaborated_contract_proposition(
+            surface,
+            elaboration_failure.clone(),
+            environment,
+        );
+        let unfolded_any = self
+            .unfolding_predicates
+            .take()
+            .is_some_and(|unfolding| unfolding.unfolded);
+        let unfolded = unfolded?;
+        let named = if unfolded_any {
+            self.lower_elaborated_contract_proposition(surface, elaboration_failure, environment)
+                .ok()
+        } else {
+            None
+        };
+        Ok((unfolded, named))
     }
 
     /// A contract clause's lowering error: a type error when it is the
