@@ -3544,9 +3544,15 @@ fn pointer_offset_by_elements_paths(
                 if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value))
             || (wide && context.wide_constant_from_equalities_view(offset) == Some(0))
     };
-    let displaces = !(zero_is_known(assumptions)
-        || (!facts.is_empty()
-            && zero_is_known(&assumptions_with_path_context(assumptions, &facts, &[]))));
+    let literally_zero = matches!(&zero, Proposition::ConditionIs(condition, value)
+        if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value));
+    let written_null_domain = pointer.is_in_null_block()
+        && retains_written_statement_domains(assumptions)
+        && !literally_zero;
+    let displaces = !written_null_domain
+        && !(zero_is_known(assumptions)
+            || (!facts.is_empty()
+                && zero_is_known(&assumptions_with_path_context(assumptions, &facts, &[]))));
     if pointer.is_in_null_block() && displaces {
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic),
@@ -3555,10 +3561,17 @@ fn pointer_offset_by_elements_paths(
         }];
     }
 
+    let mut obligations = obligations;
+    if written_null_domain {
+        obligations.push(
+            ProofObligation::verification_condition(zero)
+                .with_context("null pointer arithmetic requires zero displacement")
+                .with_statement_entry_required(true),
+        );
+    }
+
     // Only a literal zero offset spells the result as the pointer itself;
     // an offset the facts prove zero keeps its written displacement.
-    let literally_zero = matches!(&zero, Proposition::ConditionIs(condition, value)
-        if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value));
     let result = if literally_zero {
         pointer.clone()
     } else {
