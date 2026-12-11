@@ -31,16 +31,19 @@ predicate after its separate store. Push and pop move the terminator and
 therefore establish the new predicate explicitly.
 
 Push owns the string resource and writes only the metadata length and the two
-cells beginning at the old end; ownership bounds those writes with no effect
-clause. Its field-derived backing pointer remains identifiable after the
+cells beginning at the old end. A caller sees only what the contract owns, the
+whole resource, so push also promises the cell it leaves alone: when the old
+length is positive, `data[0]` is unchanged. Its proof frames `data[0]` across
+each store. Its field-derived backing pointer remains identifiable after the
 metadata write. `owned_string_push_preserves_first` calls push through its
-verified contract and proves that an earlier cell is unchanged, demonstrating
-that the precise footprint is useful to modular callers. Its contract-level
-`data` binding captures the entry backing pointer without adding a proof-only C
-parameter. Pop similarly mutates only the metadata length and the old final
-content cell. `owned_string_pop_preserves_first` verifies through that modular
-contract that popping a string of length at least two preserves its first
-element.
+verified contract and proves from that promise that the first cell is
+unchanged. Its contract-level `data` binding captures the entry backing pointer
+without adding a proof-only C parameter; `data[0]` reads current memory at that
+saved address, and `old(data[0])` reads entry memory. Pop similarly mutates
+only the metadata length and the old final content cell, and promises
+`data[0]` unchanged when the old length is at least two.
+`owned_string_pop_preserves_first` verifies through that modular contract that
+popping a string of length at least two preserves its first element.
 
 The pipeline also demonstrates why call-entry states sometimes need to be
 named explicitly in a proof. Push establishes the new element at the old
