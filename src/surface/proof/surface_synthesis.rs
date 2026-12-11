@@ -5800,6 +5800,19 @@ fn synthesize_pointer_equality_proposition(
 
     let [left, right] = match pair {
         PointerEquality::Address(pair) => operands(pair, |address| {
+            // In a null test the other operand supplies only its address.
+            // A numeric pointer's stored word can spell that address even
+            // when no source name holds the pointer value.
+            if let Some(word) = address.integer_address_operand()
+                && pair.contains(Address::null().shared())
+            {
+                return raise_integer_address_pointer(
+                    word,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                );
+            }
             synthesize_surface_pointer_expression(
                 &address.export().ok()?,
                 parameter_binding,
@@ -6432,6 +6445,19 @@ fn raise_whole_pointer(
         None => exact_pointer_holder(pointer, state)
             .map(SyntaxTerm::ProgramExpression)
             .or_else(|| synthesize_open_witness(pointer.address(), Some(pointer), state))
+            .or_else(|| {
+                // A constructor or call argument retains the whole converted
+                // pointer. Its word and declared cast type give it a spelling
+                // even when the address alone has no pointer expression.
+                pointer.shared().node().address.integer_address_operand()?;
+                synthesize_pointer_equality_operand(
+                    pointer,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                    false,
+                )
+            })
             .or_else(|| {
                 let bounds = pointer.shared().node().array.bounds()?;
                 if pointer.program_type() != ProgramType::VoidPointer
@@ -10662,35 +10688,7 @@ fn raise_integer_address(
         explicit_qualification: false,
     };
     let expression = if let Some(operand) = pointer.shared().integer_address_operand() {
-        let (MachineIntegerType::UInt64, word) = operand.old_form().written_integer_operand()?
-        else {
-            return None;
-        };
-        // Keep a literal mask and its pointer cast at the recorded word read.
-        let mask_on_left = match word.binary() {
-            Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
-                if left.written_literal_bits().is_some()
-                    && right.written_read_point().is_some() =>
-            {
-                Some(true)
-            }
-            Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
-                if right.written_literal_bits().is_some()
-                    && left.written_read_point().is_some() =>
-            {
-                Some(false)
-            }
-            _ => None,
-        };
-        let word = raise_written_word(word, parameter_binding, state, bound_variables)?;
-        synthesize_integer_pointer_cast(
-            word,
-            ProgramType::Pointer,
-            None,
-            mask_on_left,
-            None,
-            false,
-        )?
+        raise_integer_address_pointer(operand, parameter_binding, state, bound_variables)?
     } else {
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?
     };
@@ -10704,6 +10702,35 @@ fn raise_integer_address(
             )),
         },
     })
+}
+
+/// The source conversion of an integer-derived address, with its bits
+/// read at their recorded point.
+fn raise_integer_address_pointer(
+    word: &crate::kernel::RetainedProgramValue,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let (MachineIntegerType::UInt64, word) = word.old_form().written_integer_operand()? else {
+        return None;
+    };
+    // Keep a literal mask and its pointer cast at the recorded word read.
+    let mask_on_left = match word.binary() {
+        Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
+            if left.written_literal_bits().is_some() && right.written_read_point().is_some() =>
+        {
+            Some(true)
+        }
+        Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
+            if right.written_literal_bits().is_some() && left.written_read_point().is_some() =>
+        {
+            Some(false)
+        }
+        _ => None,
+    };
+    let word = raise_written_word(word, parameter_binding, state, bound_variables)?;
+    synthesize_integer_pointer_cast(word, ProgramType::Pointer, None, mask_on_left, None, false)
 }
 
 fn synthesize_surface_bitvector(
