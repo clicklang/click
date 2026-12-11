@@ -2702,17 +2702,14 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 };
                 let (new_left, new_right) = (map(&left), map(&right));
                 if left != new_left || right != new_right {
-                    // Lowering compares a thin pointer with null by address.
-                    // A rewrite that introduces null produces the same test.
-                    if (new_left.is_null() || new_right.is_null())
-                        && !new_left.is_wide()
+                    // Keep the logical comparison of thin pointers after a
+                    // rewrite makes them identical or introduces null.
+                    if !new_left.is_wide()
                         && !new_right.is_wide()
+                        && (new_left == new_right || new_left.is_null() || new_right.is_null())
                     {
                         return Ok(Proposition::condition_is(
-                            StoredConditionTerm::address_equal(
-                                new_left.address(),
-                                new_right.address(),
-                            ),
+                            StoredConditionTerm::logical_pointer_equal(&new_left, &new_right),
                             *expected,
                         ));
                     }
@@ -4368,6 +4365,40 @@ mod tests {
             assert_eq!(right.export().unwrap(), other);
             assert!(!root.has_cached_native_argument());
             assert!(!result.root().unwrap().has_cached_native_argument());
+        }
+    }
+
+    #[test]
+    fn an_address_rewrite_keeps_a_reflexive_thin_comparison_as_written() {
+        let _session = VerificationSession::enter();
+        let from = Address::symbolic(Variable(982894));
+        let to = Address::symbolic(Variable(982895));
+        let owner = Address::symbolic(Variable(982896));
+        let pointer = |address: &Address| {
+            Pointer::new(address.clone(), ProgramType::Int32Pointer)
+                .with_provenance(owner.clone())
+                .with_bounds_owner(Some(owner.clone()))
+        };
+        let equality =
+            Proposition::condition_is(StoredConditionTerm::written_address_equal(&from, &to), true);
+        for truth in [false, true] {
+            let goal = Proposition::condition_is(
+                StoredConditionTerm::written_pointer_equal(&pointer(&from), &pointer(&to)),
+                truth,
+            );
+            let rewritten = rewrite_proposition_by_exact_equality(
+                &goal,
+                &equality,
+                std::slice::from_ref(&equality),
+            )
+            .unwrap();
+            assert_eq!(
+                rewritten,
+                Proposition::condition_is(
+                    StoredConditionTerm::written_address_equal(&to, &to),
+                    truth
+                )
+            );
         }
     }
 

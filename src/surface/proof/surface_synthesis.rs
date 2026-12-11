@@ -11117,8 +11117,8 @@ fn synthesize_spelled_point_read(
     };
     // A pointer place's plain read names the version
     // `ProgramPoint::place_read_version` gives at the type the place is
-    // spelled at, the version lowering builds; otherwise only an exact read
-    // of this point spells it.
+    // spelled at, the version lowering builds. An exact read or a typed load
+    // can select a different version of the same place.
     let pointer_place = value_type.is_pointer();
     let place_names = |state: &ExecutionState, ty: ProgramType| {
         state
@@ -11137,6 +11137,14 @@ fn synthesize_spelled_point_read(
                 Some((expression, ty))
             } else if exact_names(state) {
                 Some((SyntaxTerm::Exact(Box::new(expression)), ty))
+            } else if selects_at(state, ty) {
+                let address = synthesize_surface_pointer_expression(
+                    pointer,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?;
+                Some((synthesize_memory_load(address, ty), ty))
             } else {
                 None
             };
@@ -11163,7 +11171,8 @@ fn synthesize_spelled_point_read(
         let point = state.program_point();
         if pointer_place {
             return exact_names(state)
-                || place(state).is_some_and(|(_, ty)| place_names(state, ty));
+                || place(state)
+                    .is_some_and(|(_, ty)| place_names(state, ty) || selects_at(state, ty));
         }
         if unchanged_at(state) {
             true
@@ -14710,6 +14719,9 @@ fn synthesize_pointer_equality_operand(
     // A load is one load at every pointer type; the value being raised is
     // this decoding of it, at the type it was decoded at.
     if let Some(read) = address_read {
+        if let Some(holder) = exact_pointer_holder(value, state) {
+            return Some(program_operand(holder));
+        }
         return synthesize_point_read(
             &read.point,
             &read.defining_address,
@@ -15606,13 +15618,44 @@ fn synthesize_surface_pointer_expression_routes(
     {
         return Some(SyntaxTerm::RegionResult(region));
     }
-    if let Some(expression) = SYNTHESIS_RECORDED_POINTS.with(|points| {
-        points
-            .borrow()
-            .as_ref()?
-            .produced_address_expression(pointer)
-    }) {
+    let produced_address = |address: &Address| {
+        SYNTHESIS_RECORDED_POINTS.with(|points| {
+            points
+                .borrow()
+                .as_ref()?
+                .produced_address_expression(address)
+        })
+    };
+    if let Some(expression) = produced_address(pointer) {
         return Some(expression);
+    }
+    // A copied member's bytes are indexed from its offset within the
+    // allocation. Name that interior base at the allocation's region.
+    if matches!(pointer.base, AddressBase::Heap(_))
+        && let OffsetView::Add(prefix, offset) = pointer.offset.view()
+        && matches!(prefix.view(), OffsetView::Constant(_))
+        && matches!(
+            offset.view(),
+            OffsetView::Int32Scaled { byte_width: 1, .. }
+                | OffsetView::Int64Scaled { byte_width: 1, .. }
+        )
+    {
+        let origin = pointer.with_offset(prefix.clone());
+        if let Some(base) = produced_address(&origin) {
+            let index = synthesis_element_index(pointer, &origin, 1)?;
+            return Some(SyntaxTerm::Add(
+                Box::new(synthesize_observation_operand(
+                    base,
+                    ProgramType::UInt8Pointer,
+                )?),
+                Box::new(pointer_indices::raise(
+                    index.operand_view(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?),
+            ));
+        }
     }
     if let Some(field) = synthesize_owned_pointer_field(pointer, state) {
         return Some(field);
@@ -15685,18 +15728,52 @@ fn synthesize_surface_pointer_expression_routes(
     }
     // The same through a pointer local, as the locals route above spells
     // it when the index is a program expression.
-    if let Some((name, base, Ok(element_width))) = derivation_holder(pointer, state)
-        && let Some(sum) = named_element_pointer(
+    if let Some((name, base, Ok(element_width))) = derivation_holder(pointer, state) {
+        if let Some(sum) = named_element_pointer(
             pointer,
             base.address(),
             element_width,
-            name,
+            name.clone(),
             parameter_binding,
             state,
             bound_variables,
-        )
-    {
-        return Some(sum);
+        ) {
+            return Some(sum);
+        }
+        // An indexed field can have a signed byte product and a constant
+        // member offset, independently of the base pointer's element size.
+        if let OffsetView::Add(object, field) = pointer.offset.view()
+            && let OffsetView::Constant(bytes) = field.view()
+            && let Ok(bytes) = u32::try_from(bytes)
+        {
+            let object = pointer.with_offset(object.clone());
+            if let Some(OffsetView::Int64Scaled {
+                index,
+                byte_width: 1,
+                unsigned: false,
+            }) = direct_element_displacement(&object, base.address()).map(AddressOffset::view)
+                && let Some(SyntaxTerm::Multiply(left, right)) = pointer_indices::raise(
+                    index.operand_view(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+            {
+                // The byte product itself must evaluate as signed.
+                let left = synthesize_observation_operand(*left, ProgramType::Int64)?;
+                let start = synthesize_observation_operand(
+                    program_operand(name),
+                    ProgramType::UInt8Pointer,
+                )?;
+                return synthesize_byte_offset(
+                    SyntaxTerm::Add(
+                        Box::new(start),
+                        Box::new(SyntaxTerm::Multiply(Box::new(left), right)),
+                    ),
+                    bytes,
+                );
+            }
+        }
     }
     if let Some(expression) =
         call_result_pointer_expression(pointer, parameter_binding, state, bound_variables)

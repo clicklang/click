@@ -3153,6 +3153,43 @@ char *data(struct base *p) {
             }),
             "{records:#?}"
         );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same" && row[2] == "forall/implies/condition:Compare(uint8 ==)"
+            }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
+    fn restoring_child_pointers_keeps_their_local_names_and_cell_versions() {
+        let records = round_trip_records(
+            "loop_break_exit_refold_join.md",
+            include_str!("../../../mdtests/loop_break_exit_refold_join.md"),
+        );
+        for original in ["l == root->left", "r == root->right"] {
+            assert!(
+                records.iter().any(|row| {
+                    row[0] == "same" && row[6] == original && row[7].contains("load<")
+                }),
+                "{original}: {records:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_indexed_field_keeps_its_signed_byte_displacement() {
+        let records = round_trip_records(
+            "a_callee_owning_a_size_t_struct_range_reads_and_writes_its_fields.md",
+            include_str!(
+                "../../../mdtests/a_callee_owning_a_size_t_struct_range_reads_and_writes_its_fields.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| row[7].contains("byte_offset(")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]
