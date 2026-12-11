@@ -12499,7 +12499,17 @@ impl Parser {
         if name == "branch" {
             let ensuring = self.parse_optional_join_interface()?;
             self.expect(Token::LBrace)?;
-            if !matches!(self.peek_ident(), Some("true" | "false")) {
+            if self.peek_ident() == Some("default")
+                || matches!(
+                    self.peek(),
+                    Some(
+                        Token::Number(_)
+                            | Token::UInt32Number(_)
+                            | Token::UnsuffixedInt64(_)
+                            | Token::Minus
+                    )
+                )
+            {
                 let mut labels = BTreeSet::new();
                 let mut arms = Vec::new();
                 while self.peek() != Some(&Token::RBrace) {
