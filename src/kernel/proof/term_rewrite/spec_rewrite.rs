@@ -343,12 +343,19 @@ fn collect_spec_expression_carriers(
         | SpecExpression::SliceData(value) => {
             collect_spec_expression_carriers(value, variables, integer_seen)
         }
-        SpecExpression::SliceFromRawParts { data, count } => {
-            collect_spec_expression_carriers(data, variables, integer_seen);
+        SpecExpression::SliceFromRawParts {
+            data: first,
+            count: second,
+        }
+        | SpecExpression::PointerWithAddress {
+            pointer: first,
+            address: second,
+        } => {
+            collect_spec_expression_carriers(first, variables, integer_seen);
             if variables.exhausted() {
                 return;
             }
-            collect_spec_expression_carriers(count, variables, integer_seen);
+            collect_spec_expression_carriers(second, variables, integer_seen);
         }
         SpecExpression::If {
             condition,
@@ -1277,6 +1284,12 @@ impl<'a> TermRewrite<'a> {
                 SpecExpression::SliceFromRawParts {
                     data: Box::new(self.rewrite_spec_expression(data)?),
                     count: Box::new(self.rewrite_spec_expression(count)?),
+                }
+            }
+            SpecExpression::PointerWithAddress { pointer, address } => {
+                SpecExpression::PointerWithAddress {
+                    pointer: Box::new(self.rewrite_spec_expression(pointer)?),
+                    address: Box::new(self.rewrite_spec_expression(address)?),
                 }
             }
             SpecExpression::If {

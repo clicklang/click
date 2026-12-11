@@ -14471,6 +14471,39 @@ fn an_integer_address_root_raises_as_its_pointer_cast() {
     );
 }
 
+#[test]
+fn a_load_through_a_displaced_integer_address_keeps_its_byte_offset() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let address = Address::from_integer_address(OldMachineTerm::uint64_constant(32))
+        .expect("an integer-derived address")
+        .with_offset(AddressOffset::constant(8));
+    let (load, ty) = synthesize_cell_place(
+        &address,
+        ProgramType::Int32,
+        ParameterBinding::default(),
+        &ExecutionState::new(),
+        &BTreeMap::new(),
+    )
+    .expect("the load has a spelling");
+    assert_eq!(ty, ProgramType::Int32);
+    let SyntaxTerm::MemoryLoad { pointer, .. } = load else {
+        panic!("expected a typed load, got {load:?}");
+    };
+    let Some(ProgramExpression::PointerOffsetBytes { pointer, bytes }) =
+        crate::surface::lowering::contract_expression_as_program_expression(&pointer)
+    else {
+        panic!("expected a byte offset, got {pointer:?}");
+    };
+    assert_eq!(bytes, 8.into());
+    assert!(matches!(
+        *pointer,
+        ProgramExpression::Cast {
+            target_type: ProgramType::Pointer,
+            ..
+        }
+    ));
+}
+
 /// A written word's depth is measured on the root it opens to, and agrees
 /// with the measure of its export at every starting depth.
 #[test]

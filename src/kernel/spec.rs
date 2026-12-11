@@ -8250,6 +8250,15 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 budget,
             )?
         }
+        SpecExpression::PointerWithAddress { pointer, address } => {
+            evaluate_spec_pointer_with_address_paths_in(
+                SpecScope { state, ..scope },
+                pointer,
+                address,
+                assumptions,
+                budget,
+            )?
+        }
         SpecExpression::Cast(expression, target_type) => {
             let _written_word = PointerWordCastScope::enter(expression, *target_type);
             let saved = budget.pointer_cast_operand;
@@ -10043,6 +10052,77 @@ fn evaluate_spec_slice_from_raw_parts_paths_in(
         }
     }
     Ok(paths)
+}
+
+fn evaluate_spec_pointer_with_address_paths_in(
+    scope: SpecScope<'_>,
+    pointer: &SpecExpression,
+    address: &SpecExpression,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+) -> ExecutionResult<Vec<SpecExpressionPath>> {
+    let mut paths = Vec::new();
+    for pointer_path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
+        scope,
+        pointer,
+        assumptions,
+        budget,
+    )? {
+        let address_assumptions = assumptions_with_path_context(
+            assumptions,
+            &pointer_path.facts,
+            &pointer_path.obligations,
+        );
+        for address_path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
+            scope,
+            address,
+            &address_assumptions,
+            budget,
+        )? {
+            let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
+                &pointer_path.facts,
+                &pointer_path.obligations,
+                &address_path.facts,
+                &address_path.obligations,
+                assumptions,
+                &address_assumptions,
+            ) else {
+                continue;
+            };
+            let outcome = pointer_with_address_outcome(
+                pointer_path.value.clone().into_native(),
+                address_path.value.into_native(),
+            )
+            .map_value(SpecValue::Native);
+            paths.extend(spec_execution_value_paths_in(
+                [ExpressionPath {
+                    outcome,
+                    facts,
+                    obligations,
+                }],
+                budget,
+            ));
+        }
+    }
+    Ok(paths)
+}
+
+/// `with_address(pointer, address)` of evaluated operands: the pointer at
+/// the word's address ([`Address::from_word_address`]), keeping its
+/// provenance, bounds, qualifiers and type. An operand that is no pointer,
+/// or a word that is no `uint64`, is a type mismatch.
+pub(in crate::kernel) fn pointer_with_address_outcome(
+    pointer: ProgramValue,
+    address: ProgramValue,
+) -> ExpressionOutcome {
+    let (ProgramValue::Pointer(pointer), ProgramValue::UInt64(word)) =
+        (pointer, address.numeric_value())
+    else {
+        return ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch);
+    };
+    ExpressionOutcome::Value(ProgramValue::Pointer(
+        pointer.with_address(Address::from_word_address(word.clone())),
+    ))
 }
 
 /// The slice `slice::from_raw_parts(data, count)` builds from its evaluated
@@ -12432,6 +12512,9 @@ mod slice_application_tests;
 
 #[cfg(test)]
 mod slice_operation_tests;
+
+#[cfg(test)]
+mod pointer_with_address_tests;
 
 #[cfg(test)]
 mod mutex_held_tests;

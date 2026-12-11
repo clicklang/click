@@ -195,4 +195,5 @@ const BUILTIN_CALL_FORMS: &[&str] = &[
     "float64_from_bits",
     "sizeof",
     "viewable",
+    "with_address",
 ];

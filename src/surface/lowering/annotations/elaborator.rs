@@ -1603,6 +1603,12 @@ impl Elaborator<'_> {
                     None => Ok(None),
                 }
             }
+            // `with_address(p, word)` has `p`'s type.
+            SyntaxTerm::Call { name, arguments }
+                if name == crate::surface::WITH_ADDRESS && arguments.len() == 2 =>
+            {
+                self.infer_unconstrained_call_argument_type(&arguments[0], typing)
+            }
             SyntaxTerm::Call { name, arguments } => {
                 let definition = self
                     .definitions

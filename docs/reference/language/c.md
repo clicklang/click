@@ -436,10 +436,14 @@ written before it qualifies the pointer itself, as in C: `const node_ptr` is
 `struct node *const`. A parameter of a function-pointer alias is written
 with the alias, `int apply(unary f, int x)` for `typedef int (*unary)(int);`,
 and has the alias's exact signature. A function-type alias
-(`typedef int unary(int);` or `typedef int (unary)(int);`) is used with an
-explicit star, as in `int apply(unary *f, int x)`. This works in C declarations
-and in function heads. The C frontend reuses the callback signature for
+(`typedef int unary(int);` or `typedef int (unary)(int);`) can declare a
+function at file scope. For example, `static unary inc;` declares
+`static int inc(int);`. The function definition still writes the return
+type and parameter list. A pointer to the function type uses an explicit
+star, as in `int apply(unary *f, int x)`, in C declarations and function heads.
+The C frontend reuses the callback signature for
 fields, parameters, and locals declared through the alias.
+<!-- verified-example: mdtests/c_function_typedef_prototype.md -->
 A parameter of a scalar array alias is
 written with the alias, `int first(triple values)` for `typedef int
 triple[3];`, and means `int values[3]`: C passes it as a pointer to its
@@ -1609,8 +1613,8 @@ cannot represent converts modulo 2^N, as GCC converts it; signed overflow
 within the expression is still refused.
 <!-- verified-example: mdtests/c_expression_typing.md -->
 Logical and conditional expressions evaluate only the branch selected by their
-constant condition. Pointer initializers may use the null pointer constant `0` or the address
-of a declared scalar object. Address constants retain the target's stable
+constant condition. Pointer initializers may use the null pointer constant `0`, a string literal,
+or the address of a declared scalar object. Address constants retain the target's stable
 global or function-qualified static block identity, including when a pointer is
 used through a `const`-qualified pointee view. Floating-point initializers
 remain literal-only, and other dynamic expressions remain unsupported.
@@ -1981,7 +1985,7 @@ creates one literal object.
 String literals accept the same simple, octal, and hexadecimal escapes as
 character literals. An octal escape ends after three digits, so `"\\0012"` is
 the byte 1 followed by `2`.
-Each literal sequence is represented as a fresh function-owned array of plain
+Each literal sequence is represented as a fresh array of plain
 `char` with one explicit trailing NUL byte. The expression has the
 array-to-pointer behavior of a local byte array, so the result can be returned,
 indexed, or passed to a function expecting `uint8*`. Like any character
@@ -1997,7 +2001,7 @@ never a declared object, so a store to a local or static object does not
 change it (`mdtests/a_string_literal_is_distinct_from_a_local_array.md`). The
 existing `viewable` byte-range interface can describe reads from the literal.
 
-Inside a function, a literal may also initialize an element of a `static`
+A literal may also initialize an element of a `static`
 pointer table, such as Linux's
 `static const char *const units_10[] = { "", "k", "M", ... };`. A table of
 such tables, `static const char *const *const units_str[] = { units_10,
@@ -2006,9 +2010,16 @@ conversion applies to any static array named in a static pointer initializer
 (`mdtests/string_get_size_unit_tables_are_static_string_pointer_tables.md`).
 An element read keeps the table's pointee qualification, so initializing a
 `char *` from `units_10[i]` is refused
-(`mdtests/a_string_pointer_table_element_keeps_its_const_pointee.md`). A
-file-scope pointer initializer cannot name a literal yet
-(`mdtests/a_file_scope_string_pointer_table_is_refused.md`).
+(`mdtests/a_string_pointer_table_element_keeps_its_const_pointee.md`).
+
+A file-scope pointer or pointer table can use a literal initializer.
+`"file.c"::static.string_literal(i)` names the literal in the defining
+translation unit, including a file with only data declarations. File-scope
+ordinals count separately from each function's ordinals. A mutable pointer
+can be reassigned while the literal bytes stay read-only.
+
+<!-- verified-example: mdtests/file_scope_string_pointer_table.md -->
+<!-- verified-example: mdtests/file_scope_literal_cross_file.md -->
 
 A literal is also a C string by construction. A call whose contract views
 `click::c::string::cstr_at(p, n)` for a value parameter `n`, or any composite resource whose every piece is
@@ -2640,12 +2651,11 @@ import "external_alloc.interface.click";
 verifying "external_allocator_contract.c";
 ```
 
-The allocation authority's base is pointer-type independent; the owned range
-uses the returned pointer's logical element width. The declaration therefore
-also works for any modeled data pointer, pointer-to-pointer, or supported
-struct pointer result when the byte size and owned range match that type.
-This is a contract for a compatible allocator boundary, not a general
-`void*` allocator interface. The `allocation` byte count is the block's
+The allocation authority accepts a modeled data pointer, including `void *`,
+independently of how the caller views the storage. The owned range uses the
+pointer's logical element width. An interface returning `void *` can cast its
+result to `uint8 *` in the owned range to describe the bytes
+(`mdtests/an_allocates_result_can_be_a_void_pointer.md`). The `allocation` byte count is the block's
 size, an `int32` or a `uint64`. An allocator that takes a `size_t` states
 its block's 64-bit size with that count, and owns the block with 64-bit
 indices:
@@ -2680,10 +2690,10 @@ saying where it came from: an arena's `take(p)` may return the pointer it was
 given. `allocates(result, n)` says the allocation is new, as `malloc`'s is.
 It is `produces allocation(result, n)` of a block the call creates, which no
 pointer that existed before the call reaches. Its bytes are whatever the
-contract's other clauses say; `allocates` says nothing about them. Its
-result is never null. A call's result then takes a heap identity distinct
-from every other block, so it differs from any pointer the caller held,
-owned or not, and no earlier store, local or parameter reaches it:
+contract's other clauses say; `allocates` says nothing about them. An
+unconditional `allocates` gives a nonnull result. That result takes a heap
+identity distinct from every other block, so it differs from any pointer the
+caller held, owned or not, and no earlier store, local or parameter reaches it:
 
 <!-- verified-example: mdtests/an_allocates_result_is_no_pointer_the_caller_held.md -->
 ```click
@@ -2696,10 +2706,27 @@ extern int32* fresh_int() {
 
 With `produces allocation` instead, the same caller's `p != held` is not
 proved (`mdtests/a_produced_allocation_may_be_a_pointer_the_caller_held.md`).
-`allocates` names `result` and appears at most once; an allocator that
-may fail returns its result through a branch and uses `produces allocation`.
-A contract that claims `allocates` for a pointer it may return twice is a
-false contract, as a false `ensures` is.
+`allocates` names `result` and appears at most once. A contract that claims
+`allocates` for a pointer it may return twice is a false contract, as a
+false `ensures` is.
+
+An external allocator can put `allocates(result, size)` and a matching
+`produces uninitialized(...)` for the entire positive-size block under
+`if result != 0`. This form takes pure requirements and gives those two
+guarded resource clauses as its outputs. A call gives one nullable pointer.
+The caller's nonnull branch receives the fresh block and allocation token.
+The null branch receives neither.
+
+<!-- verified-example: mdtests/a_fallible_allocates_returns_null_or_fresh_storage.md -->
+```click
+extern void *try_bytes(uint64 size) {
+    requires 0u64 < size and size <= 2147483647u64;
+    if result != 0 {
+        allocates(result, size);
+        produces uninitialized((result as (uint8 *))[0u64..size]);
+    }
+}
+```
 
 ## Undefined behavior
 

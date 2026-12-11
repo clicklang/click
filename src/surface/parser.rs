@@ -1814,9 +1814,9 @@ impl ProgramLayouts {
 
     pub(in crate::surface) fn register_string_literals(
         &mut self,
-        function: &crate::languages::interface::ImportedFunction,
+        literals: &[crate::languages::c::syntax::CStringLiteral],
     ) {
-        for literal in function.string_literals() {
+        for literal in literals {
             let literal = literal.to_kernel();
             let id = literal.identity().clone();
             std::sync::Arc::make_mut(&mut self.string_literal_owners)

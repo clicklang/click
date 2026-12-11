@@ -6377,13 +6377,16 @@ pub(in crate::kernel) fn execute_program_assert_paths(
             ExpressionOutcome::Value(value) => {
                 if retain && let Some(truth) = retained_program_nonzero_test(&value) {
                     let mut obligations = obligations;
-                    let boolean = int32(OldMachineTerm::bool_cast_stored(
-                        MachineIntegerType::Int32,
-                        truth,
-                    ));
+                    let boolean =
+                        OldMachineTerm::bool_cast_stored(MachineIntegerType::Int32, truth);
+                    let equality =
+                        StoredConditionTerm::int32_equal(boolean, OldMachineTerm::constant(1));
                     obligations.push(
-                        assertion_truthiness_obligation(&boolean.into(), label)
-                            .with_statement_entry_required(true),
+                        assertion_proposition_obligation(
+                            Proposition::condition_is(equality, true),
+                            label,
+                        )
+                        .with_statement_entry_required(true),
                     );
                     paths.push(StatementExecutionPath::new(
                         StatementOutcome::Normal(Box::new(state.clone())),
@@ -6427,11 +6430,20 @@ pub(in crate::kernel) fn execute_program_assert_paths(
 }
 
 fn assertion_truthiness_obligation(value: &ExecutionValue, label: Option<&str>) -> ProofObligation {
-    let obligation = ProofObligation::verification_condition(Proposition::Equal(
-        Term::ProgramValue(value.clone().into()),
-        Term::ProgramValue(int32(1).into()),
-    ))
-    .with_assertion_failure();
+    assertion_proposition_obligation(
+        Proposition::Equal(
+            Term::ProgramValue(value.clone().into()),
+            Term::ProgramValue(int32(1).into()),
+        ),
+        label,
+    )
+}
+
+fn assertion_proposition_obligation(
+    proposition: Proposition,
+    label: Option<&str>,
+) -> ProofObligation {
+    let obligation = ProofObligation::verification_condition(proposition).with_assertion_failure();
     match label {
         Some(label) => obligation.with_context(label),
         None => obligation,

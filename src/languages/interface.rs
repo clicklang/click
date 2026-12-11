@@ -124,6 +124,7 @@ pub struct ImportedFunction {
     /// comparison doing arithmetic on one keeps its C meaning. A spelling
     /// declared both as a pointer and not is left out.
     pub(super) local_pointers: BTreeSet<crate::kernel::BindingName>,
+    pub(super) file_literals: std::sync::Arc<[CStringLiteral]>,
     pub(super) string_literals: Vec<CStringLiteral>,
     /// For a Rust function, the iterator each loop advances, by loop index
     /// (the loops in preorder): the state a proof names `iter` in that loop
@@ -1065,6 +1066,7 @@ impl ImportedFunction {
             step_pointee_layouts: BTreeMap::new(),
             local_references: BTreeSet::new(),
             local_pointers: BTreeSet::new(),
+            file_literals: Default::default(),
             string_literals: Vec::new(),
             loop_iterators: Vec::new(),
             body_end_scope: None,

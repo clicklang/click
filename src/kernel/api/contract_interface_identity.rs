@@ -325,6 +325,10 @@ impl<'a> Names<'a> {
                 self.expression(data);
                 self.expression(count);
             }
+            PointerWithAddress { pointer, address } => {
+                self.expression(pointer);
+                self.expression(address);
+            }
             If {
                 condition,
                 then_branch,

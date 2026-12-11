@@ -1681,6 +1681,7 @@ fn collect_spec_program_variables(
                     | SpecExpression::SliceLength(_)
                     | SpecExpression::SliceData(_)
                     | SpecExpression::SliceFromRawParts { .. }
+                    | SpecExpression::PointerWithAddress { .. }
                     | SpecExpression::PureFunctionApplication { .. }
                     | SpecExpression::IntegerToMachine { .. }
                     | SpecExpression::AlgebraicMatch { .. } => {}

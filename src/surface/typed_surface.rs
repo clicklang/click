@@ -317,6 +317,12 @@ pub(crate) enum SurfaceTerm {
         data: Box<SurfaceTerm>,
         count: Box<SurfaceTerm>,
     },
+    /// `with_address(pointer, address)`: `pointer`'s provenance, bounds and
+    /// type at the `uint64` word `address`.
+    PointerWithAddress {
+        pointer: Box<SurfaceTerm>,
+        address: Box<SurfaceTerm>,
+    },
     /// `value`, defined where `requirement` holds: a subslice's component
     /// owes its bounds.
     Requires {
@@ -1876,6 +1882,16 @@ fn refines_term<'a>(
         ) => {
             pair(data, context_data);
             pair(count, context_count);
+        }
+        (
+            T::PointerWithAddress { pointer, address },
+            T::PointerWithAddress {
+                pointer: context_pointer,
+                address: context_address,
+            },
+        ) => {
+            pair(pointer, context_pointer);
+            pair(address, context_address);
         }
         (
             T::Requires { requirement, value },

@@ -3619,8 +3619,9 @@ refused when it is not held. The kernel names it
 `ResourceFact::ALLOCATION_RESOURCE_NAME`: it is an exclusive token with no
 body, it grants no read or write access by itself, and an owned positive
 instance supplies the fact that `base[0..bytes]` lies inside one block. The base
-argument accepts any modeled data, pointer-array or struct pointer; the owned
-range keeps the pointer's own element width. An `extern` allocator contract
+argument accepts modeled data, pointer-array and struct pointers, including
+`void *`. A memory clause over a `void *` names an element type through a cast.
+An `extern` allocator contract
 writes `produces allocation(result, bytes);`
 ([C allocation](c.md#heap-allocation)), or `allocates(result, bytes);` when
 the allocation is new, a block no earlier pointer reaches

@@ -317,14 +317,22 @@ pub(in crate::surface) fn asserted_condition<'s>(
     proposition: &Proposition,
     statement: &'s ProgramStatement,
 ) -> Option<&'s ProgramExpression> {
-    let Proposition::Equal(Term::ProgramValue(_), Term::ProgramValue(one)) = proposition else {
-        return None;
+    let format = crate::kernel::MachineIntegerType::Int32;
+    let one = match proposition {
+        Proposition::Equal(Term::ProgramValue(_), Term::ProgramValue(one)) => {
+            one.machine_word(format)?
+        }
+        Proposition::ConditionIs(condition, true) => {
+            let (carrier, relation, [left, right]) = condition.producer_view().comparison()?;
+            if carrier != format || relation != crate::kernel::CompareRelation::Equal {
+                return None;
+            }
+            left.boolean_conversion()?;
+            right
+        }
+        _ => return None,
     };
-    if one
-        .machine_word(crate::kernel::MachineIntegerType::Int32)?
-        .literal()
-        != Some(OldMachineTerm::constant(1))
-    {
+    if one.literal() != Some(OldMachineTerm::constant(1)) {
         return None;
     }
     let mut pending = vec![statement];

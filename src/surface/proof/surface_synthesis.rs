@@ -4677,6 +4677,7 @@ fn synthesize_surface_atomic_proposition(
     if let Proposition::MemoryReadDefined {
         at,
         memory,
+        point,
         pointer,
         value_type,
         ..
@@ -4713,7 +4714,8 @@ fn synthesize_surface_atomic_proposition(
                         SYNTHESIS_RECORDED_POINTS.with(|slot| {
                             let slot = slot.borrow();
                             let points = slot.as_ref()?;
-                            let selector = points.point_name((*at)?)?;
+                            // An implicit read still retains its execution point.
+                            let selector = points.point_name(at.or_else(|| point.id())?)?;
                             let recorded = points.get_exact(selector)?;
                             matches_point(recorded).then(|| (selector.clone(), recorded.clone()))
                         })
@@ -11175,8 +11177,28 @@ fn synthesize_cell_place(
             })
         })
         .or_else(|| {
-            let word = pointer.shared().integer_address_operand()?;
-            raise_integer_address_pointer(word, parameter_binding, state, bound_variables)
+            if let Some(word) = pointer.shared().integer_address_operand() {
+                return raise_integer_address_pointer(
+                    word,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                );
+            }
+            // A rewritten cell can retain a byte displacement from a pointer
+            // reconstructed from a word. Raise the cast at its own read point.
+            let AddressBase::PureFunctionApplication(_) = &pointer.base else {
+                return None;
+            };
+            let OffsetView::Constant(bytes) = pointer.offset.view() else {
+                return None;
+            };
+            let bytes = u32::try_from(bytes).ok().filter(|bytes| *bytes != 0)?;
+            let origin = pointer.with_offset(AddressOffset::constant(0));
+            let word = origin.shared().integer_address_operand()?;
+            let cast =
+                raise_integer_address_pointer(word, parameter_binding, state, bound_variables)?;
+            synthesize_byte_offset(cast, bytes)
         })?;
     // A pointer load no place names spells at Click's untyped `Pointer`,
     // whatever type the kernel decoded it at (`design/loads.md`, "Raising").
@@ -14999,6 +15021,14 @@ fn synthesize_pointer_equality_operand(
     if value.is_wide() {
         return slices::raise_slice(value, parameter_binding, state, bound_variables);
     }
+    let with_root_bounds = |expression| {
+        spelled_with_checked_root_bounds(
+            expression,
+            value.address(),
+            value.program_type(),
+            value.bounds_are_known() && value.bounds().is_none(),
+        )
+    };
     if let Some(name) = pointer_names::native_name(&ProgramValue::Pointer(value.clone())) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             name.into(),
@@ -15015,7 +15045,7 @@ fn synthesize_pointer_equality_operand(
     let binder_addressed = binder_addressed_pointer(value, bound_variables);
     match binder_addressed {
         Some(BinderAddressed::Own(binder)) => {
-            return Some(SyntaxTerm::ProgramExpression(binder));
+            return with_root_bounds(SyntaxTerm::ProgramExpression(binder));
         }
         // A C local can hold exactly this value, such as the read a
         // binder's address was recovered for.
@@ -15089,8 +15119,9 @@ fn synthesize_pointer_equality_operand(
         };
         // The value's complete-word read fixes where the cast takes place.
         // The numeric read can name bytes from an earlier cell version.
+        let read_origin = value.complete_word_read_origin();
         let split_origin = read.as_ref().and_then(|(numeric, cell, kind)| {
-            let origin = value.complete_word_read_origin()?;
+            let origin = read_origin.as_ref()?;
             (origin.defining_address == *cell
                 && matches!(origin.displacement.view(), OffsetView::Constant(0))
                 && (!numeric.is_exact_read() || numeric.is_cell_version())
@@ -15102,23 +15133,25 @@ fn synthesize_pointer_equality_operand(
                 && origin.point != **numeric)
                 .then_some(origin)
         });
-        let cast_at = |selected: &ExecutionState, cell: Option<&Address>| {
+        let cast_at = |selected: &ExecutionState, cell: Option<(&Address, bool)>| {
             let Some(word) = raise_kernel_term(&root, parameter_binding, selected, bound_variables)
             else {
                 note_reason(|| "integer-converted pointer: its word has no spelling".into());
                 return None;
             };
-            let read_at_cast = if let Some(cell) = cell {
-                Some(
-                    synthesize_cell_place(
-                        cell,
-                        format.program_type(),
-                        parameter_binding,
-                        selected,
-                        bound_variables,
-                    )?
-                    .0,
-                )
+            let read_at_cast = if let Some((cell, exact)) = cell {
+                let (place, _) = synthesize_cell_place(
+                    cell,
+                    format.program_type(),
+                    parameter_binding,
+                    selected,
+                    bound_variables,
+                )?;
+                Some(if exact {
+                    SyntaxTerm::Exact(Box::new(place))
+                } else {
+                    place
+                })
             } else {
                 None
             };
@@ -15131,6 +15164,26 @@ fn synthesize_pointer_equality_operand(
                 allow_saved_address,
             )
         };
+        // A nested typed load inside a word cast can select an earlier cell
+        // version. When the word and its complete read name the same point,
+        // `exact` keeps that version inside the cast.
+        if pointee_struct.is_none()
+            && mask_on_left.is_some()
+            && let Some((numeric, cell, kind)) = read.as_ref()
+            && numeric.is_cell_version()
+            && matches!(cell.base, AddressBase::Load(_))
+            && Some(*kind) == crate::kernel::LoadKind::of_type(format.program_type())
+            && read_origin.as_ref().is_some_and(|origin| {
+                origin.point == **numeric
+                    && origin.defining_address == *cell
+                    && matches!(origin.displacement.view(), OffsetView::Constant(0))
+            })
+            && let Some(cast) = synthesize_at_read_origin(numeric, state, |selected| {
+                cast_at(selected, Some((cell, true)))
+            })
+        {
+            return Some(cast);
+        }
         let cast = if let Some(origin) = &split_origin
             && state
                 .program_point()
@@ -15138,12 +15191,12 @@ fn synthesize_pointer_equality_operand(
                 != origin.point
         {
             synthesize_at_read_origin(&origin.point, state, |selected| {
-                cast_at(selected, Some(&origin.defining_address))
+                cast_at(selected, Some((&origin.defining_address, false)))
             })
         } else {
             cast_at(
                 state,
-                split_origin.as_ref().map(|origin| &origin.defining_address),
+                split_origin.map(|origin| (&origin.defining_address, false)),
             )
             .or_else(|| {
                 // Equal bytes can outlive the C name that reads them.
@@ -15158,7 +15211,7 @@ fn synthesize_pointer_equality_operand(
                     if selected_point.point_for_read(cell, *kind).as_ref() == Some(*numeric)
                         || selected_point.names_exact_read(numeric)
                     {
-                        cast_at(selected, Some(cell))
+                        cast_at(selected, Some((cell, false)))
                     } else {
                         None
                     }
@@ -15170,7 +15223,7 @@ fn synthesize_pointer_equality_operand(
                 "integer-converted pointer: its word is not a C expression at one point".into()
             });
         }
-        return cast;
+        return cast.and_then(with_root_bounds);
     }
     let address_read = value
         .address()
@@ -15242,12 +15295,7 @@ fn synthesize_pointer_equality_operand(
         state,
         bound_variables,
     )?;
-    expression = spelled_with_checked_root_bounds(
-        expression,
-        value.address(),
-        value.program_type(),
-        value.bounds_are_known() && value.bounds().is_none(),
-    )?;
+    expression = with_root_bounds(expression)?;
     // A literal can carry the complete admitted pointer. Rebuilding it from
     // the address alone discards its declaration's qualifiers and domain.
     if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(held)) = &mut expression
