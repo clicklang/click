@@ -1630,6 +1630,33 @@ fn collect_algebraic_value_carriers<'a>(
     }
 }
 
+/// A C Boolean is walked as its compatibility word would be: a stored word
+/// as stored, a cast through its condition and a literal as a leaf. Other
+/// roots keep the compatibility word.
+fn collect_bool_value_carriers(
+    value: &crate::kernel::RetainedBool,
+    variables: &mut CarrierVariables,
+) {
+    if let MachineOperandView::Shared(root) = value.operand_view()
+        && let Some(word) = root.retained_machine_input()
+    {
+        return collect_bitvector_carriers(word, variables);
+    }
+    if let Some((_, condition)) = value.cast_operand() {
+        if variables.visit() {
+            let condition =
+                StoredConditionTerm::from_root(condition.clone()).expect("Boolean cast");
+            collect_stored_condition_carriers(&condition, variables);
+        }
+        return;
+    }
+    if value.written_literal_bits().is_some() {
+        variables.visit();
+        return;
+    }
+    collect_bitvector_carriers(value.old_form(), variables);
+}
+
 fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierVariables) {
     if !variables.visit() {
         return;
@@ -1644,7 +1671,7 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
         }
         ProgramValue::Parameter(term) => collect_algebraic_carriers(term, variables),
         ProgramValue::Void => {}
-        ProgramValue::Bool(term) => collect_bitvector_carriers(term.old_form(), variables),
+        ProgramValue::Bool(term) => collect_bool_value_carriers(term, variables),
         ProgramValue::Float32(term) => collect_bitvector_carriers(term.old_form(), variables),
         ProgramValue::Float64(term) => collect_bitvector_carriers(term.old_form(), variables),
         value @ (ProgramValue::Int8(_)
@@ -13680,6 +13707,46 @@ mod tests {
                 assert_eq!(carriers.algebraic, expected.algebraic);
                 assert_eq!(carriers.pointer_terms, expected.pointer_terms);
                 assert_eq!(carriers.read_terms, expected.read_terms);
+                assert_eq!(carriers.nodes, expected.nodes);
+            }
+        }
+    }
+
+    #[test]
+    fn boolean_values_walk_their_roots_without_a_compatibility_word() {
+        use crate::kernel::RetainedBool;
+        let _session = VerificationSession::enter();
+        let compared = Variable(1_007_520);
+        let condition = StoredConditionTerm::signed_less_equal(
+            OldMachineTerm::constant(4),
+            OldMachineTerm::var(compared),
+        );
+        let values = [
+            RetainedBool::from_truth(&condition),
+            RetainedBool::literal(true),
+        ];
+        for (index, value) in values.into_iter().enumerate() {
+            let program_value = ProgramValue::Bool(value);
+            let walked = [None, Some(Vec::new())].map(|pointer_terms| {
+                let mut carriers = CarrierVariables::for_rewrite(false);
+                carriers.pointer_terms = pointer_terms;
+                collect_program_value_carriers(&program_value, &mut carriers);
+                carriers
+            });
+            let ProgramValue::Bool(value) = &program_value else {
+                unreachable!()
+            };
+            assert!(!value.has_compatibility_word(), "the walk built the word");
+            assert_eq!(walked[0].program_values.contains(&compared), index == 0);
+            for carriers in walked {
+                let mut expected = CarrierVariables::for_rewrite(false);
+                expected.pointer_terms = carriers.pointer_terms.as_ref().map(|_| Vec::new());
+                expected.visit();
+                collect_bitvector_carriers(value.old_form(), &mut expected);
+                assert_eq!(carriers.program_values, expected.program_values);
+                assert_eq!(carriers.integer, expected.integer);
+                assert_eq!(carriers.algebraic, expected.algebraic);
+                assert_eq!(carriers.pointer_terms, expected.pointer_terms);
                 assert_eq!(carriers.nodes, expected.nodes);
             }
         }
