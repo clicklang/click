@@ -1947,12 +1947,13 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         // Every witness from `first` up is fresh: it is above each witness the
         // state and the goal name.
         let mut next = first.0;
-        let cases = crate::kernel::api::algebraic_constructor_case_equations(value, &mut || {
-            let variable = Variable::witness(next);
-            next += 1;
-            variable
-        })
-        .ok_or("match requires a supported datatype with a nonempty constructor family")?;
+        let cases =
+            crate::kernel::api::algebraic_constructor_case_equations(value, false, &mut || {
+                let variable = Variable::witness(next);
+                next += 1;
+                variable
+            })
+            .ok_or("match requires a supported datatype with a nonempty constructor family")?;
         if next > first.0 {
             crate::kernel::quantifiers::note_issued_witness(next - 1);
         }

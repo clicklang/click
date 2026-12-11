@@ -2123,6 +2123,88 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn a_callback_result_names_the_cell_read_in_its_postcondition() {
+        let records = round_trip_records(
+            "c_contract_executes_acquire_nonnull.md",
+            include_str!("../../../mdtests/c_contract_executes_acquire_nonnull.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[2] == "condition:Compare(int32 ==)"
+                    && row[7].contains("at(function.exit, result)")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn void_pointer_arithmetic_raises_as_a_pointer_sum() {
+        let source = r#"verifying "prev.c";
+void *prev(void *q) {
+    ensures result == q - 1;
+} by {
+    have q - 1 == q - 1 by close();
+    step();
+    close();
+}
+"#;
+        let c = [("prev.c", "void *prev(void *q) { return q - 1; }")];
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &c).unwrap();
+        });
+        let records = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        let raised = records
+            .iter()
+            .find(|row| row[2] == "condition:AddressEqual" && row[7].contains("q + -1"))
+            .unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(raised[0], "same", "{raised:?}");
+        let replay = source.replace("q - 1 == q - 1", raised[7]);
+        crate::surface::verify_c_sources(&replay, &c).unwrap();
+    }
+
+    #[test]
+    fn matching_a_restored_resource_binds_its_captured_pointer() {
+        for (name, text) in [
+            (
+                "do_while_restored_frame_remains_separate.md",
+                include_str!("../../../mdtests/do_while_restored_frame_remains_separate.md"),
+            ),
+            (
+                "do_while_restored_field_frame_remains_separate.md",
+                include_str!("../../../mdtests/do_while_restored_field_frame_remains_separate.md"),
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            assert!(
+                records
+                    .iter()
+                    .any(|row| { row[4] == "unfold" && row[2] == "condition:PointerEqual" }),
+                "{records:#?}"
+            );
+            assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+        }
+    }
+
+    #[test]
+    fn a_field_slot_keeps_its_carrier_when_the_slot_includes_padding() {
+        let records = round_trip_records(
+            "preserve_reads_a_field_whose_slot_ends_in_padding.md",
+            include_str!("../../../mdtests/preserve_reads_a_field_whose_slot_ends_in_padding.md"),
+        );
+        let fact = "separate(region(0).footprint, memory(t->tag))";
+        assert!(
+            records
+                .iter()
+                .any(|row| { row[0] == "same" && row[2] == "ResourceSeparate" && row[7] == fact }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn a_range_of_static_storage_uses_the_scalar_address() {
         let records = round_trip_records(
             "program_entry_resource_bindings.md",

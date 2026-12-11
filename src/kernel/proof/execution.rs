@@ -10441,13 +10441,18 @@ impl ExecutionProofCore {
             matched_resource_field,
         );
         let mut exhausted = false;
-        let equations =
-            crate::kernel::api::algebraic_constructor_case_equations(value, &mut || {
+        // Resource unfolding still uses the concrete model's payload, so
+        // its facts and the written arm need to refer to one pointer value.
+        let equations = crate::kernel::api::algebraic_constructor_case_equations(
+            value,
+            matched_resource_field.is_some(),
+            &mut || {
                 binders.issue().unwrap_or_else(|| {
                     exhausted = true;
                     Variable::produced(crate::kernel::Producer::AlgebraicBinder, u64::MAX)
                 })
-            })?;
+            },
+        )?;
         if exhausted {
             return None;
         }

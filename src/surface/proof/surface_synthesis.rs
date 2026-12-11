@@ -9282,6 +9282,9 @@ pub(super) fn synthesize_surface_resource_subject(
     {
         return Some(subject);
     }
+    if let Some(field) = synthesize_record_field_slot(range, parameter_binding, state) {
+        return Some(ResourceSubject::Memory(field));
+    }
     if let Some(subject) = prepared_parameter_memory(range) {
         return Some(subject);
     }
@@ -9522,6 +9525,103 @@ pub(super) fn synthesize_surface_resource_subject(
             },
         },
     }))
+}
+
+/// Spells a field slot that includes padding before the next member in the
+/// coordinates of its struct. A byte view can select another carrier.
+fn synthesize_record_field_slot(
+    range: &crate::kernel::MemoryRange,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<ContractSegment> {
+    if range.has_wide_bounds() {
+        return None;
+    }
+    let (start, end) = range.bound_terms();
+    let width = range.element_width();
+    let first = start.as_const()?.checked_mul(width)?;
+    let last = end.as_const()?.checked_mul(width)?;
+    let (base, layout) =
+        state
+            .locals()
+            .pointer_objects_at(range.base())
+            .find_map(|(name, pointer)| {
+                crate::instrumentation::record_deterministic_work(1);
+                if !has_surface_iterator_binding(name)
+                    || name.local_id().is_some_and(|id| id.is_temporary())
+                    || crate::kernel::MemoryRange::from_pointer_value(
+                        pointer,
+                        start.clone(),
+                        end.clone(),
+                        width,
+                    ) != *range
+                {
+                    return None;
+                }
+                let layout = SYNTHESIS_STRUCT_OWNERS
+                    .with(|slot| {
+                        let slot = slot.borrow();
+                        let owners = slot.as_ref()?;
+                        name.struct_name()
+                            .and_then(|tag| owners.structs.get(tag))
+                            .or_else(|| owners.locals.get(name))
+                            .cloned()
+                    })
+                    .or_else(|| {
+                        let parameter = parameter_binding
+                            .parameters
+                            .get(parameter_binding.index?.position(name.source_name())?)?;
+                        if !parameter.matches_binding(name) {
+                            return None;
+                        }
+                        parameter.pointee_struct_layout().cloned()
+                    })?;
+                layout.size().bytes()?;
+                Some((
+                    ProgramExpression::Variable(surface_local_name(name)),
+                    layout,
+                ))
+            })?;
+    let (name, field) = layout
+        .fields()
+        .iter()
+        .find(|(_, field)| field.offset().bytes() == Some(first))?;
+    if field.array_shape().is_some()
+        || field.interface_type().array_length().is_some()
+        || (field.interface_type() == InterfaceType::Int32
+            && (field.struct_name().is_some() || field.union_name().is_some()))
+    {
+        return None;
+    }
+    let slot_end = layout
+        .fields()
+        .values()
+        .filter_map(|other| other.offset().bytes())
+        .filter(|at| *at > first)
+        .min()?;
+    let element_width = match field.interface_type() {
+        InterfaceType::Char(_) | InterfaceType::UInt8 | InterfaceType::Int8 => 1,
+        InterfaceType::Int16 | InterfaceType::UInt16 => 2,
+        InterfaceType::Int64(_) | InterfaceType::UInt64(_) | InterfaceType::Float64 => 8,
+        _ => 4,
+    };
+    (slot_end == last && last - first > field.byte_width() && width == element_width).then(|| {
+        ContractSegment {
+            element_type: None,
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base,
+            start: ProgramExpression::value(int32(first / width)),
+            end: ProgramExpression::value(int32(last / width)),
+            surface: ContractSegmentSurface::Field {
+                base: None,
+                name: name.clone(),
+                element_type: Some(field.interface_type().to_kernel_type()),
+                element_width: Some(width),
+                value_bytes: Some(width),
+            },
+        }
+    })
 }
 
 /// A local whose complete pointer names the member range's carrier.
@@ -10265,7 +10365,14 @@ fn synthesize_cell_place(
         return Some((element, value_type));
     }
     let address =
-        synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
+        synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)
+            .or_else(|| {
+            // A callback postcondition can read through its return pointer
+            // from a view recorded before the result had a local name.
+            function_result_pointer_name(|result| {
+                result.address().shared().syntax_equal(pointer.shared())
+            })
+        })?;
     // A pointer load no place names spells at Click's untyped `Pointer`,
     // whatever type the kernel decoded it at (`design/loads.md`, "Raising").
     let load_type = if untyped {
@@ -13170,6 +13277,7 @@ fn parameter_element_pointer(
         crate::languages::interface::InterfaceType::Slice(element) if base.is_wide() => {
             element.thin_pointer_type().pointee_type()?.byte_width()
         }
+        InterfaceType::VoidPointer => 1,
         interface_type => interface_type.pointee_type()?.to_kernel_type().byte_width(),
     };
     let name = parameter_pointer_name(parameter, argument);
@@ -13222,7 +13330,7 @@ fn parameter_element_pointer(
             });
         }
     };
-    named_element_pointer(
+    let expression = named_element_pointer(
         pointer,
         base,
         element_width,
@@ -13230,7 +13338,18 @@ fn parameter_element_pointer(
         parameter_binding,
         state,
         bound_variables,
-    )
+    )?;
+    // GNU void pointer arithmetic steps by bytes. Keep its source sum in
+    // pointer context, where it lowers with that stride.
+    if parameter.interface_type() == InterfaceType::VoidPointer
+        && let SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, index)) = expression
+    {
+        return Some(SyntaxTerm::Add(
+            Box::new(SyntaxTerm::ProgramExpression(*base)),
+            Box::new(SyntaxTerm::ProgramExpression(*index)),
+        ));
+    }
+    Some(expression)
 }
 
 /// A pointer into the object `name` names, whose address is `base`, at
