@@ -1143,12 +1143,26 @@ arithmetic domain is known. Shift counts and float-to-integer conversion
 bounds also remain available to a written proof. Ternary and short-circuit
 expressions over initialized, nonvolatile scalar bindings retain their
 arithmetic checks under the source guard, including nested conditions.
-A directly indexed read in either arm keeps its strict access bounds under the
-same guard, even when the arm is skipped. Written proofs also retain assertion
-truth, the common allocation required for pointer subtraction and ordering,
-and the in-bounds or one-past range for a signed displacement from the base
-of a directly held array. A symbolic read of local storage retains its
-initialization check when the written address still needs evidence.
+A directly indexed read of a held range or a local array keeps its strict
+access bounds. A wide held range uses its original `uint64` index and bounds.
+A computed subscript retains both its own arithmetic conditions and the
+access bounds on its resulting machine value. A compound update keeps one
+access condition and the domain of its arithmetic. A conditional pointer
+formation keeps its bounds under the arm's written guard.
+When a conditional arm directly reads an indexed element, the written guard
+covers the subscript's arithmetic, its access bounds, and any initialization
+condition. Those conditions are available when the arm is skipped. Recorded allocations and uninitialized input
+ranges keep an initialization condition if the written address still needs
+evidence. Written proofs also retain assertion truth, the common allocation
+required for pointer subtraction and ordering, and the in-bounds or one-past
+range for a displacement from the base of a directly held array. This
+includes `uint64` displacements into wide ranges and `&data[i]` for separately
+allocated local arrays. A signed subtraction from the start of an array
+keeps the bounds of its resulting displacement. Advancing a pointer whose
+address already contains one exact signed index also keeps the arithmetic
+condition for its accumulated index. A checked reference keeps the
+obligation that its entire referent is live when the memory layout alone
+does not establish it.
 Other operation checks can still decide safety before emitting an obligation.
 Adding a fact can discharge those checks inline and change which written
 `by` or `requires` proofs the step accepts.

@@ -17203,6 +17203,19 @@ impl Parser {
                     },
                 ))
             }
+            CExpression::UnionAddress {
+                pointer,
+                union_name,
+            } => {
+                let (prefix, pointer) = self.lower_expression_calls(*pointer)?;
+                Ok((
+                    prefix,
+                    CExpression::UnionAddress {
+                        pointer: Box::new(pointer),
+                        union_name,
+                    },
+                ))
+            }
             CExpression::Field {
                 pointer,
                 field_type,
@@ -19381,12 +19394,12 @@ impl Parser {
                             || aggregate_result
                             || matches!(&expression, CExpression::UnionAddress { .. })
                         {
-                            self.resolve_field_access(&expression, &field_name)?
+                            self.resolve_field_access(&expression, &field_name, dot)?
                         } else {
                             self.resolve_array_struct_field_access(&expression, &field_name)?
                         }
                     } else {
-                        self.resolve_field_access(&expression, &field_name)?
+                        self.resolve_field_access(&expression, &field_name, dot)?
                     };
                     expression = if let Some(union_name) = union_base {
                         CExpression::UnionField {
@@ -20395,6 +20408,7 @@ impl Parser {
         &self,
         base: &CExpression,
         field_name: &str,
+        dot: bool,
     ) -> Result<
         (
             CExpression,
@@ -20410,6 +20424,13 @@ impl Parser {
     > {
         let (struct_name, union_name) = match base {
             CExpression::Assignment { .. } => (self.struct_pointer_name(base), None),
+            CExpression::Call { function_name, .. } if !dot => {
+                let struct_name = self
+                    .function_declaration_for_call(function_name)
+                    .filter(|function| function.return_type == InterfaceType::Int32Pointer)
+                    .and_then(|function| function.return_pointer_struct_name.clone());
+                (struct_name, None)
+            }
             CExpression::Call { .. }
             | CExpression::IndirectCall { .. }
             | CExpression::Ternary { .. }
@@ -20490,26 +20511,23 @@ impl Parser {
             }
             if field.struct_name.is_some()
                 || field.union_name.is_some()
-                || matches!(
-                    field.interface_type,
-                    InterfaceType::Int32Array(_)
-                        | InterfaceType::Int128Array(_)
-                        | InterfaceType::Int64Array(_, _)
-                        | InterfaceType::UInt128Array(_)
-                        | InterfaceType::UInt64Array(_, _)
-                        | InterfaceType::CharArray(_, _)
-                        | InterfaceType::UInt8Array(_)
-                        | InterfaceType::Float32Array(_)
-                        | InterfaceType::Float64Array(_)
-                        | InterfaceType::PointerArray(_, _, _)
-                )
+                || field.array_shape.is_some()
             {
                 return Err(self.error_here(format!(
                     "union `{union_name}` member `{field_name}` has a parsed ABI layout but compound member access is not yet supported"
                 )));
             }
+            let pointer = offset_field_pointer(base.clone(), field.offset_bytes);
+            let pointer = if field.interface_type.array_length().is_some() {
+                CExpression::Subobject {
+                    pointer: Box::new(pointer),
+                    width: field.byte_width,
+                }
+            } else {
+                pointer
+            };
             return Ok((
-                offset_field_pointer(base.clone(), field.offset_bytes),
+                pointer,
                 field.interface_type,
                 None,
                 None,

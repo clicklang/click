@@ -599,9 +599,9 @@ fn adjacent_range_separation(
         )
 }
 
-/// An exact signed index equality identifies one local cell in the
-/// proposition's own memory state.
-pub(in crate::kernel) fn known_initialized_local_index(
+/// An exact signed index equality identifies a cell at the written base
+/// in the proposition's own memory state.
+pub(in crate::kernel) fn known_initialized_index(
     goal: &Proposition,
     assumptions: &PureFactContext,
 ) -> bool {
@@ -614,11 +614,15 @@ pub(in crate::kernel) fn known_initialized_local_index(
     else {
         return false;
     };
-    if !pointer.base.is_local_block() {
+    if !pointer.base.is_local_block() && pointer.base != AddressBase::ExternalArgument {
         return false;
     }
+    let base = pointer.object_base();
+    let Some(offset) = pointer.offset_from_base(&base) else {
+        return false;
+    };
     let (terms, displacement) =
-        crate::kernel::reasoning::memory_resolution::offset_atoms_and_constant(&pointer.offset);
+        crate::kernel::reasoning::memory_resolution::offset_atoms_and_constant(&offset);
     let [term] = terms.as_slice() else {
         return false;
     };
@@ -630,7 +634,10 @@ pub(in crate::kernel) fn known_initialized_local_index(
             .and_then(|index| index.checked_mul(byte_width))
             .and_then(|scaled| displacement.checked_add(scaled));
     offset.is_some_and(|offset| {
-        let cell = Address::new(pointer.base.clone(), AddressOffset::constant(offset));
+        let cell = base.with_offset(AddressOffset::add(
+            base.offset.clone(),
+            AddressOffset::constant(offset),
+        ));
         memory.indexed_read_is_defined(&cell, *value_type)
     })
 }

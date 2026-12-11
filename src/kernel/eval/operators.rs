@@ -117,6 +117,14 @@ pub(super) fn retained_signed_arithmetic_requirement(
     if !retains_written_statement_domains(assumptions) {
         return None;
     }
+    Some(signed_arithmetic_requirement(format, op, [left, right]))
+}
+
+pub(super) fn signed_arithmetic_requirement(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    [left, right]: [MachineOperandView<'_>; 2],
+) -> ProofObligation {
     let goal = Proposition::signed_arithmetic_domain_views(format, op, left, right);
     let context = match op {
         MachineBinaryOp::Add => "signed addition requires a representable result",
@@ -128,7 +136,7 @@ pub(super) fn retained_signed_arithmetic_requirement(
         .with_context(context)
         .with_statement_entry_required(true);
     obligation.signed_arithmetic_bound = true;
-    Some(obligation)
+    obligation
 }
 
 #[cfg(test)]

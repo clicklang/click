@@ -1647,6 +1647,19 @@ pub(super) fn evaluate_native_expression_paths(
             assumptions,
             budget,
         )?,
+        ProgramExpression::AddressOf(target)
+            if retains_written_statement_domains(assumptions)
+                && let ProgramExpression::Index(base, index) = target.as_ref() =>
+        {
+            retained_expression::evaluate_index_address_paths(
+                state,
+                target,
+                [base, index],
+                retained_expression::PointerResultUse::Value,
+                assumptions,
+                budget,
+            )?
+        }
         ProgramExpression::AddressOf(target) => {
             address_of_lvalue_paths(state, target, assumptions, budget)?
         }
@@ -1687,6 +1700,27 @@ pub(super) fn evaluate_native_expression_paths(
                             ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
                         continue;
                     }
+                    let loadable = || {
+                        Proposition::memory_loadable(
+                            state.memory(),
+                            state.memory_point(),
+                            pointer.address().clone(),
+                            OldMachineTerm::constant(width).into(),
+                            false,
+                        )
+                    };
+                    let context =
+                        "reference binding requires live storage for the complete referent";
+                    if retains_written_statement_domains(assumptions) {
+                        if !state.memory().access_in_bounds(pointer.address(), width) {
+                            path.obligations.push(
+                                ProofObligation::verification_condition(loadable())
+                                    .with_context(context)
+                                    .with_statement_entry_required(true),
+                            );
+                        }
+                        continue;
+                    }
                     // A wide range states no loadable fact, which counts
                     // bytes in 32 bits. A held range that permits reading
                     // the whole referent is the same evidence of live
@@ -1706,14 +1740,8 @@ pub(super) fn evaluate_native_expression_paths(
                     let _ = add_proof_obligation_with_context(
                         &mut path.obligations,
                         assumptions,
-                        Proposition::memory_loadable(
-                            state.memory(),
-                            state.memory_point(),
-                            pointer.address().clone(),
-                            OldMachineTerm::constant(width).into(),
-                            false,
-                        ),
-                        Some("reference binding requires live storage for the complete referent"),
+                        loadable(),
+                        Some(context),
                     );
                 }
             }
@@ -3241,6 +3269,22 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<LValuePath>> {
+    evaluate_program_lvalue_paths_with_bounds(
+        state,
+        expression,
+        assumptions,
+        budget,
+        retained_expression::PointerResultUse::Access,
+    )
+}
+
+pub(super) fn evaluate_program_lvalue_paths_with_bounds(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+    result_use: retained_expression::PointerResultUse,
+) -> ExecutionResult<Vec<LValuePath>> {
     budget.consume_expression_step()?;
     let paths = match expression {
         ProgramExpression::Variable(name) => vec![LValuePath {
@@ -3330,6 +3374,7 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
             for pointer_path in retained_expression::evaluate_access_address_paths(
                 state,
                 pointer_expression,
+                result_use,
                 assumptions,
                 budget,
             )? {
@@ -3393,6 +3438,7 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
             for pointer_path in retained_expression::evaluate_access_address_paths(
                 state,
                 pointer_expression,
+                result_use,
                 assumptions,
                 budget,
             )? {
@@ -3451,8 +3497,20 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
                 }]);
             };
             let mut paths = Vec::new();
-            for pointer_path in evaluate_program_add_paths(state, base, index, assumptions, budget)?
-            {
+            let pointer_paths =
+                if !matches!(result_use, retained_expression::PointerResultUse::Access) {
+                    retained_expression::evaluate_index_address_paths(
+                        state,
+                        expression,
+                        [base, index],
+                        result_use,
+                        assumptions,
+                        budget,
+                    )?
+                } else {
+                    evaluate_program_add_paths(state, base, index, assumptions, budget)?
+                };
+            for pointer_path in pointer_paths {
                 paths.push(match pointer_path.outcome {
                     ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) => LValuePath {
                         outcome: LValueOutcome::LValue(
@@ -3576,8 +3634,19 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
             .assume_proposition(upper.clone())
     });
     let assumptions = conditional_context.as_ref().unwrap_or(assumptions);
+    let result_use = if bounds.is_none() && retains_written_statement_domains(assumptions) {
+        retained_expression::PointerResultUse::IndexedRead
+    } else {
+        retained_expression::PointerResultUse::Access
+    };
     let mut paths = Vec::new();
-    for lvalue_path in evaluate_program_lvalue_paths(state, expression, assumptions, budget)? {
+    for lvalue_path in evaluate_program_lvalue_paths_with_bounds(
+        state,
+        expression,
+        assumptions,
+        budget,
+        result_use,
+    )? {
         paths.extend(read_retained_lvalue_paths(
             state,
             lvalue_path.outcome,
@@ -3619,6 +3688,60 @@ pub(super) fn indexed_access_bounds(
     target: &ProgramExpression,
     access: IndexedAccess,
 ) -> Option<[Proposition; 2]> {
+    indexed_access_plan(state, target, access)?.bounds
+}
+
+struct IndexedAccessPlan<'a> {
+    bounds: Option<[Proposition; 2]>,
+    storage: IndexedStorage<'a>,
+    index: OldMachineTerm,
+    element_type: ProgramType,
+}
+
+enum IndexedStorage<'a> {
+    LocalArray(&'a Address),
+    HeldRange {
+        base: &'a Pointer,
+        range: &'a MemoryRange,
+        wide: bool,
+    },
+}
+
+pub(super) fn has_written_indexed_read_plan(
+    state: &ExecutionState,
+    target: &ProgramExpression,
+) -> bool {
+    indexed_access_plan(state, target, IndexedAccess::Read).is_some()
+}
+
+/// Prepare a guarded arm's conditions without fetching the selected element.
+pub(super) fn prepare_indexed_read_requirements(
+    state: &ExecutionState,
+    target: &ProgramExpression,
+) -> Option<Vec<ProofObligation>> {
+    let plan = indexed_access_plan(state, target, IndexedAccess::Read)?;
+    let (base, wide) = match plan.storage {
+        IndexedStorage::LocalArray(slot) => (slot, false),
+        IndexedStorage::HeldRange { base, wide, .. } => (base.address(), wide),
+    };
+    let address =
+        base.offset_by_typed_elements(plan.index, plan.element_type.byte_width(), wide, wide);
+    let mut requirements = Vec::new();
+    requirements.extend(super::memory_loads::written_initialization_requirement(
+        state.memory(),
+        state.path_link(),
+        &address,
+        plan.element_type,
+    ));
+    requirements.extend(plan.bounds.map(indexed_read_requirement));
+    Some(requirements)
+}
+
+fn indexed_access_plan<'a>(
+    state: &'a ExecutionState,
+    target: &ProgramExpression,
+    access: IndexedAccess,
+) -> Option<IndexedAccessPlan<'a>> {
     let implicit = matches!(access, IndexedAccess::ImplicitStore);
     let (base, index) = match target {
         ProgramExpression::Index(base, index) if !implicit => (base.as_ref(), index.as_ref()),
@@ -3633,6 +3756,68 @@ pub(super) fn indexed_access_bounds(
     let ProgramExpression::Variable(name) = base else {
         return None;
     };
+    let (format, index) = match index {
+        ProgramExpression::Variable(name) => {
+            let Some(LocalBinding::Object {
+                value,
+                program_type,
+                volatile: false,
+                ..
+            }) = state.locals.binding(name)
+            else {
+                return None;
+            };
+            let native = value.native();
+            let (format, index) = native.numeric_value().written_integer_operand()?;
+            if MachineIntegerType::from_program_type(*program_type)? != format {
+                return None;
+            }
+            (
+                format,
+                index.try_written_predicate_operand().ok()?.into_owned(),
+            )
+        }
+        ProgramExpression::Value(value) if !implicit => {
+            let format = MachineIntegerType::from_program_type(value.program_type())?;
+            (
+                format,
+                value
+                    .machine_word(format)?
+                    .try_written_predicate_operand()
+                    .ok()?
+                    .into_owned(),
+            )
+        }
+        _ => return None,
+    };
+    let wide = match format {
+        MachineIntegerType::Int32 => false,
+        MachineIntegerType::UInt64 if !implicit => true,
+        _ => return None,
+    };
+    if !implicit
+        && !wide
+        && let Some(LocalBinding::ArrayObject {
+            element_type,
+            length,
+            slot,
+            ..
+        }) = state.locals.binding(name)
+        && program_expression_lvalue_type(state, target)? == *element_type
+    {
+        let end = i32::try_from(*length).ok()? as u32;
+        let bounds = indexed_bound_propositions(
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            StoredConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(end)),
+            implicit,
+        );
+        return Some(IndexedAccessPlan {
+            bounds,
+            storage: IndexedStorage::LocalArray(slot),
+            index,
+            element_type: *element_type,
+        });
+    }
     let Some(LocalBinding::Object {
         value,
         program_type,
@@ -3649,31 +3834,12 @@ pub(super) fn indexed_access_bounds(
         return None;
     }
     let base = value.pointer()?;
-    let index = match index {
-        ProgramExpression::Variable(name) => {
-            let Some(LocalBinding::Object {
-                value,
-                program_type: ProgramType::Int32,
-                volatile: false,
-                ..
-            }) = state.locals.binding(name)
-            else {
-                return None;
-            };
-            let (MachineIntegerType::Int32, index) = value.written_machine()? else {
-                return None;
-            };
-            index
-        }
-        ProgramExpression::Value(value) if !implicit => value.int32_word()?,
-        _ => return None,
-    };
     let address = base.address();
     if address.base != AddressBase::ExternalArgument
         || address != &address.object_base()
         || base.provenance() != &address.object_identity()
         || base.bounds().is_some()
-        || implicit && index.word32_constant().is_some()
+        || implicit && index.as_const().is_some()
     {
         return None;
     }
@@ -3693,12 +3859,41 @@ pub(super) fn indexed_access_bounds(
             range
         }
     };
-    if range.has_wide_bounds() || range.element_width() != element_type.byte_width() {
+    if range.has_wide_bounds() != wide || range.element_width() != element_type.byte_width() {
         return None;
     }
-    let index = index.try_written_predicate_operand().ok()?.into_owned();
-    let lower = StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone());
-    let upper = StoredConditionTerm::signed_less_than(index, range.end().clone());
+    let (lower, upper) = if wide {
+        let (start, end) = range.wide_bounds()?;
+        let compare = |relation, left, right| {
+            StoredConditionTerm::unsigned_word64_order_views(
+                relation,
+                MachineOperandView::Old(left),
+                MachineOperandView::Old(right),
+            )
+        };
+        (
+            compare(CompareRelation::LessEqual, start, &index),
+            compare(CompareRelation::LessThan, &index, end),
+        )
+    } else {
+        (
+            StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
+            StoredConditionTerm::signed_less_than(index.clone(), range.end().clone()),
+        )
+    };
+    Some(IndexedAccessPlan {
+        bounds: indexed_bound_propositions(lower, upper, implicit),
+        storage: IndexedStorage::HeldRange { base, range, wide },
+        index,
+        element_type,
+    })
+}
+
+fn indexed_bound_propositions(
+    lower: StoredConditionTerm,
+    upper: StoredConditionTerm,
+    implicit: bool,
+) -> Option<[Proposition; 2]> {
     if !implicit
         && [lower.producer_view(), upper.producer_view()]
             .into_iter()
@@ -3710,6 +3905,66 @@ pub(super) fn indexed_access_bounds(
         Proposition::condition_is(lower, true),
         Proposition::condition_is(upper, true),
     ])
+}
+
+/// Build a conditional operand's read of an unchanged entry cell. The
+/// written range and its strict bounds supply authority for the same carrier.
+/// The program point supplies the value independently of facts about the cell.
+pub(super) fn prepare_indexed_scalar_read(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<ExecutionValuePath>> {
+    if !matches!(expression, ProgramExpression::Index(..)) {
+        return Ok(None);
+    }
+    let Some(plan) = indexed_access_plan(state, expression, IndexedAccess::Read) else {
+        return Ok(None);
+    };
+    let IndexedStorage::HeldRange { base, range, wide } = plan.storage else {
+        return Ok(None);
+    };
+    if range.has_holes() || base.access_provenance() != range.access_provenance() {
+        return Ok(None);
+    }
+    let value_type = plan.element_type;
+    let width = value_type.byte_width();
+    let address = base
+        .address()
+        .offset_by_typed_elements(plan.index, width, wide, wide);
+    let lvalue = LValue::memory_with_volatile(address.clone(), value_type, false)
+        .with_bounds_of(base)
+        .with_access_class(CAccessClass::of_kernel_type(value_type));
+    if state
+        .memory()
+        .may_read_uninitialized_object(&address, width)
+        || effective_type_refusal(state.memory(), &address, &lvalue).is_some()
+    {
+        return Ok(None);
+    }
+    let origin = state.program_point();
+    let Some(version) =
+        LoadKind::of_type(value_type).and_then(|kind| origin.entry_integer_version(&address, kind))
+    else {
+        return Ok(None);
+    };
+    budget.consume_expression_step()?;
+    let mut path = super::memory_loads::evaluate_program_indexed_read(
+        version,
+        &origin,
+        address,
+        value_type,
+        ExecutionFacts::new(),
+        plan.bounds
+            .into_iter()
+            .map(indexed_read_requirement)
+            .collect(),
+    );
+    if let ExpressionOutcome::Value(value) = &path.outcome {
+        add_retained_local_range_facts(&mut path.facts, assumptions, value);
+    }
+    Ok(Some(path))
 }
 
 /// Reads an lvalue, filing the type range of each narrow integer value the
