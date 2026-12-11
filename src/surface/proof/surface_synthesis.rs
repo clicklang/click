@@ -8297,6 +8297,37 @@ fn raise_kernel_term_dispatch(
                 }
             } else if let Some(address) = input.written_address() {
                 raise_integer_address(address, parameter_binding, state, bound_variables)?
+            } else if let Some(call) = term.node().written_word_mixed_call() {
+                // A retained library call raises as that call, as an
+                // observation's retained call does.
+                synthesize_surface_call_with_inputs(
+                    call.name(),
+                    0..call.arity(),
+                    |import, index| call.argument(index, import),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            } else if let Some((point, cell, kind)) =
+                MachineOperandView::Shared(term).written_read_point()
+                && point.read_version_id().is_some()
+            {
+                // A retained read raises as the read it is, at its version
+                // point, typed by its load.
+                synthesize_point_read(
+                    point,
+                    &cell,
+                    versioned_read_type(&cell, kind)?,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            } else if let Some((destination, guard)) = term.node().written_word_boolean_cast() {
+                // A widened Boolean raises as the cast of its guard.
+                let cast =
+                    crate::kernel::KernelTerm::bool_cast(destination, guard.kernel_operand())
+                        .ok()?;
+                recurse(&cast)?
             } else {
                 synthesize_surface_bitvector(
                     input.value(),

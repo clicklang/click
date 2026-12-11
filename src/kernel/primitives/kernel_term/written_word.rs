@@ -541,6 +541,15 @@ impl KernelTermNode {
         }
     }
 
+    /// The retained library call a written word slot holds, when its
+    /// arguments mix retained forms.
+    pub(crate) fn written_word_mixed_call(&self) -> Option<&WrittenMixedCall> {
+        match self.written_word_slot()? {
+            WrittenWordSlot::MixedCall(call) => Some(call),
+            _ => None,
+        }
+    }
+
     /// Inspect the guard and destination of a written Boolean cast.
     pub(crate) fn written_word_boolean_cast(
         &self,
@@ -549,6 +558,18 @@ impl KernelTermNode {
             return None;
         };
         Some((*destination, guard))
+    }
+
+    /// Whether a written word slot has built its native word.
+    #[cfg(test)]
+    pub(crate) fn written_word_has_native_output(&self) -> bool {
+        match self.written_word_slot() {
+            Some(WrittenWordSlot::MixedCall(call)) => call.has_native_output(),
+            Some(WrittenWordSlot::Read(_, native) | WrittenWordSlot::BoolCast(_, _, native)) => {
+                native.get().is_some()
+            }
+            _ => false,
+        }
     }
 
     #[cfg(test)]
