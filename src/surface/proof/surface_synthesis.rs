@@ -1704,8 +1704,7 @@ fn synthesize_local_array_element(
     if element_type != value_type || !in_declared_scalar_array(pointer, element_type) {
         return None;
     }
-    let index =
-        pointer.shared_element_index_from_base_with_width(slot, element_type.byte_width())?;
+    let index = synthesis_element_index(pointer, slot, element_type.byte_width())?;
     Some(SyntaxTerm::Index(
         Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             surface_local_name(name),
@@ -6220,16 +6219,8 @@ fn raise_pointer_comparison(
                     );
                 }
                 let address = value.node().address.export().ok()?;
-                if let Some(bounds) = value.node().array.bounds()
-                    && bounds.start == value.node().address
-                    && let Some(width) = bounds.written_width().word32_constant()
-                    && let Some(member) = synthesize_member_subobject_address(
-                        &address,
-                        width,
-                        value.node().program_type,
-                        parameter_binding,
-                        state,
-                    )
+                if let Some(member) =
+                    synthesize_bounded_member_pointer(value, &address, parameter_binding, state)
                 {
                     return Some(member);
                 }
@@ -9506,16 +9497,16 @@ pub(super) fn synthesize_surface_resource_subject(
             // the byte view of the whole allocation. A range that carries its
             // allocation where its base's own pointer would not is spelled
             // through that byte view. Other byte ranges keep the view their
-            // base already carries. The whole object of an abstract type,
-            // `[p, p + sizeof(T))`, uses its own pointer when the pointer's
-            // layout supplies the element width.
+            // base already carries. This also keeps `sizeof(T)` in byte
+            // coordinates when the base's C declaration steps by an
+            // element.
             let abstract_object = range.wide_bounds().is_some_and(|(start, end)| {
                 start.uint64_as_const() == Some(0)
                     && crate::kernel::TypeParameterName::of_size_term(end).is_some()
             });
             let element_pointer = match range.element_width() {
-                _ if abstract_object => None,
                 1 => Some(ProgramType::UInt8Pointer),
+                _ if abstract_object => None,
                 2 => Some(ProgramType::UInt16Pointer),
                 4 => Some(ProgramType::Int32Pointer),
                 8 => Some(ProgramType::UInt64Pointer),
@@ -14391,16 +14382,8 @@ fn synthesize_pointer_equality_operand(
     if let Some(local) = exact_pointer_holder(value, state) {
         return Some(SyntaxTerm::ProgramExpression(local));
     }
-    if let Some(bounds) = value.shared().node().array.bounds()
-        && bounds.start == value.shared().node().address
-        && let Some(width) = bounds.written_width().word32_constant()
-        && let Some(member) = synthesize_member_subobject_address(
-            value.address(),
-            width,
-            value.program_type(),
-            parameter_binding,
-            state,
-        )
+    if let Some(member) =
+        synthesize_bounded_member_pointer(value.shared(), value.address(), parameter_binding, state)
     {
         return Some(member);
     }
@@ -14526,6 +14509,53 @@ fn synthesize_integer_pointer_cast(
         SyntaxTerm::Old(expression) => Some(SyntaxTerm::Old(Box::new(cast(*expression)?))),
         read => cast(read),
     }
+}
+
+/// Spell a scalar member pointer through the member that supplies its bounds.
+/// A one-past pointer keeps that member even at the next member's address.
+fn synthesize_bounded_member_pointer(
+    value: &crate::kernel::SharedPointer,
+    address: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    let value = value.node();
+    let bounds = value.array.bounds()?;
+    let width = bounds.written_width().word32_constant()?;
+    if bounds.start == value.address {
+        return synthesize_member_subobject_address(
+            address,
+            width,
+            value.program_type,
+            parameter_binding,
+            state,
+        );
+    }
+    let start = bounds.start.export().ok()?;
+    if value.program_type.pointee_type()?.byte_width() != width
+        || address
+            .shared_element_index_from_base_with_width(&start, width)?
+            .operand_view()
+            .word32_constant()
+            != Some(1)
+    {
+        return None;
+    }
+    let member = synthesize_member_address_in(&start, width, value.program_type, || {
+        range_struct_owners(parameter_binding, state)
+            .into_iter()
+            .filter(|owner| {
+                let pointer = owner.pointer.shared().node();
+                pointer.provenance == value.provenance
+                    && pointer.array.owner() == value.array.owner()
+            })
+    })?;
+    Some(SyntaxTerm::Add(
+        Box::new(member),
+        Box::new(program_operand(
+            crate::kernel::program_expression::int32_literal(1),
+        )),
+    ))
 }
 
 /// A member subobject pointer whose bounds cover one scalar or pointer leaf of
@@ -15121,6 +15151,15 @@ fn synthesize_surface_pointer_expression_routes(
             state,
             bound_variables,
         )?;
+        // A symbolic member offset is a byte displacement inside the
+        // loaded object's view. Retype the pointer without widening it.
+        let base = if stride_type == ProgramType::UInt8Pointer
+            && crate::kernel::SymbolicLayoutName::field_displacement(&read.displacement).is_some()
+        {
+            synthesize_observation_operand(base, ProgramType::Pointer)?
+        } else {
+            base
+        };
         let base = synthesize_observation_operand(base, stride_type)?;
         return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
     }
@@ -15206,6 +15245,28 @@ fn synthesize_surface_pointer_expression_routes(
         // never the contract result: one named like a Click value is
         // `program::name`, as the load route above spells it.
         return Some(program_operand(pointer));
+    }
+    // A wide index can include a proof value or a recorded read, which
+    // requires the Surface sum even though the array itself is a program local.
+    if matches!(pointer.offset.view(), OffsetView::Int64Scaled { .. })
+        && let [(name, element_type, slot)] = state
+            .locals()
+            .array_objects_with_slot_in(&pointer.base)
+            .as_slice()
+        && in_declared_scalar_array(pointer, *element_type)
+        && let Some(index) = synthesis_element_index(pointer, slot, element_type.byte_width())
+        && let Some(index) = pointer_indices::raise(
+            index.operand_view(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    {
+        let base = ProgramExpression::Variable(surface_local_name(name));
+        return Some(SyntaxTerm::Add(
+            Box::new(program_operand(base)),
+            Box::new(index),
+        ));
     }
     // An element whose index only a recorded point names, `p + at(L, i)`,
     // has no program-expression spelling; it is the Surface sum.
