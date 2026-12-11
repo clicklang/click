@@ -14804,11 +14804,13 @@ fn synthesize_pointer_equality_operand(
     {
         return Some(result);
     }
+    if let Some(member) = synthesize_binder_member_address(value, bound_variables) {
+        return Some(member);
+    }
     let binder_addressed = binder_addressed_pointer(value, bound_variables);
     match binder_addressed {
         Some(BinderAddressed::Own(binder)) => {
-            return synthesize_binder_member_address(value, &binder)
-                .or(Some(SyntaxTerm::ProgramExpression(binder)));
+            return Some(SyntaxTerm::ProgramExpression(binder));
         }
         // A C local can hold exactly this value, such as the read a
         // binder's address was recovered for.
@@ -14974,6 +14976,19 @@ fn synthesize_pointer_equality_operand(
     if let Some(read) = address_read {
         if let Some(holder) = exact_pointer_holder(value, state) {
             return Some(program_operand(holder));
+        }
+        // An initial member shares its parent's loaded address. Spell the
+        // member's own domain before using the load that supplied the parent.
+        if matches!(
+            value.shared().node().array,
+            crate::kernel::KernelArrayObject::Member(_)
+        ) && let Some(member) = synthesize_bounded_member_pointer(
+            value.shared(),
+            value.address(),
+            parameter_binding,
+            state,
+        ) {
+            return Some(member);
         }
         return synthesize_point_read(
             &read.point,
@@ -15196,31 +15211,36 @@ fn synthesize_member_subobject_address(
     })
 }
 
-/// A binder's initial member shares the binder's address. The complete
-/// subobject pointer names the field through that binder's declared layout.
+/// Name a member through the proof binder whose pointer supplied its domain.
 fn synthesize_binder_member_address(
     value: &crate::kernel::Pointer,
-    binder: &ProgramExpression,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let ProgramExpression::Variable(name) = binder else {
-        return None;
-    };
-    let bounds = value.shared().node().array.bounds()?;
-    if bounds.start != value.shared().node().address {
+    let node = value.shared().node();
+    if !matches!(node.array, crate::kernel::KernelArrayObject::Member(_)) {
         return None;
     }
+    let bounds = node.array.bounds()?;
+    if bounds.start != node.address {
+        return None;
+    }
+    let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
+        (&value.provenance().base, value.provenance().offset.view())
+    else {
+        return None;
+    };
+    let name = folds::binder_name(false, *variable)
+        .or_else(|| bound_variables.get(variable).cloned())
+        .or_else(|| proof_binder_name(*variable))?;
     let width = bounds.written_width().word32_constant()?;
     let held = PROOF_BINDER_VALUES.with(|slot| {
         let slot = slot.borrow();
-        let SyntaxTerm::ProgramExpression(expression) = slot.get(name.source_spelling()?)? else {
+        let SyntaxTerm::ProgramExpression(expression) = slot.get(&name)? else {
             return None;
         };
         Some(expression.pointer_literal()?.clone())
     })?;
-    if held.address() != value.address()
-        || held.provenance() != value.provenance()
-        || held.program_type() == value.program_type()
-    {
+    if held.provenance() != value.provenance() {
         return None;
     }
     let crate::kernel::effective_type::CAccessClass::Struct(record) = held.object_class()? else {
@@ -15230,7 +15250,7 @@ fn synthesize_binder_member_address(
         .with(|slot| slot.borrow().as_ref()?.structs.get(record.tag()).cloned())?;
     synthesize_member_address_in(value.address(), width, value.program_type(), || {
         [StructOwner {
-            base: binder.clone(),
+            base: ProgramExpression::Variable(name.into()),
             pointer: held,
             layout,
         }]

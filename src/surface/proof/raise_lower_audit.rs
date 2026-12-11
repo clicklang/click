@@ -2104,6 +2104,55 @@ void caller(struct node* child, int32* slot) {
         round_trip_field(name, text, 6)
     }
 
+    #[test]
+    fn member_addresses_keep_the_load_or_binder_that_names_the_parent() {
+        for (name, source, member) in [
+            (
+                "branch_interface_keeps_model_pointer_names.md",
+                include_str!("../../../mdtests/branch_interface_keeps_model_pointer_names.md"),
+                "&(child->tag)",
+            ),
+            (
+                "model_pointer_alias_nonzero_field_load.md",
+                include_str!("../../../mdtests/model_pointer_alias_nonzero_field_load.md"),
+                "&(id->next)",
+            ),
+        ] {
+            let records = round_trip_records(name, source);
+            let equalities = records
+                .iter()
+                .filter(|row| row[2] == "condition:PointerEqual")
+                .collect::<Vec<_>>();
+            assert!(
+                equalities.iter().any(|row| row[7].contains(member)),
+                "{name}: {equalities:#?}"
+            );
+            assert!(
+                equalities.iter().all(|row| row[0] == "same"),
+                "{name}: {equalities:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_numeric_word_rewrite_keeps_the_complete_cast_read() {
+        let records = round_trip_records(
+            "model_pointer_numeric_address_does_not_preserve_view.md",
+            include_str!(
+                "../../../mdtests/model_pointer_numeric_address_does_not_preserve_view.md"
+            ),
+        );
+        let equalities = records
+            .iter()
+            .filter(|row| row[2] == "condition:PointerEqual")
+            .collect::<Vec<_>>();
+        assert!(!equalities.is_empty(), "{records:#?}");
+        assert!(
+            equalities.iter().all(|row| row[0] == "same"),
+            "{equalities:#?}"
+        );
+    }
+
     /// Each fact's outcome and the text it raised to.
     fn raised_round_trips(name: &str, text: &str) -> Vec<(String, String)> {
         round_trip_field(name, text, 7)
