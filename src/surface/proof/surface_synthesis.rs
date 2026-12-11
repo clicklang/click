@@ -2401,7 +2401,7 @@ fn synthesize_viewable_segment(
     {
         return Some(saved);
     }
-    if wide {
+    let segment = if wide {
         synthesize_wide_zero_based_loadable_segment(
             base,
             bytes,
@@ -2444,7 +2444,57 @@ fn synthesize_viewable_segment(
                 bound_variables,
             )
         })
-    }
+    };
+    segment.or_else(|| {
+        synthesize_slice_loadable_segment(
+            base,
+            bytes,
+            wide,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    })
+}
+
+/// A slice's data pointer and count are Surface expressions, including a
+/// displaced data pointer and lengths selected from an earlier state.
+fn synthesize_slice_loadable_segment(
+    base: &Address,
+    bytes: MachineOperandView<'_>,
+    wide: bool,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    let (base, width) =
+        slices::slice_data_pointer_with_width(base, parameter_binding, state, bound_variables)?;
+    let (start, end) = if wide {
+        let (count, scale) = wide_count_elements(bytes);
+        if width != scale {
+            return None;
+        }
+        (
+            ProgramValue::uint64_literal(0),
+            raise_written_word(count, parameter_binding, state, bound_variables)?,
+        )
+    } else {
+        let byte_count = bytes.word32_constant()?;
+        let elements = byte_count
+            .checked_div(width)
+            .filter(|count| count * width == byte_count)?;
+        (
+            int32(0),
+            program_operand(ProgramExpression::value(int32(elements))),
+        )
+    };
+    Some(SyntaxProposition::ResourceViewable {
+        resource: ResourceSubject::SavedMemory {
+            base,
+            start: program_operand(ProgramExpression::value(start)),
+            end: Some(end),
+        },
+    })
 }
 
 /// A wide byte count read as the lowering of a 64-bit range writes it: the
