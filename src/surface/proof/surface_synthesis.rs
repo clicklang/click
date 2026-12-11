@@ -71,6 +71,10 @@ thread_local! {
     /// point whose memory reads it, found by
     /// [`RecordedStates::point_reading_memory`].
     static SYNTHESIS_RECORDED_POINTS: std::cell::RefCell<Option<RecordedStates>> = const { std::cell::RefCell::new(None) };
+    /// While a recorded cell's term is spelled in its point's state: the
+    /// term's held fingerprint and the cell that held it there, so a local
+    /// aggregate's field is placed by that cell's address.
+    static SYNTHESIS_RECORDED_HOLDING_CELL: std::cell::RefCell<Option<(u64, crate::kernel::Address)>> = const { std::cell::RefCell::new(None) };
     /// The entry of the region whose footprint the proposition being raised
     /// places a resource in (`contains(X, R.footprint)`): an instance in `X`
     /// that region consumed or changed is spelled `at(R.entry, b)`.
@@ -1215,13 +1219,16 @@ fn synthesize_recorded_cell_value_with(
     term: &OldMachineTerm,
     spell: impl FnOnce(&ExecutionState) -> Option<SyntaxTerm>,
 ) -> Option<SyntaxTerm> {
-    let (selector, state) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+    let (selector, cell, state) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
-        let (selector, state) = slot.as_ref()?.newest_point_holding_cell_integer(term)?;
-        Some((selector.clone(), state.clone()))
+        let (selector, cell, state) = slot.as_ref()?.newest_point_holding_cell_integer(term)?;
+        Some((selector.clone(), cell.clone(), state.clone()))
     })?;
     let points = SYNTHESIS_RECORDED_POINTS.with(|slot| slot.replace(None));
+    let holding = SYNTHESIS_RECORDED_HOLDING_CELL
+        .with(|slot| slot.replace(Some((crate::kernel::held_term_fingerprint(term), cell))));
     let spelled = spell(&state);
+    SYNTHESIS_RECORDED_HOLDING_CELL.with(|slot| slot.replace(holding));
     SYNTHESIS_RECORDED_POINTS.with(|slot| slot.replace(points));
     Some(SyntaxTerm::At {
         selector,
@@ -6163,8 +6170,8 @@ fn parameter_value_spelling(name: String, state: &ExecutionState) -> SyntaxTerm 
 ///    slice's element count can be the result a recorded call returned;
 ///    both are named by those keyed kinds today;
 /// 5. only for an ordinary variable with no minting provenance, a holding,
-///    each found through a keyed index: a local aggregate field (the local
-///    cells' index by held value), a reference-state local, a recorded
+///    each found through a keyed index: a local aggregate field (at the
+///    cell a recorded point says held it), a reference-state local, a recorded
 ///    local, the newest recorded cell, or (in smart search) a
 ///    memory-resident local. This step is selected by the absence of
 ///    provenance, so it is a dispatch, not a fallback from a route that
@@ -12859,19 +12866,32 @@ fn synthesize_parameter_field_indexed_int32_load(
 }
 
 /// A local aggregate's field or element that holds `term`, spelled as that
-/// field. The local cells are indexed by the held-integer fingerprint of
-/// their value at each store, so this reads that fingerprint's bucket in
-/// address order and places each cell by one slot lookup and one search of
-/// its aggregate's fields; no aggregate local or field is walked. Among
-/// several holding fields the lowest address is chosen.
+/// field. The cell is the one the term's provenance names: inside a
+/// recorded cell's spelling, the cell that held the term at that point;
+/// otherwise the cell a load term reads. One slot lookup and one search of
+/// that aggregate's fields place it; no aggregate local or field is walked.
 fn synthesize_local_aggregate_field(
     term: &OldMachineTerm,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    let (name, field, index) = state
-        .local_aggregate_element_holding(crate::kernel::held_term_fingerprint(term), |value| {
-            crate::kernel::ExecutionValue::Native(value.clone()).matches_written_integer(term)
-        })?;
+    let recorded = SYNTHESIS_RECORDED_HOLDING_CELL.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|(fingerprint, _)| *fingerprint == crate::kernel::held_term_fingerprint(term))
+            .map(|(_, cell)| cell.clone())
+    });
+    let cell = match (recorded, term) {
+        (Some(cell), _) => cell,
+        (None, OldMachineTerm::MemoryLoad(_, cell, _)) => cell.address().clone(),
+        (None, _) => return None,
+    };
+    let (name, field, index) = state.locals().aggregate_element_at(&cell)?;
+    let ExpressionOutcome::Value(value) = state.memory().load(&cell) else {
+        return None;
+    };
+    if !crate::kernel::ExecutionValue::Native(value).matches_written_integer(term) {
+        return None;
+    }
     let element_count = match field.program_type() {
         ProgramType::Int32Array(length) | ProgramType::UInt8Array(length) => length,
         _ => 1,

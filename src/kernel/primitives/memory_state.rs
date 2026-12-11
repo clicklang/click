@@ -8139,11 +8139,24 @@ impl SymbolicMemory {
     /// since `earlier`, or by every concrete cell when there is no earlier
     /// memory: what a recorded point newly names in memory. The walk visits
     /// only the changed cells of memories derived from one another.
+    #[cfg(test)]
     pub(crate) fn changed_cell_integer_fingerprints(&self, earlier: Option<&Self>) -> Vec<u64> {
-        self.cells
-            .changed_concrete_values(earlier.map(|earlier| earlier.cells.as_ref()))
+        self.changed_cell_integer_holdings(earlier)
             .into_iter()
-            .filter_map(cell_integer_fingerprint)
+            .map(|(fingerprint, _)| fingerprint)
+            .collect()
+    }
+
+    /// As [`Self::changed_cell_integer_fingerprints`], with the address of
+    /// the cell that holds each, in ascending address order.
+    pub(crate) fn changed_cell_integer_holdings<'a>(
+        &'a self,
+        earlier: Option<&'a Self>,
+    ) -> Vec<(u64, &'a Address)> {
+        self.cells
+            .changed_concrete_cells(earlier.map(|earlier| earlier.cells.as_ref()))
+            .into_iter()
+            .filter_map(|(pointer, value)| Some((cell_integer_fingerprint(value)?, pointer)))
             .collect()
     }
 
@@ -11765,30 +11778,6 @@ impl ExecutionState {
         self
     }
 
-    /// The local aggregate field element that holds an integer of
-    /// held-term fingerprint `fingerprint` and that `holds` accepts: its
-    /// object's name, the field and the element index. Reads the
-    /// fingerprint's bucket of local cells, kept at each store, in address
-    /// order, so the first match is chosen by address, never by insertion
-    /// order or cache state; no local or field is walked.
-    pub(crate) fn local_aggregate_element_holding(
-        &self,
-        fingerprint: u64,
-        holds: impl Fn(&ProgramValue) -> bool,
-    ) -> Option<(&BindingName, &AggregateField, u32)> {
-        let memory = self.memory();
-        memory
-            .cells
-            .local_cells_holding(fingerprint)
-            .find_map(|cell| {
-                let placed = self.locals.aggregate_element_at(cell)?;
-                let ExpressionOutcome::Value(value) = memory.load(cell) else {
-                    return None;
-                };
-                holds(&value).then_some(placed)
-            })
-    }
-
     /// Binds `name` to a local aggregate object of `layout` at `slot`, for
     /// tests that need one without running its declaration.
     #[cfg(test)]
@@ -14659,83 +14648,6 @@ mod aggregate_element_tests {
         assert_eq!(place(at("first", 6)), None);
         assert_eq!(place(at("first", 16)), None);
         assert_eq!(place(at("third", 0)), None);
-    }
-
-    fn holding_layout() -> AggregateLayout {
-        AggregateLayout::new(
-            8,
-            4,
-            vec![
-                AggregateField::new("a", 0, ProgramType::Int32),
-                AggregateField::new("b", 4, ProgramType::Int32),
-            ],
-        )
-    }
-
-    fn holder(state: &ExecutionState, variable: Variable) -> Option<(String, String, u32)> {
-        let term = OldMachineTerm::var(variable);
-        state
-            .local_aggregate_element_holding(held_term_fingerprint(&term), |value| {
-                crate::kernel::ExecutionValue::Native(value.clone()).matches_written_integer(&term)
-            })
-            .map(|(name, field, index)| (name.to_string(), field.name().to_string(), index))
-    }
-
-    // Several fields holding one value: the lowest address names it, in
-    // whatever order the cells were stored, whichever is asked first, and
-    // in a clone; overwriting that field moves the name to the other, and
-    // overwriting both leaves none.
-    #[test]
-    fn a_held_value_is_named_by_its_lowest_holding_cell_and_leaves_on_overwrite() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let at = |name: &str, offset: i64| {
-            Address::new(
-                AddressBase::Concrete(format!("local:{name}").into()),
-                AddressOffset::constant(offset),
-            )
-        };
-        let held = Variable(9_310_001);
-        let other = Variable(9_310_002);
-        let state_with = |memory: SymbolicMemory| {
-            ExecutionState::new()
-                .with_memory(memory)
-                .with_aggregate_local("first", holding_layout(), at("first", 0))
-                .with_aggregate_local("second", holding_layout(), at("second", 0))
-        };
-        let blocks = || {
-            SymbolicMemory::new()
-                .with_block("local:first", 8)
-                .with_block("local:second", 8)
-        };
-        let forward = blocks()
-            .store(at("first", 4), int32(OldMachineTerm::var(held)))
-            .store(at("second", 0), int32(OldMachineTerm::var(held)));
-        let backward = blocks()
-            .store(at("second", 0), int32(OldMachineTerm::var(held)))
-            .store(at("first", 4), int32(OldMachineTerm::var(held)));
-        let expected = Some(("first".to_string(), "b".to_string(), 0));
-        for memory in [forward.clone(), backward] {
-            let state = state_with(memory);
-            assert_eq!(holder(&state, other), None);
-            assert_eq!(holder(&state, held), expected);
-            assert_eq!(holder(&state.clone(), held), expected);
-        }
-        let moved = forward.store(at("first", 4), int32(OldMachineTerm::var(other)));
-        assert_eq!(
-            holder(&state_with(moved.clone()), held),
-            Some(("second".to_string(), "a".to_string(), 0))
-        );
-        assert_eq!(
-            holder(&state_with(moved.clone()), other),
-            Some(("first".to_string(), "b".to_string(), 0))
-        );
-        let gone = moved.store(at("second", 0), int32(7));
-        assert_eq!(holder(&state_with(gone), held), None);
-    }
-
-    #[cfg(test)]
-    mod scaling_tests {
-        include!("../../scaling_tests/kernel/primitives/memory_state/local_holding_index_tests.rs");
     }
 }
 

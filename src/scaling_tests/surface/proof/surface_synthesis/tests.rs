@@ -1630,3 +1630,74 @@ fn an_unheld_variable_is_refused_without_walking_aggregate_locals() {
         "refusing an unheld variable must not walk the aggregate locals: {costs:?}"
     );
 }
+
+// A variable held in a local aggregate's field is named at the recorded
+// point that stored it, by the cell that point recorded: the work does not
+// grow, beyond map depth, however many other aggregate locals, holding other
+// values, the point's state has.
+#[test]
+fn a_recorded_aggregate_field_is_named_without_walking_aggregate_locals() {
+    use crate::kernel::{AggregateField, AggregateLayout, MachineOperandView};
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(7_650_001);
+    let root = KernelTerm::written_machine_operand_view(
+        MachineIntegerType::Int32,
+        MachineOperandView::Old(&OldMachineTerm::var(variable)),
+    );
+    let layout = AggregateLayout::new(
+        16,
+        4,
+        (0..4)
+            .map(|field| AggregateField::new(format!("f{field}"), 4 * field, ProgramType::Int32))
+            .collect(),
+    );
+    let point = |index| {
+        ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind: ProgramPointKind::Exit,
+        })
+    };
+    let cell = |owner: u64, field: i64| {
+        Address::new(
+            AddressBase::Concrete(format!("local:aggregate-owner-{owner}").into()),
+            AddressOffset::constant(4 * field),
+        )
+    };
+    let mut costs = Vec::new();
+    for size in [4u64, 64, 512] {
+        let mut memory = SymbolicMemory::new();
+        let mut state = ExecutionState::new();
+        for owner in 0..size {
+            memory = memory.with_block(format!("local:aggregate-owner-{owner}").as_str(), 16);
+            for field in 0..4 {
+                memory = memory.store(cell(owner, field), int32((1000 * owner) as u32 + field as u32));
+            }
+            state = state.with_aggregate_local(format!("owner{owner}"), layout.clone(), cell(owner, 0));
+        }
+        let held = memory
+            .clone()
+            .store(cell(size / 2, 2), int32(OldMachineTerm::var(variable)));
+        let mut recorded = RecordedStates::new();
+        recorded.insert(point(0), state.clone().with_memory(memory));
+        recorded.insert(point(1), state.clone().with_memory(held));
+        let _points = SynthesisRecordedPointsScope::enter(&recorded);
+        let current = ExecutionState::new();
+        let _scope = SurfaceSynthesisScope::enter();
+        let (raised, work) = crate::instrumentation::measure_deterministic_work(|| {
+            raise_kernel_term(&root, ParameterBinding::default(), &current, &BTreeMap::new())
+        });
+        assert_eq!(
+            raised.map(|raised| diagnostics::describe_contract_expression(&raised)),
+            Some(format!("at(region(1).exit, owner{}->f2)", size / 2))
+        );
+        costs.push((size, work));
+    }
+    // One ordered-map placement of the cell: at most map depth.
+    let (first_size, first_work) = costs[0];
+    assert!(
+        costs
+            .iter()
+            .all(|(size, work)| *work <= first_work + (size / first_size).ilog2() as usize),
+        "naming a recorded aggregate field walked the aggregate locals: {costs:?}"
+    );
+}

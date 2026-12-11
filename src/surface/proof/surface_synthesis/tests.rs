@@ -5015,7 +5015,7 @@ fn recorded_cells_name_a_value_at_the_newest_point_that_held_it() {
     let selected = |term: &OldMachineTerm| {
         recorded_states
             .newest_point_holding_cell_integer(term)
-            .map(|(selector, _)| selector.clone())
+            .map(|(selector, _, _)| selector.clone())
     };
     assert_eq!(selected(&value), Some(point(3)));
     assert_eq!(selected(&OldMachineTerm::var(Variable(940_002))), None);
@@ -15039,9 +15039,12 @@ mod variable_provenance {
     }
 
     /// An ordinary variable held only in a local aggregate's field is named
-    /// by that field, found through the local cells' index by held value.
+    /// by that field at the recorded point whose memory put it there, at
+    /// the cell that point recorded: `at(point, record->b)`. In a state
+    /// with no recorded point no cell is named, so the aggregate locals are
+    /// not looked through and the variable is refused.
     #[test]
-    fn a_variable_held_only_in_a_local_aggregate_field_is_named_by_it() {
+    fn a_variable_held_in_a_local_aggregate_field_is_named_at_its_recorded_cell() {
         let _session = crate::kernel::VerificationSession::enter();
         let _scope = SurfaceSynthesisScope::enter();
         let variable = Variable(1_056_102);
@@ -15058,21 +15061,40 @@ mod variable_provenance {
             ],
         );
         let field = slot.with_offset(AddressOffset::constant(4));
-        let state = ExecutionState::new()
-            .with_memory(
-                SymbolicMemory::new()
-                    .with_block("local:aggregate-holding", 8)
-                    .store(field, crate::kernel::int32(OldMachineTerm::var(variable))),
+        let entry = SymbolicMemory::new().with_block("local:aggregate-holding", 8);
+        let held = entry
+            .clone()
+            .store(field, crate::kernel::int32(OldMachineTerm::var(variable)));
+        let with_record = |memory: SymbolicMemory| {
+            ExecutionState::new()
+                .with_memory(memory)
+                .with_aggregate_local("record", layout.clone(), slot.clone())
+        };
+        let raise = |state: &ExecutionState| {
+            raise_kernel_term(
+                &leaf(variable),
+                ParameterBinding::default(),
+                state,
+                &BTreeMap::new(),
             )
-            .with_aggregate_local("record", layout, slot);
-        let raised = raise_kernel_term(
-            &leaf(variable),
-            ParameterBinding::default(),
-            &state,
-            &BTreeMap::new(),
-        )
-        .map(|raised| diagnostics::describe_contract_expression(&raised));
-        assert_eq!(raised.as_deref(), Some("record->b"));
+            .map(|raised| diagnostics::describe_contract_expression(&raised))
+        };
+        let live = with_record(held.clone());
+        assert_eq!(raise(&live), None);
+        let point = |index| {
+            ProgramPointSelector::from(ProgramPointRef {
+                region: CodeRegionRef::Region(index),
+                kind: ProgramPointKind::Exit,
+            })
+        };
+        let mut recorded = RecordedStates::new();
+        recorded.insert(point(0), with_record(entry));
+        recorded.insert(point(1), live.clone());
+        let _points = SynthesisRecordedPointsScope::enter(&recorded);
+        assert_eq!(
+            raise(&with_record(SymbolicMemory::new())).as_deref(),
+            Some("at(region(1).exit, record->b)")
+        );
     }
 
     /// An ordinary variable with no minting provenance is named by the

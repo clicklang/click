@@ -1168,177 +1168,11 @@ pub(crate) struct DroppedRunSlots {
     pub(crate) elements: IndexIntervals,
 }
 
-/// The concrete cells, with each local-block cell also indexed by the
-/// held-integer fingerprint of its value ([`local_cell_fingerprint`]). Every
-/// change to the map goes through [`Self::insert`], [`Self::remove`] or
-/// [`Self::replace`], so the index follows it at one step per changed cell;
-/// reads see the map itself. Equality, hashing and order are the map's.
-#[derive(Clone, Default)]
-pub(crate) struct ConcreteCells {
-    cells: HashedOrdMap<Address, StoredMemoryValue>,
-    local_holdings:
-        crate::persistent::PersistentMap<u64, crate::persistent::PersistentMap<Address, ()>>,
-    local_holding_of: crate::persistent::PersistentMap<Address, u64>,
-}
-
-impl std::ops::Deref for ConcreteCells {
-    type Target = HashedOrdMap<Address, StoredMemoryValue>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.cells
-    }
-}
-
-impl ConcreteCells {
-    pub(crate) fn insert(
-        &mut self,
-        pointer: Address,
-        value: StoredMemoryValue,
-    ) -> Option<StoredMemoryValue> {
-        let local = pointer.base.is_local_block();
-        let held = local.then(|| local_cell_fingerprint(&value)).flatten();
-        let previous = self.cells.insert(pointer.clone(), value);
-        if local {
-            self.reindex(&pointer, held);
-        }
-        previous
-    }
-
-    pub(crate) fn remove(&mut self, pointer: &Address) -> Option<StoredMemoryValue> {
-        let previous = self.cells.remove(pointer);
-        if previous.is_some() && pointer.base.is_local_block() {
-            self.reindex(pointer, None);
-        }
-        previous
-    }
-
-    /// Replaces the whole map, reindexing only the cells that differ.
-    pub(crate) fn replace(&mut self, cells: HashedOrdMap<Address, StoredMemoryValue>) {
-        let changed = self
-            .cells
-            .diff(&cells)
-            .map(|change| match change {
-                HashedOrdMapChange::Added(key)
-                | HashedOrdMapChange::Changed(key)
-                | HashedOrdMapChange::Removed(key) => key.clone(),
-            })
-            .filter(|key| key.base.is_local_block())
-            .collect::<Vec<_>>();
-        for key in changed {
-            let held = cells.get(&key).and_then(local_cell_fingerprint);
-            self.reindex(&key, held);
-        }
-        self.cells = cells;
-    }
-
-    fn reindex(&mut self, pointer: &Address, held: Option<u64>) {
-        crate::instrumentation::record_deterministic_work(1);
-        let previous = self.local_holding_of.get(pointer).copied();
-        if previous == held {
-            return;
-        }
-        if let Some(previous) = previous {
-            self.local_holding_of.remove(pointer);
-            if let Some(bucket) = self.local_holdings.get(&previous) {
-                let bucket = bucket.without_key(pointer);
-                if bucket.is_empty() {
-                    self.local_holdings.remove(&previous);
-                } else {
-                    self.local_holdings.insert(previous, bucket);
-                }
-            }
-        }
-        if let Some(held) = held {
-            self.local_holding_of.insert(pointer.clone(), held);
-            let bucket = self
-                .local_holdings
-                .get(&held)
-                .cloned()
-                .unwrap_or_default()
-                .with_inserted(pointer.clone(), ());
-            self.local_holdings.insert(held, bucket);
-        }
-    }
-
-    /// The cell map itself.
-    pub(crate) fn map(&self) -> &HashedOrdMap<Address, StoredMemoryValue> {
-        &self.cells
-    }
-
-    /// Applies `update` to the cell map, reindexing only the cells it
-    /// changed: the diff skips shared subtrees, so this costs the changes.
-    pub(crate) fn update<R>(
-        &mut self,
-        update: impl FnOnce(&mut HashedOrdMap<Address, StoredMemoryValue>) -> R,
-    ) -> R {
-        let mut cells = self.cells.clone();
-        let result = update(&mut cells);
-        self.replace(cells);
-        result
-    }
-
-    /// The local-block cells whose value has held-integer fingerprint
-    /// `fingerprint`, in address order: that fingerprint's bucket.
-    pub(crate) fn local_cells_holding(&self, fingerprint: u64) -> impl Iterator<Item = &Address> {
-        self.local_holdings
-            .get(&fingerprint)
-            .into_iter()
-            .flat_map(|bucket| bucket.keys())
-            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-    }
-}
-
-impl FromIterator<(Address, StoredMemoryValue)> for ConcreteCells {
-    fn from_iter<I: IntoIterator<Item = (Address, StoredMemoryValue)>>(iter: I) -> Self {
-        let mut cells = Self::default();
-        cells.replace(iter.into_iter().collect());
-        cells
-    }
-}
-
-impl PartialEq for ConcreteCells {
-    fn eq(&self, other: &Self) -> bool {
-        self.cells == other.cells
-    }
-}
-
-impl Eq for ConcreteCells {}
-
-impl Hash for ConcreteCells {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.cells.hash(state);
-    }
-}
-
-impl PartialOrd for ConcreteCells {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for ConcreteCells {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.cells.cmp(&other.cells)
-    }
-}
-
-impl std::fmt::Debug for ConcreteCells {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.cells.fmt(formatter)
-    }
-}
-
-/// The held-integer fingerprint under which a local cell's value is
-/// indexed: the one the recorded-cell index keys it by.
-fn local_cell_fingerprint(value: &StoredMemoryValue) -> Option<u64> {
-    super::memory_state::cell_integer_fingerprint(value)
-}
-
 /// A state's cells: the concrete map and the seeded runs, in canonical
 /// form, the runs indexed by [`RunKey`] (see the module comment).
 #[derive(Default)]
 pub(crate) struct CellStore {
-    concrete: ConcreteCells,
+    concrete: HashedOrdMap<Address, StoredMemoryValue>,
     runs: HashedOrdMap<RunKey, CellRun>,
     /// The held runs, by the bytes from their first slot to their last on
     /// their line ([`CoverLine`]): each line's covered bytes cut into
@@ -1731,7 +1565,7 @@ impl CellStore {
             run_changes.extend(parameters.entries(&self.runs).map(|(key, _)| key.clone()));
         }
         let mut index = previous.unwrap_or_else(|| ParameterPartitionIndex {
-            cells: self.concrete.map().clone(),
+            cells: self.concrete.clone(),
             runs: self.runs.clone(),
             known_runs: Default::default(),
             unknown_runs: Default::default(),
@@ -1829,7 +1663,7 @@ impl CellStore {
         if let Some(connectivity) = connectivity {
             index.numeric_owners.refresh(connectivity, populated);
         }
-        index.cells = self.concrete.map().clone();
+        index.cells = self.concrete.clone();
         index.runs = self.runs.clone();
         index.resources = resources.clone();
         *guard = Some(index);
@@ -2009,7 +1843,7 @@ impl CellStore {
                 }
             }
         }
-        index.cells = self.concrete.map().clone();
+        index.cells = self.concrete.clone();
         let reachable = if external {
             index.external.clone()
         } else {
@@ -2097,7 +1931,7 @@ impl CellStore {
             reachable.remove(pointer);
         }
         self.reset();
-        self.concrete.replace(reachable);
+        self.concrete = reachable;
         // The producer already knows this projection. Retain its index
         // directly instead of diffing away every omitted cell on the next read.
         let index = self
@@ -2106,13 +1940,13 @@ impl CellStore {
             .unwrap()
             .as_mut()
             .expect("the reachable projection prepared its index");
-        index.cells = self.concrete.map().clone();
-        index.reachable = self.concrete.map().clone();
+        index.cells = self.concrete.clone();
+        index.reachable = self.concrete.clone();
         if matches!(
             load.base,
             AddressBase::ExternalArgument | AddressBase::ExternalObject(_)
         ) {
-            index.external = self.concrete.map().clone();
+            index.external = self.concrete.clone();
         } else {
             for pointer in rejected {
                 index.external.remove(&pointer);
@@ -2156,7 +1990,7 @@ impl CellStore {
                     .chains
                     .shares_sources(&assumptions.signed_variable_chains)
         });
-        let domain = domain.unwrap_or_else(|| OrderedStoreCells::All(self.concrete.map().clone()));
+        let domain = domain.unwrap_or_else(|| OrderedStoreCells::All(self.concrete.clone()));
         let previous_changes = index
             .as_ref()
             .and_then(|previous| domain.changes_from(&previous.cells));
@@ -2254,13 +2088,6 @@ impl CellStore {
     /// ever asks about cells outside every run may read directly.
     pub(crate) fn concrete(&self) -> &HashedOrdMap<Address, StoredMemoryValue> {
         &self.concrete
-    }
-
-    /// The local-block concrete cells whose value has held-integer
-    /// fingerprint `fingerprint`, in address order, read from the index
-    /// kept at each store.
-    pub(crate) fn local_cells_holding(&self, fingerprint: u64) -> impl Iterator<Item = &Address> {
-        self.concrete.local_cells_holding(fingerprint)
     }
 
     pub(super) fn record_concrete_run_holes(
@@ -2685,7 +2512,7 @@ impl CellStore {
                 "cell store",
                 "cell store: logical map",
             );
-            let mut map = self.concrete.map().clone();
+            let mut map = self.concrete.clone();
             crate::instrumentation::record_deterministic_work(
                 usize::try_from(self.run_cells).unwrap_or(usize::MAX),
             );
@@ -2999,25 +2826,27 @@ impl CellStore {
     }
 
     /// The concrete cells this store holds that `earlier` did not hold with
-    /// the same value, with their values: every concrete cell when there is
+    /// the same value, with their cells: every concrete cell when there is
     /// no earlier store. Runs are not visited. For stores derived from one
     /// another the walk is proportional to the changed cells.
-    pub(crate) fn changed_concrete_values<'a>(
+    /// Each changed cell is given with its address, in ascending address
+    /// order.
+    pub(crate) fn changed_concrete_cells<'a>(
         &'a self,
         earlier: Option<&'a Self>,
-    ) -> Vec<&'a StoredMemoryValue> {
+    ) -> Vec<(&'a Address, &'a StoredMemoryValue)> {
         match earlier {
             Some(earlier) => earlier
                 .concrete
                 .diff(&self.concrete)
                 .filter_map(|change| match change {
                     HashedOrdMapChange::Added(pointer) | HashedOrdMapChange::Changed(pointer) => {
-                        self.concrete.get(pointer)
+                        self.concrete.get(pointer).map(|value| (pointer, value))
                     }
                     HashedOrdMapChange::Removed(_) => None,
                 })
                 .collect(),
-            None => self.concrete.values().collect(),
+            None => self.concrete.iter().collect(),
         }
     }
 
@@ -3365,9 +3194,8 @@ impl CellStore {
         mut run_rule: impl FnMut(&CellRun) -> (SlotSet, RuleAnswer),
     ) -> Vec<DroppedRunSlots> {
         self.reset();
-        self.concrete.update(|cells| {
-            cells.retain(|pointer, value| keep(pointer, CellValueRef::Stored(value)))
-        });
+        self.concrete
+            .retain(|pointer, value| keep(pointer, CellValueRef::Stored(value)));
         self.retain_runs_by(None, keep, &mut run_rule)
     }
 
@@ -3387,10 +3215,8 @@ impl CellStore {
         mut run_rule: impl FnMut(&CellRun) -> (SlotSet, RuleAnswer),
     ) -> Vec<DroppedRunSlots> {
         self.reset();
-        self.concrete.update(|cells| {
-            candidates.retain_map_outside(cells, kept, |pointer, value| {
-                keep(pointer, CellValueRef::Stored(value))
-            })
+        candidates.retain_map_outside(&mut self.concrete, kept, |pointer, value| {
+            keep(pointer, CellValueRef::Stored(value))
         });
         self.retain_runs_by(Some(candidates), keep, &mut run_rule)
     }
@@ -3481,7 +3307,7 @@ impl CellStore {
             .map(|(pointer, value)| (pointer.clone(), value.clone()))
             .collect::<Vec<_>>();
         if kept.len() != self.concrete.len() {
-            self.concrete.replace(kept.into_iter().collect());
+            self.concrete = kept.into_iter().collect();
         }
         if self.runs.is_empty() {
             return visited;
