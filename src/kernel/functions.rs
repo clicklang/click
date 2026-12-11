@@ -15345,6 +15345,19 @@ pub(super) struct AnonymousResourceWitness {
     pub(super) program_type: ProgramType,
 }
 
+impl AnonymousResourceWitness {
+    fn of(name: &str, program_type: ProgramType, pointer: &Address) -> Option<Self> {
+        let AddressBase::Symbolic(variable) = &pointer.base else {
+            return None;
+        };
+        (variable.producer() == Some(crate::kernel::Producer::ResourceWitness)).then(|| Self {
+            name: name.to_owned(),
+            variable: *variable,
+            program_type,
+        })
+    }
+}
+
 /// Shared witness producer. Returned bodies pass no held context: their
 /// bindings come from declared word origins or the producer's symbolic names.
 /// Explicit folds retain their separate legacy child-description discovery.
@@ -15440,14 +15453,10 @@ fn bind_composite_witness_values(
             Address::symbolic(variable)
         });
         if let Some(anonymous) = anonymous.as_deref_mut()
-            && let AddressBase::Symbolic(variable) = &pointer.base
-            && variable.producer() == Some(crate::kernel::Producer::ResourceWitness)
+            && let Some(witness) =
+                AnonymousResourceWitness::of(witness.name(), witness.program_type(), &pointer)
         {
-            anonymous.push(AnonymousResourceWitness {
-                name: witness.name().to_owned(),
-                variable: *variable,
-                program_type: witness.program_type(),
-            });
+            anonymous.push(witness);
         }
         let value = ProgramValue::typed_pointer(pointer, witness.program_type());
         state.locals.bind_logical_typed(
@@ -17142,9 +17151,24 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         // already spelling the current proposition, so retain that checked
         // consequence for later ensures. Ownership and auxiliary definedness
         // facts remain scoped to checking the body.
+        let private_witnesses = PrivateResourceWitnesses::new(
+            definition
+                .witnesses()
+                .iter()
+                .filter_map(|witness| {
+                    let value = retained_witnesses?.get(witness.name())?;
+                    AnonymousResourceWitness::of(
+                        witness.name(),
+                        witness.program_type(),
+                        value.pointer()?.address(),
+                    )
+                })
+                .collect(),
+            [folded.resource()],
+        );
         body_clauses
             .iter()
-            .map(|clause| clause.proposition.clone())
+            .map(|clause| private_witnesses.close(clause.proposition.clone()))
             // As with unfold, caller membership belongs to fact admission.
             .filter(|fact| seen.insert(fact.clone()))
             .collect()

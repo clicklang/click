@@ -2717,6 +2717,20 @@ void inspect(struct node* p) {
     }
 
     #[test]
+    fn a_refold_binds_the_closed_bodys_private_witness() {
+        let records = round_trip_records(
+            "named_witness_only_resource_refolds.md",
+            include_str!("../../../mdtests/named_witness_only_resource_refolds.md"),
+        );
+        let refold = records
+            .iter()
+            .find(|row| row[1] == "fact" && row[4] == "fold");
+        let refold = refold.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(refold[0], "same", "{refold:#?}");
+        assert!(refold[7].contains("exists (cell:"), "{refold:#?}");
+    }
+
+    #[test]
     fn a_viewable_range_uses_the_link_read_that_supplied_its_base() {
         let c = r#"
 struct node { int value; struct node *next; };
