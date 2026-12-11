@@ -7832,11 +7832,31 @@ fn prepare_verified_function_call<'a>(
             })
             .collect::<Vec<_>>();
         sources.sort_by_key(|(position, _)| *position);
+        let definitions = contract_interface.composite_resource_definitions();
         let mut bounds = Vec::with_capacity(sources.len());
         for (_, resource) in sources {
+            // Field-only instances can carry owned model values without
+            // owning memory. A const C++ reference lends one beside the
+            // view of the object that supplies its values.
+            if let Resource::Instance(instance) = &resource
+                && definitions.iter().any(|definition| {
+                    definition.name() == instance.name()
+                        && definition.instance_schema.as_ref() == Some(instance.schema())
+                        && !definition.is_recursive()
+                        && !definition.owned_footprint_reaches_unnamed_memory()
+                        && definition.matched.is_none()
+                        && definition.children.is_empty()
+                        && definition
+                            .contains()
+                            .iter()
+                            .all(|clause| clause.access() != ResourceAccessMode::Own)
+                })
+            {
+                continue;
+            }
             let guard = written_call_write_guard(
                 &resource,
-                contract_interface.composite_resource_definitions(),
+                definitions,
                 &footprint_state,
                 assumptions,
                 budget,
