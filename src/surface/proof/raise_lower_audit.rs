@@ -2150,7 +2150,9 @@ void *prev(void *q) {
 }
 "#;
         let c = [("prev.c", "void *prev(void *q) { return q - 1; }")];
-        let lines = capture(|| crate::surface::verify_c_sources(source, &c).unwrap());
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &c).unwrap();
+        });
         let records = lines
             .iter()
             .map(|line| line.split('\t').collect::<Vec<_>>())
