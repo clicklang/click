@@ -11437,6 +11437,18 @@ fn synthesize_spelled_point_read(
                 None
             };
         }
+        // A typed word load through a loaded address can select an earlier
+        // version than the changed-cell lookup used by a rewrite. `exact`
+        // names this recorded point when the ordinary typed load would not.
+        if matches!(expression, SyntaxTerm::MemoryLoad { .. })
+            && matches!(pointer.base, AddressBase::Load(_))
+            && MachineIntegerType::from_program_type(ty).is_some()
+            && version.is_cell_version()
+            && state.program_point().names_exact_read(version)
+            && !selects_at(state, ty)
+        {
+            return Some((SyntaxTerm::Exact(Box::new(expression)), ty));
+        }
         if unchanged_at(state) {
             return Some((expression, ty));
         }
