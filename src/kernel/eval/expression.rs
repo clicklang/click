@@ -3846,7 +3846,7 @@ fn indexed_access_plan<'a>(
     let resources = state.resources();
     let range = match access {
         IndexedAccess::Read => resources.unique_memory_member_with_base(address, true)?,
-        IndexedAccess::WrittenStore => resources.unique_memory_member_with_base(address, false)?,
+        IndexedAccess::WrittenStore => resources.indexed_store_range(address)?,
         IndexedAccess::ImplicitStore => {
             let mut owners = resources.owned_memory_facts_in_block(&address.base);
             let range = owners.next()?.memory_own_range()?;

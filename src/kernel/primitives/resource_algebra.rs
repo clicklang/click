@@ -5561,6 +5561,19 @@ impl ResourceContext {
         }
     }
 
+    /// Use the indexed store path for an exclusive base or a zero-based owner.
+    /// Interior ownership alongside a sibling view goes through the checked
+    /// store path, which uses its existing cell containment and separation.
+    pub(in crate::kernel) fn indexed_store_range(&self, base: &Address) -> Option<&MemoryRange> {
+        let range = self.unique_memory_member_with_base(base, false)?;
+        let starts_at_base = match range.wide_bounds() {
+            Some((start, _)) => start.uint64_as_const() == Some(0),
+            None => range.start().as_const() == Some(0),
+        };
+        (starts_at_base || self.unique_owned_memory_member_with_base(base).is_some())
+            .then_some(range)
+    }
+
     /// Flat owned members, and optionally views, from the exact base index.
     pub(in crate::kernel) fn memory_members_with_base<'a>(
         &'a self,
