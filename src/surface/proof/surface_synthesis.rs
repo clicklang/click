@@ -11169,8 +11169,28 @@ fn synthesize_cell_place(
             })
         })
         .or_else(|| {
-            let word = pointer.shared().integer_address_operand()?;
-            raise_integer_address_pointer(word, parameter_binding, state, bound_variables)
+            if let Some(word) = pointer.shared().integer_address_operand() {
+                return raise_integer_address_pointer(
+                    word,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                );
+            }
+            // A rewritten cell can retain a byte displacement from a pointer
+            // reconstructed from a word. Raise the cast at its own read point.
+            let AddressBase::PureFunctionApplication(_) = &pointer.base else {
+                return None;
+            };
+            let OffsetView::Constant(bytes) = pointer.offset.view() else {
+                return None;
+            };
+            let bytes = u32::try_from(bytes).ok().filter(|bytes| *bytes != 0)?;
+            let origin = pointer.with_offset(AddressOffset::constant(0));
+            let word = origin.shared().integer_address_operand()?;
+            let cast =
+                raise_integer_address_pointer(word, parameter_binding, state, bound_variables)?;
+            synthesize_byte_offset(cast, bytes)
         })?;
     // A pointer load no place names spells at Click's untyped `Pointer`,
     // whatever type the kernel decoded it at (`design/loads.md`, "Raising").
