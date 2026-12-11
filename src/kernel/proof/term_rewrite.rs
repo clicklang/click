@@ -5751,7 +5751,18 @@ impl<'a> TermRewrite<'a> {
                 } else {
                     None
                 };
-                let addresses_only = self.pointer_addresses_only
+                // A thin pointer into a slice can share its provenance while
+                // selecting a different position. Substitution of that value
+                // gives no replacement for the slice's own data pointer.
+                let keep_slice_provenance = v.is_wide()
+                    && shifted_source.is_none()
+                    && self.pointer_value_exact.is_some_and(|(from, _)| {
+                        !from.is_wide()
+                            && v.address() != from.address()
+                            && v.provenance() == from.provenance()
+                    });
+                let addresses_only = keep_slice_provenance
+                    || self.pointer_addresses_only
                     || (self.pointer_exact.is_some() && self.pointer_value_exact.is_none());
                 let provenance = if addresses_only {
                     v.provenance().clone()

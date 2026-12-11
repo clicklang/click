@@ -2546,6 +2546,38 @@ pass
     }
 
     #[test]
+    fn a_thin_pointer_rewrite_preserves_an_unrelated_slice_value() {
+        let records = round_trip_records(
+            "rewrite_slice_provenance.md",
+            r#"
+```click
+import click::rust::slice;
+function extent(s: Slice<uint8>) -> Integer { to_integer(slice::len(s)) }
+function probe(p: uint8*) -> Integer { 0 }
+theorem unrelated_origin(s: Slice<uint8>, q: uint8*) {
+    requires 2u64 <= slice::len(s);
+    requires slice::as_ptr(s) + 1u64 == q;
+    requires extent(s) == probe(q);
+    ensures extent(s) == probe(slice::as_ptr(s) + 1u64) by {
+        rewrite(slice::as_ptr(s) + 1u64, q);
+        close();
+    }
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        let rewritten = records
+            .iter()
+            .find(|row| row[1] == "goal" && row[4] == "rewrite");
+        let rewritten = rewritten.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(rewritten[0], "same", "{rewritten:#?}");
+        assert_eq!(rewritten[7], "extent(s) == probe(q)", "{rewritten:#?}");
+    }
+
+    #[test]
     fn rewrite_of_a_masked_word_to_null_raises_as_true() {
         let records = round_trip_records(
             "rewrite_masked_word_null.md",
