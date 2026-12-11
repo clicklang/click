@@ -2267,6 +2267,44 @@ void mark(struct node* node, struct node* child) {
     }
 
     #[test]
+    fn a_constructor_keeps_its_pointer_cast_from_a_recorded_word() {
+        let records = round_trip_records(
+            "constructor_pointer_cast.md",
+            r#"
+```c filename=masked_null.c
+struct node { unsigned long word; };
+void inspect(struct node *node) { (void)node; }
+```
+```click
+verifying "masked_null.c";
+spec enum Label { At(struct node*) }
+function label(ptr: struct node*) -> Label { Label::At(ptr) }
+void inspect(struct node* node) {
+    views node->word;
+    requires ((node->word & ~3u64) as (struct node *)) != 0;
+    ensures ((node->word & ~3u64) as (struct node *)) != 0;
+} by {
+    step_until(function.exit);
+    have ((node->word & ~3u64) as (struct node *)) != 0 by close();
+    reveal(label((node->word & ~3u64) as (struct node *)));
+    close();
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|record| record[0] == "same"
+                && record[2] == "equal:algebraic"
+                && record[4] == "reveal"
+                && record[7].contains("Label::At")),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn a_numeric_pointer_address_raises_from_the_masked_word() {
         let c = include_str!("../../../examples/marked-linked-list/list_next.c");
         let source = r#"

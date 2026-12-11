@@ -6433,6 +6433,19 @@ fn raise_whole_pointer(
             .map(SyntaxTerm::ProgramExpression)
             .or_else(|| synthesize_open_witness(pointer.address(), Some(pointer), state))
             .or_else(|| {
+                // A constructor or call argument retains the whole converted
+                // pointer. Its word and declared cast type give it a spelling
+                // even when the address alone has no pointer expression.
+                pointer.shared().node().address.integer_address_operand()?;
+                synthesize_pointer_equality_operand(
+                    pointer,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                    false,
+                )
+            })
+            .or_else(|| {
                 let bounds = pointer.shared().node().array.bounds()?;
                 if pointer.program_type() != ProgramType::VoidPointer
                     || bounds.start != pointer.shared().node().address
