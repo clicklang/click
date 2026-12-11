@@ -2806,7 +2806,8 @@ fn synthesize_zero_based_loadable_segment(
     // The offset can retain the start of a range relative to a named pointer.
     // A zero-based range can also count a computed length, such as a saved
     // counter minus one, without that subtraction naming its start.
-    if (bytes.word32_constant().is_some() || loadable_range_ends(bytes).is_some())
+    let written_range = loadable_range_ends(bytes);
+    if (bytes.word32_constant().is_some() || written_range.is_some())
         && let Some(named) = synthesize_named_range_loadable_segment(
             base,
             bytes,
@@ -2816,6 +2817,12 @@ fn synthesize_zero_based_loadable_segment(
         )
     {
         return Some(named);
+    }
+    if written_range.is_some_and(|(start, _, _)| start.word32_constant().is_none()) {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "loadability: its symbolic range start has no matching pointer displacement".into()
+        });
+        return None;
     }
     let (element_count, element_pointer_type) =
         loadable_element_count(bytes, parameter_binding, state, bound_variables)?;
