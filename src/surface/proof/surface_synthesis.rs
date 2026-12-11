@@ -4458,15 +4458,27 @@ fn synthesize_surface_atomic_proposition(
             )
         };
         let read_state = historical.as_ref().map_or(state, |(_, state)| state);
-        let pointer = synthesize_surface_pointer_expression(
-            pointer,
-            parameter_binding,
-            read_state,
-            bound_variables,
-        )?;
-        let validity = SyntaxProposition::Defined {
-            expression: synthesize_typed_load(pointer, *value_type),
-        };
+        let indexed_byte = (*value_type == ProgramType::UInt8)
+            .then(|| {
+                synthesize_parameter_indexed_load(
+                    pointer,
+                    *value_type,
+                    parameter_binding,
+                    read_state,
+                    bound_variables,
+                )
+            })
+            .flatten();
+        let expression = indexed_byte.or_else(|| {
+            let pointer = synthesize_surface_pointer_expression(
+                pointer,
+                parameter_binding,
+                read_state,
+                bound_variables,
+            )?;
+            Some(synthesize_typed_load(pointer, *value_type))
+        })?;
+        let validity = SyntaxProposition::Defined { expression };
         return Some(match historical {
             Some((selector, _)) => SyntaxProposition::At {
                 selector,
@@ -12013,7 +12025,7 @@ fn synthesize_parameter_indexed_load(
                 return None;
             }
             let index = synthesis_element_index(pointer, base, value_type.byte_width())?;
-            if !pointer_indices::load_free(index.operand_view()) {
+            if !pointer_indices::byte_index_is_load_free(index.operand_view()) {
                 return None;
             }
             Some(SyntaxTerm::Index(

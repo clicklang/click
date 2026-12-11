@@ -2281,6 +2281,23 @@ void by_call(int32* p) {
     }
 
     #[test]
+    fn a_defined_byte_read_keeps_its_computed_index() {
+        let records = round_trip_records(
+            "a_wrong_snprintf_count_is_refused.md",
+            include_str!("../../../mdtests/a_wrong_snprintf_count_is_refused.md"),
+        );
+        let indexed = records
+            .iter()
+            .filter(|row| {
+                row[2] == "implies/MemoryReadDefined"
+                    && row[6].contains("defined(buffer[click::c::stdio::decimal_length(42u64)])")
+            })
+            .collect::<Vec<_>>();
+        assert!(!indexed.is_empty(), "{records:#?}");
+        assert!(indexed.iter().all(|row| row[0] == "same"), "{indexed:#?}");
+    }
+
+    #[test]
     fn a_disjoint_address_or_uses_the_base_as_written() {
         let records = round_trip_records(
             "disjoint_address.md",
