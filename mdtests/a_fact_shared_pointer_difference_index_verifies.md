@@ -1,19 +1,14 @@
-# A pointer difference whose index a fact shares reports an internal error
+# A fact over a pointer difference's index does not change the difference
 
 cJSON's `parse_string` forms `input_end` as `(content + offset) + 1` and later
 evaluates `input_end - content`. The difference's element index is
-`offset as int64 + 1`. Once a proof states a fact over that same term, the
-kernel's shared term for it holds a reading of `offset` that the difference
-cannot admit as a program read, so evaluating the difference fails. Without
-the fact it verifies. The failure depends on which code built the shared
-term first: a kernel defect, left for the `OldMachineTerm` migration
-(`roadmap/kernel-term-split.md`).
-
-This fixture pins the report, not the defect. Click must say that it hit an
-internal error, during lowering, in evaluating a pointer difference; not a
-program "type mismatch". When the term-sharing defect is fixed this fixture
-passes: change its expectation to `pass` and keep it as that fix's
-regression.
+`offset as int64 + 1`. The proof first states facts over that same term. The
+facts and the difference must name one read of `offset`: an owned 64-bit read
+is one typed descriptor whichever code builds it first. Before that, the
+fact's term held a reading of `offset` that the difference could not admit as
+a program read, and evaluating it reported an internal error during lowering.
+The difference now evaluates with its definedness conditions: content is not
+null, and the index stays within the 64-bit range.
 
 ```c filename=difference.c
 typedef struct
@@ -55,5 +50,5 @@ int32 f(parse_buffer * const input_buffer) {
 ```
 
 ```expect
-fail: internal error during kernel lowering
+pass
 ```
