@@ -915,6 +915,48 @@ void inspect(struct cell *slot) {
     }
 
     #[test]
+    fn a_typed_array_argument_replays_a_historical_raw_pointer_read() {
+        let sources = [(
+            "word.c",
+            "struct cell { unsigned long word; };\n\
+             void inspect(struct cell *slot, struct cell *replacement) { slot = replacement; }",
+        )];
+        let source = r#"
+verifying "word.c";
+
+function present(p: int32*) -> int32 {
+    if p == 0 { 0 } else { 1 }
+}
+
+void inspect(struct cell *slot, struct cell *replacement) {
+    owns slot->word;
+    requires present(load<Pointer>(slot) as (int32*)) == 1;
+    ensures true;
+} by {
+    step();
+    have present((let saved_pointer: Pointer = load<Pointer>(old(slot)); saved_pointer as (int32*))) == 1 by close();
+    step_until(function.exit);
+    close();
+}
+"#;
+        let records = capture(|| {
+            crate::surface::verify_c_sources(source, &sources).unwrap();
+        });
+        let comparison = records
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|row| row[6] == "present(*old(slot)) == 1")
+            .unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(comparison[0], "same", "{comparison:?}");
+        assert!(comparison[7].contains("let saved_pointer: Pointer"));
+        let replay = source.replace(
+            "present((let saved_pointer: Pointer = load<Pointer>(old(slot)); saved_pointer as (int32*))) == 1",
+            comparison[7],
+        );
+        crate::surface::verify_c_sources(&replay, &sources).unwrap();
+    }
+
+    #[test]
     fn arithmetic_over_a_pointer_distance_keeps_its_source_operands() {
         let rows = round_trip_records(
             "arithmetic_on_a_pointer_difference_is_integer_arithmetic.md",
@@ -2994,6 +3036,20 @@ void inspect(struct node* p) {
             }),
             "{ranges:#?}"
         );
+    }
+
+    #[test]
+    fn a_viewable_range_counts_from_the_saved_loop_bound() {
+        let records = round_trip_records(
+            "loop_entry_memory_capture_countdown.md",
+            include_str!("../../../mdtests/loop_entry_memory_capture_countdown.md"),
+        );
+        let range = records
+            .iter()
+            .find(|row| row[2] == "MemoryLoadable" && row[6].contains("at(loop(0).head, n) - 1"))
+            .unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(range[0], "same", "{range:#?}");
+        assert_eq!(range[7], "viewable(p[0..n])");
     }
 
     #[test]
