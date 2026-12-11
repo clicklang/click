@@ -209,6 +209,11 @@ receives. The callee's pure preconditions and its returned borrows are read
 against the transferred clause set opened through its definitions, the way the
 callee's own entry reads it.
 
+An explicitly proved call uses its checked owned inputs to state borrow
+separation. A declared resource guard can discharge that input's separation
+obligation when false. The explicit proof can still address the obligation
+when the actual write footprint is empty.
+
 The memory-effect projection of that transition is the only write footprint:
 modular call havoc, refinement containment, certification's effect claims,
 storage-write checks, and every loop frame (inherited at function entry or

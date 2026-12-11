@@ -3559,11 +3559,14 @@ impl<'a> Proof<'a> {
         // Generated borrow separation already names its caller-side ranges.
         // Its call site restricts proof to entry, but supplies no source clause.
         let generated_separation = requirement.call_site.as_ref().is_some_and(|site| {
-            site.source_requirement_ordinal.is_none()
-                && matches!(
-                    requirement.proposition,
-                    Proposition::ResourceSeparate { .. }
-                )
+            if site.source_requirement_ordinal.is_some() {
+                return false;
+            }
+            let mut condition = &requirement.proposition;
+            while let Proposition::Implies(_, consequent) = condition {
+                condition = consequent;
+            }
+            matches!(condition, Proposition::ResourceSeparate { .. })
         });
         let recorded = if requirement.call_site.is_none() || generated_separation {
             self.local_surface_facts()

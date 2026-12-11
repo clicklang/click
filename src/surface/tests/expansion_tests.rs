@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn bare_call_expands_with_its_written_write_separation() {
+    let (source, sources) = mdtest_sources("mdtests/verified_call_mixed_write_bounds.md");
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let claim = crate::surface::claim_labels::claim(&source, &sources, "step();");
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &claim).unwrap();
+    assert!(
+        expanded.contains("enabled != 0 implies separate(guarded_second(p, enabled)"),
+        "{expanded}"
+    );
+    crate::surface::check_audit_claim(
+        &crate::surface::claim_labels::claim_after_expansion(&source, &expanded, &sources, &claim),
+        true,
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap();
+}
+
+#[test]
 fn step_until_at_function_exit_expands_to_zero_steps() {
     let sources = [("id.c", "int32 id(int32 x) { return x; }")];
     let source = r#"verifying "id.c";
