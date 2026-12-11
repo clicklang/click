@@ -6101,7 +6101,12 @@ fn raise_kernel_term_unaudited(
             return Some(difference);
         }
         return raise_machine_binary(*format, *operator, arguments, |child| {
-            raise_kernel_term(child, parameter_binding, state, bound_variables)
+            let expression = raise_kernel_term(child, parameter_binding, state, bound_variables)?;
+            if (*format, *operator) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract) {
+                synthesize_signed_wide_operand(expression, parameter_binding, state)
+            } else {
+                Some(expression)
+            }
         });
     }
     raise_kernel_term_dispatch(term, parameter_binding, state, bound_variables)
@@ -8830,6 +8835,19 @@ fn spelled_declared_type(
             lexical_type.or_else(|| named(name.clone()))
         }
         _ => None,
+    }
+}
+
+/// Retain the signed interpretation of a word named by an unsigned binding.
+fn synthesize_signed_wide_operand(
+    expression: SyntaxTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    if spelled_declared_type(&expression, parameter_binding, state) == Some(ProgramType::UInt64) {
+        synthesize_observation_operand(expression, ProgramType::Int64)
+    } else {
+        Some(expression)
     }
 }
 
@@ -12588,6 +12606,23 @@ fn synthesize_surface_bitvector_unaudited(
             right,
         } => {
             let (left, right) = binary(left, right)?;
+            let (left, right) =
+                if (*format, *op) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract) {
+                    (
+                        Box::new(synthesize_signed_wide_operand(
+                            *left,
+                            parameter_binding,
+                            state,
+                        )?),
+                        Box::new(synthesize_signed_wide_operand(
+                            *right,
+                            parameter_binding,
+                            state,
+                        )?),
+                    )
+                } else {
+                    (left, right)
+                };
             Some(match op {
                 MachineBinaryOp::Add => SyntaxTerm::Add(left, right),
                 MachineBinaryOp::Subtract => SyntaxTerm::Subtract(left, right),
