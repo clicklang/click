@@ -5822,6 +5822,28 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         }
     }
 
+    #[test]
+    fn a_signed_conditional_equality_round_trips_at_its_comparison_type() {
+        let records = round_trip_records(
+            "a_wrong_scalar_if_over_a_by_value_record_field_is_refused_at_its_claim.md",
+            include_str!(
+                "../../../mdtests/a_wrong_scalar_if_over_a_by_value_record_field_is_refused_at_its_claim.md"
+            ),
+        );
+        let comparisons = records
+            .iter()
+            .filter(|row| {
+                row[2] == "condition:Compare(int32 ==)"
+                    && row[6].starts_with("old(p.flag) as int32 == (if ")
+            })
+            .collect::<Vec<_>>();
+        assert!(!comparisons.is_empty(), "{records:#?}");
+        assert!(
+            comparisons.iter().all(|row| row[0] == "same"),
+            "{comparisons:#?}"
+        );
+    }
+
     /// A read in a 64-bit equality raises as the read as written, not as a
     /// typed word read at the equality's signedness (`load<int64>(..)`),
     /// which lowers to a different read: `left()`'s result equals the

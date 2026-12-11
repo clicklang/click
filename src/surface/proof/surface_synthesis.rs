@@ -5131,6 +5131,11 @@ fn synthesize_surface_atomic_proposition(
             _ => None,
         });
     let observed = std::cell::Cell::new(false);
+    let signed_conditional_equality = signed_word
+        && relation == CompareRelation::Equal
+        && [left, right]
+            .into_iter()
+            .any(|term| matches!(term, OldMachineTerm::If { .. }));
     let operand = |term: &OldMachineTerm| {
         if signed_word
             && relation == CompareRelation::Equal
@@ -5283,6 +5288,12 @@ fn synthesize_surface_atomic_proposition(
         if signed_word {
             spell_signed_low_word_operand(MachineOperandView::Old(term), &mut expression);
         }
+        // The arms can give the conditional an unsigned type. Spell the
+        // signed interpretation at the conditional itself and keep both
+        // operands in the machine comparison.
+        if signed_conditional_equality && matches!(term, OldMachineTerm::If { .. }) {
+            return synthesize_observation_operand(expression, ProgramType::Int32);
+        }
         // A bare arithmetic expression in a reparsed equality can become Integer arithmetic.
         // Give the generated uint32 word expression an explicit machine context.
         if unsigned_word_equality
@@ -5302,7 +5313,8 @@ fn synthesize_surface_atomic_proposition(
             )
         {
             synthesize_uint32_operand(expression)
-        } else if (matches!(
+        } else if !signed_conditional_equality
+            && (matches!(
             term,
             OldMachineTerm::RetainedBinary {
                 format: operand_format,
