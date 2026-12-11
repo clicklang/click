@@ -2881,6 +2881,24 @@ pub struct COperator {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CAssignmentTarget {
+    Variable(BindingName),
+    Field {
+        pointer: Box<CExpression>,
+        access_class: Option<crate::kernel::effective_type::CAccessClass>,
+    },
+}
+
+impl CAssignmentTarget {
+    pub(crate) fn pointer(&self) -> Option<&CExpression> {
+        match self {
+            Self::Variable(_) => None,
+            Self::Field { pointer, .. } => Some(pointer),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CExpression {
     StringLiteral(std::sync::Arc<CStringLiteral>),
     Void,
@@ -2926,11 +2944,9 @@ pub enum CExpression {
         position: Option<SourcePosition>,
     },
     /// A simple scalar assignment before expression lowering materializes
-    /// its converted result and write as ordinary checked statements. C
-    /// deliberately keeps the lvalue boundary narrow: only a named scalar
-    /// object is accepted here, not memory lvalues or update operators.
+    /// its converted result and write as ordinary checked statements.
     Assignment {
-        name: BindingName,
+        target: CAssignmentTarget,
         value: Box<CExpression>,
         interface_type: InterfaceType,
         struct_name: Option<String>,
@@ -7122,8 +7138,10 @@ fn contains_aggregate_value(expression: &CExpression) -> bool {
                 || contains_aggregate_value(then_branch)
                 || contains_aggregate_value(else_branch)
         }
-        CExpression::StatementExpression { value, .. } | CExpression::Assignment { value, .. } => {
-            contains_aggregate_value(value)
+        CExpression::StatementExpression { value, .. } => contains_aggregate_value(value),
+        CExpression::Assignment { target, value, .. } => {
+            target.pointer().is_some_and(contains_aggregate_value)
+                || contains_aggregate_value(value)
         }
         crate::languages::c::syntax::binary_c_expression!(left, right) => {
             contains_aggregate_value(left) || contains_aggregate_value(right)
@@ -14722,10 +14740,8 @@ impl Parser {
         )
     }
 
-    /// Parse the one assignment-expression form required by unchanged Linux
-    /// rbtree guards. It has C's low precedence and right associativity, but
-    /// intentionally accepts only `name = assignment-expression` for a
-    /// modeled non-aggregate scalar object.
+    /// An assignment expression has C's low precedence and right
+    /// associativity and designates a supported scalar object.
     fn parse_assignment(&mut self) -> Result<CExpression, CSyntaxError> {
         let target = self.parse_conditional()?;
         if self.peek() != Some(&Token::Equal) {
@@ -14734,24 +14750,67 @@ impl Parser {
 
         let position = self.positions.get(self.position).cloned();
         self.position += 1;
-        let CExpression::Variable(name) = target else {
-            return Err(self.error_at_position(
+        let (target, interface_type, struct_name, pointee_constant) = match target {
+            CExpression::Variable(name) => {
+                if self.variable_is_constant(&name) {
+                    return Err(self.error_at_position(
+                        position,
+                        format!("cannot assign to const-qualified lvalue `{name}`"),
+                    ));
+                }
+                let interface_type = self.variable_types.get(&name).copied().ok_or_else(|| {
+                    self.error_at_position(
+                        position.clone(),
+                        format!("assignment expression target `{name}` has no supported C type"),
+                    )
+                })?;
+                let struct_name = self.variable_structs.get(&name).cloned();
+                let pointee_constant = self.variable_pointee_is_constant(&name);
+                (
+                    CAssignmentTarget::Variable(name),
+                    interface_type,
+                    struct_name,
+                    pointee_constant,
+                )
+            }
+            field @ CExpression::Field {
+                array_shape: None,
+                function_pointer_signature: None,
+                ..
+            } => {
+                self.reject_constant_lvalue_write(&field)?;
+                let CExpression::Field {
+                    pointer,
+                    field_type,
+                    field_struct_name,
+                    pointee_constant,
+                    access_class,
+                    ..
+                } = field
+                else {
+                    unreachable!()
+                };
+                if self.expression_pointee_is_volatile(&pointer) {
+                    return Err(self.error_at_position(
+                        position,
+                        "assignment expressions to volatile fields are not supported",
+                    ));
+                }
+                (
+                    CAssignmentTarget::Field {
+                        pointer,
+                        access_class,
+                    },
+                    field_type,
+                    field_struct_name,
+                    pointee_constant,
+                )
+            }
+            _ => return Err(self.error_at_position(
                 position,
-                "assignment expressions currently require a simple scalar variable target",
-            ));
+                "assignment expressions require a supported scalar variable or struct field target",
+            )),
         };
-        if self.variable_is_constant(&name) {
-            return Err(self.error_at_position(
-                position,
-                format!("cannot assign to const-qualified lvalue `{name}`"),
-            ));
-        }
-        let interface_type = self.variable_types.get(&name).copied().ok_or_else(|| {
-            self.error_at_position(
-                position.clone(),
-                format!("assignment expression target `{name}` has no supported C type"),
-            )
-        })?;
         if !interface_type.is_supported_static_scalar() {
             return Err(self.error_at_position(
                 position.clone(),
@@ -14760,22 +14819,18 @@ impl Parser {
         }
 
         let mut value = self.parse_assignment()?;
-        self.reject_discarded_const_pointer(
-            interface_type,
-            self.variable_pointee_is_constant(&name),
-            &mut value,
-        )?;
+        self.reject_discarded_const_pointer(interface_type, pointee_constant, &mut value)?;
         self.validate_char_pointer_assignment(interface_type, &mut value)?;
         self.validate_struct_pointer_assignment(
-            self.variable_structs.get(&name),
+            struct_name.as_ref(),
             Some(interface_type),
             &mut value,
         )?;
 
         Ok(CExpression::Assignment {
-            struct_name: self.variable_structs.get(&name).cloned(),
-            pointee_constant: self.variable_pointee_is_constant(&name),
-            name,
+            struct_name,
+            pointee_constant,
+            target,
             value: Box::new(value),
             interface_type,
             position,
@@ -14909,7 +14964,12 @@ impl Parser {
                 self.expression_contains_aggregate(target)
                     || self.expression_contains_aggregate(value)
             }
-            CExpression::Assignment { value, .. } => self.expression_contains_aggregate(value),
+            CExpression::Assignment { target, value, .. } => {
+                target
+                    .pointer()
+                    .is_some_and(|pointer| self.expression_contains_aggregate(pointer))
+                    || self.expression_contains_aggregate(value)
+            }
             CExpression::Cast { expression, .. }
             | CExpression::FloatNegate(expression)
             | CExpression::FloatClassification { expression, .. }
@@ -15304,8 +15364,11 @@ impl Parser {
             | CExpression::SizeOfUnion { .. }
             | CExpression::SizeOfType { .. } => false,
             CExpression::ScalarUpdate { .. } => true,
-            CExpression::Assignment { value, .. } => {
-                self.expression_reads_potentially_changed_value(value)
+            CExpression::Assignment { target, value, .. } => {
+                target
+                    .pointer()
+                    .is_some_and(|pointer| self.expression_reads_potentially_changed_value(pointer))
+                    || self.expression_reads_potentially_changed_value(value)
             }
             CExpression::Variable(name) => {
                 if self.variable_is_constant(name) {
@@ -16715,7 +16778,11 @@ impl Parser {
                     value,
                 ))
             }
-            CExpression::Assignment { name, value, .. } => {
+            CExpression::Assignment {
+                target: CAssignmentTarget::Variable(name),
+                value,
+                ..
+            } => {
                 let value = self.convert_struct_array_decay(&name, *value);
                 let (mut prefix, value) = self.lower_expression_calls(value)?;
                 // The assignment is a step of its own; the expression's value
@@ -16729,6 +16796,51 @@ impl Parser {
                     prior_result: None,
                 });
                 Ok((prefix, CExpression::Variable(name)))
+            }
+            CExpression::Assignment {
+                target:
+                    CAssignmentTarget::Field {
+                        pointer,
+                        access_class,
+                    },
+                value,
+                interface_type,
+                struct_name,
+                pointee_constant,
+                ..
+            } => {
+                let (mut prefix, pointer, value) = self.lower_store_operands(*pointer, *value)?;
+                // Retain the converted value for both the store and the
+                // enclosing expression. Reading the member again would
+                // introduce an extra access.
+                let stored = self.next_call_result;
+                let result = stored.saturating_add(1);
+                self.next_call_result = result.saturating_add(1);
+                let read = |step| CExpression::StepResult {
+                    step,
+                    origin: crate::kernel::StepOrigin::Value("assignment"),
+                    interface_type: Some(interface_type),
+                    pointee_constant,
+                    struct_name: struct_name.clone(),
+                };
+                prefix.push(CStatement::StepValue {
+                    aggregate_layout: None,
+                    steps: vec![stored, result],
+                    expression: value,
+                    interface_type: Some(interface_type),
+                    pointee_constant,
+                    site: CSite::NONE,
+                });
+                prefix.push(CStatement::Store {
+                    pointer,
+                    value: read(stored),
+                    value_type: Some(interface_type),
+                    lvalue_class: access_class,
+                    volatile: false,
+                    pointee_constant,
+                    site: CSite::NONE,
+                });
+                Ok((prefix, read(result)))
             }
             CExpression::BuiltinConstantP { .. } => {
                 let step = self.next_call_result;
@@ -17415,17 +17527,38 @@ impl Parser {
         right: CExpression,
         is_and: bool,
     ) -> Result<(Vec<CStatement>, CExpression), CSyntaxError> {
-        let right_position = first_embedded_call_position(&right);
-        let right_assignment = first_assignment_position(&right);
         let (left_prefix, left) = self.lower_expression_calls(left)?;
         let (right_prefix, right) = self.lower_expression_calls(right)?;
-        if right_position.is_none() {
-            if !right_prefix.is_empty() {
-                return Err(self.error_at_position(
-                    right_assignment,
-                    "assignment expressions in the short-circuit right operand are not supported",
-                ));
+        let promote_truth_operand = |expression| {
+            if matches!(
+                self.source_expression_type(&expression),
+                Some(
+                    InterfaceType::Int8
+                        | InterfaceType::UInt8
+                        | InterfaceType::Char(_)
+                        | InterfaceType::Int16
+                        | InterfaceType::UInt16
+                )
+            ) {
+                CExpression::Cast {
+                    expression: Box::new(expression),
+                    interface_type: InterfaceType::Int32,
+                    struct_name: None,
+                    struct_size: None,
+                    pointee_volatile: false,
+                    pointee_constant: false,
+                    explicit_qualification: false,
+                }
+            } else {
+                expression
             }
+        };
+        if right_prefix.is_empty() {
+            let left = if left_prefix.is_empty() {
+                left
+            } else {
+                promote_truth_operand(left)
+            };
             let expression = if is_and {
                 CExpression::And(Box::new(left), Box::new(right))
             } else {
@@ -17433,13 +17566,8 @@ impl Parser {
             };
             return Ok((left_prefix, expression));
         }
-        if right_assignment.is_some() {
-            return Err(self.error_at_position(
-                right_assignment,
-                "assignment expressions in the short-circuit right operand are not supported",
-            ));
-        }
-
+        let left = promote_truth_operand(left);
+        let right = promote_truth_operand(right);
         // The operator decides whether its right operand runs: an `if` of the
         // operator's own, whose arms end in the operator's value on their path.
         let kind = if is_and {
@@ -22054,7 +22182,10 @@ fn first_embedded_call_position(expression: &CExpression) -> Option<SourcePositi
         } => initializer_call
             .clone()
             .or_else(|| first_embedded_call_position(value)),
-        CExpression::Assignment { value, .. } => first_embedded_call_position(value),
+        CExpression::Assignment { target, value, .. } => target
+            .pointer()
+            .and_then(first_embedded_call_position)
+            .or_else(|| first_embedded_call_position(value)),
         CExpression::Cast { expression, .. }
         | CExpression::FloatNegate(expression)
         | CExpression::FloatClassification { expression, .. }
@@ -22127,7 +22258,12 @@ fn assignment_chain_targets(expression: &CExpression) -> Option<Vec<BindingName>
     }
     let mut targets = Vec::new();
     let mut current = expression;
-    while let CExpression::Assignment { name, value, .. } = current {
+    while let CExpression::Assignment {
+        target: CAssignmentTarget::Variable(name),
+        value,
+        ..
+    } = current
+    {
         targets.push(name.clone());
         current = value;
     }
@@ -22141,9 +22277,13 @@ fn first_assignment_position(expression: &CExpression) -> Option<SourcePosition>
             .find_map(|(_, argument)| first_assignment_position(argument)),
         CExpression::ScalarUpdate { position, .. } => position.clone(),
         CExpression::Assignment {
-            position, value, ..
+            position,
+            target,
+            value,
+            ..
         } => position
             .clone()
+            .or_else(|| target.pointer().and_then(first_assignment_position))
             .or_else(|| first_assignment_position(value)),
         CExpression::Call { arguments, .. } => arguments.iter().find_map(first_assignment_position),
         CExpression::IndirectCall {
@@ -22249,8 +22389,11 @@ fn expression_reads_runtime_value(expression: &CExpression) -> bool {
         | CExpression::UnionField { .. }
         | CExpression::UnionAddress { .. }
         | CExpression::Index(_, _, _) => true,
-        CExpression::Assignment { value, .. }
-        | CExpression::Cast {
+        CExpression::Assignment { target, value, .. } => {
+            target.pointer().is_some_and(expression_reads_runtime_value)
+                || expression_reads_runtime_value(value)
+        }
+        CExpression::Cast {
             expression: value, ..
         }
         | CExpression::FloatNegate(value)

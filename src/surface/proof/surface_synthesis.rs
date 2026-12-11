@@ -2789,22 +2789,17 @@ fn synthesize_wide_displaced_loadable_segment(
         });
         return None;
     };
-    let Some(pointer) = synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
-    else {
+    let byte_view = (width == 1)
+        .then(|| displaced_struct_parameter_byte_view(base, parameter_binding, state))
+        .flatten();
+    let Some(pointer) = byte_view.or_else(|| {
+        synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
+            .map(|pointer| crate::kernel::program_expression::cast(pointer, element_pointer_type))
+    }) else {
         crate::surface::proof::raise_lower_audit::note_reason(|| {
             "loadability: its displaced base pointer has no spelling".to_string()
         });
         return None;
-    };
-    let pointer = ProgramExpression::Cast {
-        expression: Box::new(pointer),
-        target_type: element_pointer_type,
-        integer_mode: crate::kernel::IntegerCastMode::Standard,
-        pointee_struct: None,
-        pointee_struct_size: None,
-        pointee_volatile: false,
-        pointee_constant: false,
-        explicit_qualification: false,
     };
     let start = ProgramExpression::value(ProgramValue::uint64_literal(0));
     Some(SyntaxProposition::Loadable {
@@ -2821,6 +2816,46 @@ fn synthesize_wide_displaced_loadable_segment(
                 end: SyntaxTerm::ProgramExpression(count),
             },
         },
+    })
+}
+
+/// A byte address beyond a parameter's declared struct, such as trailing
+/// data after an embedded header. Acquire the allocation's bounds before
+/// stepping out of the struct.
+fn displaced_struct_parameter_byte_view(
+    address: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<ProgramExpression> {
+    use crate::kernel::program_expression::{add, cast, int32_literal};
+    if address.base != AddressBase::ExternalArgument {
+        return None;
+    }
+    let mut candidates: Box<dyn Iterator<Item = (_, _)>> = match parameter_binding.naming {
+        Some(naming) => Box::new(naming.pointer_roots(address)),
+        None => Box::new(
+            parameter_binding
+                .parameters
+                .iter()
+                .zip(parameter_binding.arguments),
+        ),
+    };
+    candidates.find_map(|(parameter, argument)| {
+        let size = pointer_parameter_struct(parameter)?.size().bytes()?;
+        let origin = argument.pointer_literal()?;
+        let name = crate::surface::surface_parameter_binding(parameter.binding_name());
+        if origin.is_wide() || !parameter_names_its_argument(&name, argument, state) {
+            return None;
+        }
+        let bytes = address
+            .shared_element_index_from_base_with_width(origin, 1)?
+            .operand_view()
+            .word32_constant()
+            .filter(|bytes| (size..=i32::MAX as u32).contains(bytes))?;
+        Some(add(
+            cast(ProgramExpression::Variable(name), ProgramType::UInt8Pointer),
+            int32_literal(bytes),
+        ))
     })
 }
 
@@ -11034,19 +11069,27 @@ fn synthesize_cell_place(
     ) {
         return Some((element, value_type));
     }
-    let address =
-        synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)
-            .or_else(|| {
-                // A callback postcondition can read through its return pointer
-                // from a view recorded before the result had a local name.
-                function_result_pointer_name(|result| {
-                    result.address().shared().syntax_equal(pointer.shared())
-                })
+    let address = displaced_struct_parameter_byte_view(pointer, parameter_binding, state)
+        .map(program_operand)
+        .or_else(|| {
+            synthesize_surface_pointer_expression(
+                pointer,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+        .or_else(|| {
+            // A callback postcondition can read through its return pointer
+            // from a view recorded before the result had a local name.
+            function_result_pointer_name(|result| {
+                result.address().shared().syntax_equal(pointer.shared())
             })
-            .or_else(|| {
-                let word = pointer.shared().integer_address_operand()?;
-                raise_integer_address_pointer(word, parameter_binding, state, bound_variables)
-            })?;
+        })
+        .or_else(|| {
+            let word = pointer.shared().integer_address_operand()?;
+            raise_integer_address_pointer(word, parameter_binding, state, bound_variables)
+        })?;
     // A pointer load no place names spells at Click's untyped `Pointer`,
     // whatever type the kernel decoded it at (`design/loads.md`, "Raising").
     let load_type = if untyped {

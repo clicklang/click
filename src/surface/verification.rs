@@ -4003,7 +4003,10 @@ fn c_statement_calls_recording(
             syntax::CExpression::StatementExpression { value, .. } => {
                 collect_function_addresses(value, names);
             }
-            syntax::CExpression::Assignment { value, .. } => {
+            syntax::CExpression::Assignment { target, value, .. } => {
+                if let Some(pointer) = target.pointer() {
+                    collect_function_addresses(pointer, names);
+                }
                 collect_function_addresses(value, names);
             }
             syntax::CExpression::FunctionAddress(name) => {

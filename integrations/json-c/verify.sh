@@ -39,6 +39,7 @@ case $2 in
             string-data-inline.click
             string-data-heap.click
             string-data-heap-payload.click
+            string-data-const-inline-payload.click
             string-data-const-heap-payload.click
         )
         ;;

@@ -700,7 +700,7 @@ fn compiler_import_projects_only_selected_functions_and_their_dependencies() {
         fs::write(project.config(), serde_json::to_vec_pretty(config).unwrap()).unwrap();
     };
     let source = "struct slot { int payload; };\n\
-                  static int sibling(struct slot *obj) { return (obj->payload = 1); }\n\
+                  static int sibling(struct slot *obj) { return (*(&obj->payload) = 1); }\n\
                   int selected(void) { return 42; }\n";
     fs::write(project.0.join("main.c"), source).unwrap();
     let proof = r#"verifying "main.c"; int selected() { ensures result == 42; }"#;
@@ -733,8 +733,9 @@ fn compiler_import_projects_only_selected_functions_and_their_dependencies() {
     let diagnostic = error.to_string();
     assert!(diagnostic.contains("main.c:2"), "{diagnostic}");
     assert!(
-        diagnostic
-            .contains("assignment expressions currently require a simple scalar variable target"),
+        diagnostic.contains(
+            "assignment expressions require a supported scalar variable or struct field target"
+        ),
         "{diagnostic}"
     );
 }
