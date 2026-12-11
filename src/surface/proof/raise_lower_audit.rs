@@ -856,6 +856,25 @@ int32 short_sum(int32 seed) {
         }
     }
 
+    #[test]
+    fn a_viewable_range_retains_a_pure_pointer_call_as_its_base() {
+        let records = round_trip_records(
+            "resource_child_pure_arguments_write_footprint.md",
+            include_str!("../../../mdtests/resource_child_pure_arguments_write_footprint.md"),
+        );
+        let ranges = records
+            .iter()
+            .filter(|fields| fields[2] == "MemoryLoadable" && fields[6].contains("model_pointer("))
+            .collect::<Vec<_>>();
+        assert_eq!(ranges.len(), 3, "{ranges:#?}");
+        assert!(
+            ranges
+                .iter()
+                .all(|fields| fields[0] == "same" && fields[7].contains("model_pointer(")),
+            "{ranges:#?}"
+        );
+    }
+
     /// A read through a pointer a call returned raises as a read through
     /// that call's result, at the read's own state, whether at the result
     /// or displaced from it.
@@ -2081,6 +2100,45 @@ theorem preserve_empty(tree: Part) {
             .unwrap_or_else(|| panic!("{lines:#?}"));
         assert_eq!(goal[0], "same", "{goal:?}");
         assert!(goal[7].contains("root(tree)"), "{goal:?}");
+    }
+
+    #[test]
+    fn an_open_resource_witness_raises_through_its_resource() {
+        let c = "void named(int32 *p) {} void by_call(int32 *p) {}";
+        let source = r#"
+verifying "witness.c";
+resource cell() { field tag: int32; }
+resource envelope(p: int32*) {
+    owns child: cell();
+    let base: int32* where base == p;
+}
+void named(int32* p) {
+    consumes r: envelope(p);
+    produces out: cell();
+} by {
+    let { child: out } = unfold(r);
+    have r.base == p by close();
+}
+void by_call(int32* p) {
+    consumes envelope(p);
+    produces out: cell();
+} by {
+    let { child: out } = unfold(envelope(p));
+    have envelope(p).base == p by close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("witness.c", c)]).unwrap();
+        });
+        for expected in ["r.base == p", "envelope(p).base == p"] {
+            assert!(
+                lines.iter().any(|line| {
+                    let fields = line.split('\t').collect::<Vec<_>>();
+                    fields[0] == "same" && fields[4] == "unfold" && fields[7] == expected
+                }),
+                "{expected}: {lines:#?}"
+            );
+        }
     }
 
     #[test]

@@ -13072,7 +13072,7 @@ pub struct ResourceContext {
     /// Path metadata for diagnostics and refold witness selection, omitted
     /// from semantic equality, hashing and ordering.
     /// A shared persistent root keeps clones constant-work and never copies facts.
-    instance_consumptions: Option<std::sync::Arc<PersistentMap<InstanceId, InstanceConsumption>>>,
+    instance_consumptions: Option<std::sync::Arc<InstanceConsumptions>>,
     /// The last value each instance held before this path stopped holding
     /// it, filed where its owned fact is removed. Proof terms read a retired
     /// instance's fields from it. Like `instance_consumptions`, this is path
@@ -13126,7 +13126,31 @@ impl ResourceContext {
         &self,
         identity: InstanceId,
     ) -> Option<&InstanceConsumption> {
-        self.instance_consumptions.as_ref()?.get(&identity)
+        self.instance_consumptions
+            .as_ref()?
+            .instances
+            .get(&identity)
+    }
+
+    /// The fields of open resources capturing this exact symbolic witness.
+    /// The lookup only supplies names and grants no ownership.
+    pub(crate) fn open_witness_fields(
+        &self,
+        address: &Address,
+    ) -> impl Iterator<Item = (InstanceId, &str)> {
+        resource_witness_pointer(address)
+            .and_then(|variable| {
+                self.instance_consumptions
+                    .as_ref()?
+                    .witnesses
+                    .get(&variable)
+            })
+            .into_iter()
+            .flat_map(|fields| {
+                fields
+                    .iter()
+                    .map(|(identity, field)| (*identity, field.as_str()))
+            })
     }
 
     /// The value `identity` last held before this path stopped holding it.
@@ -13151,19 +13175,53 @@ impl ResourceContext {
         identity: InstanceId,
         cause: Option<InstanceConsumption>,
     ) {
-        let Some(map) = self.instance_consumptions.as_deref() else {
-            if let Some(cause) = cause {
-                self.instance_consumptions = Some(std::sync::Arc::new(
-                    PersistentMap::default().with_inserted(identity, cause),
-                ));
-            }
+        if self.instance_consumptions.is_none() && cause.is_none() {
             return;
+        }
+        let mut records = self
+            .instance_consumptions
+            .as_deref()
+            .cloned()
+            .unwrap_or_default();
+        if let Some(InstanceConsumption::Opened { values, .. }) = records.instances.get(&identity) {
+            for (field, value) in values.iter() {
+                crate::instrumentation::record_deterministic_work(1);
+                if let ProgramValue::Pointer(pointer) = value
+                    && let Some(variable) = resource_witness_pointer(pointer.address())
+                    && let Some(fields) = records.witnesses.get(&variable)
+                {
+                    let fields = fields.without_value(&(identity, field.clone()));
+                    if fields.is_empty() {
+                        records.witnesses.remove(&variable);
+                    } else {
+                        records.witnesses.insert(variable, fields);
+                    }
+                }
+            }
+        }
+        if let Some(InstanceConsumption::Opened { values, .. }) = &cause {
+            for (field, value) in values.iter() {
+                crate::instrumentation::record_deterministic_work(1);
+                if let ProgramValue::Pointer(pointer) = value
+                    && let Some(variable) = resource_witness_pointer(pointer.address())
+                {
+                    let fields = records
+                        .witnesses
+                        .get(&variable)
+                        .cloned()
+                        .unwrap_or_default();
+                    records
+                        .witnesses
+                        .insert(variable, fields.with_value((identity, field.clone())));
+                }
+            }
+        }
+        records.instances = match cause {
+            Some(cause) => records.instances.with_inserted(identity, cause),
+            None => records.instances.without_key(&identity),
         };
-        let updated = match cause {
-            Some(cause) => map.with_inserted(identity, cause),
-            None => map.without_key(&identity),
-        };
-        self.instance_consumptions = (!updated.is_empty()).then(|| std::sync::Arc::new(updated));
+        self.instance_consumptions =
+            (!records.instances.is_empty()).then(|| std::sync::Arc::new(records));
     }
 
     /// True only for the constant-work empty semantic form. Mutation ancestry
@@ -13384,6 +13442,21 @@ pub(crate) enum InstanceConsumption {
         parent: InstanceId,
         slot: std::sync::Arc<str>,
     },
+}
+
+#[derive(Clone, Default)]
+struct InstanceConsumptions {
+    instances: PersistentMap<InstanceId, InstanceConsumption>,
+    witnesses: PersistentMap<Variable, crate::persistent::PersistentSet<(InstanceId, String)>>,
+}
+
+fn resource_witness_pointer(address: &Address) -> Option<Variable> {
+    let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
+        (&address.base, address.offset.view())
+    else {
+        return None;
+    };
+    (variable.producer() == Some(Producer::ResourceWitness)).then_some(*variable)
 }
 
 /// What a resource-history entry records. Restoring a cached expansion

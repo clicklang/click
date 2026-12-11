@@ -2746,6 +2746,18 @@ fn synthesize_zero_based_loadable_segment(
             },
         });
     }
+    if matches!(base.base, AddressBase::PureFunctionApplication(_))
+        && let Some(base) =
+            synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)
+    {
+        return Some(SyntaxProposition::ResourceViewable {
+            resource: ResourceSubject::SavedMemory {
+                base: synthesize_observation_operand(base, element_pointer_type)?,
+                start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+                end: Some(element_count),
+            },
+        });
+    }
     let element_count = native_count?;
     let semantic_base = synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
         .or_else(|| {
@@ -6370,6 +6382,7 @@ fn raise_whole_pointer(
         }
         None => exact_pointer_holder(pointer, state)
             .map(SyntaxTerm::ProgramExpression)
+            .or_else(|| synthesize_open_witness(pointer.address(), Some(pointer), state))
             .or_else(|| {
                 let bounds = pointer.shared().node().array.bounds()?;
                 if pointer.program_type() != ProgramType::VoidPointer
@@ -6395,6 +6408,56 @@ fn raise_whole_pointer(
                 spell_parameter_struct_allocation_view(expression, pointer, parameter_binding)
             }),
     }
+}
+
+/// An opened resource keeps the witness that selected its body. Name that
+/// value through the resource, even when the unfold had no witness binding.
+fn synthesize_open_witness(
+    address: &Address,
+    value: Option<&crate::kernel::Pointer>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    state
+        .resources()
+        .open_witness_fields(address)
+        .find_map(|(identity, field)| {
+            let ProgramValue::Pointer(held) =
+                state.resource_witness(identity.into(), &[], field)?
+            else {
+                return None;
+            };
+            if held.address() != address
+                || value.is_some_and(|value| !held.shared().same_source_payload(value.shared()))
+            {
+                return None;
+            }
+            let owner = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                let points = slot.borrow();
+                let points = points.as_ref()?;
+                if let Some(name) = points.scope_names().name_of(identity) {
+                    Some(name.to_owned())
+                } else {
+                    points
+                        .unnamed_entry_resource_calls
+                        .as_ref()?
+                        .get(&identity)
+                        .cloned()
+                }
+            })?;
+            let resource = state.opened_resource_at_path(identity, &[])?;
+            Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
+                owner,
+                resource_name: resource.name().to_owned(),
+                identity: identity.into(),
+                children: Vec::new(),
+                field: field.to_owned(),
+                field_index: crate::kernel::ResourceFieldProjection::WITNESS,
+                click_type: Some(ClickType::Program(
+                    crate::surface::generics::interface_type_from_program_type(held.program_type()),
+                )),
+                point_scope: crate::surface::PointScope::Lexical,
+            }))
+        })
 }
 
 /// A bare struct parameter can name the address without naming the whole
@@ -13266,6 +13329,9 @@ fn synthesize_pointer_equality_operand(
         }
         None => {}
     }
+    if let Some(witness) = synthesize_open_witness(value.address(), Some(value), state) {
+        return Some(witness);
+    }
     // A pointer converted from an integer word is the written conversion,
     // `(word) as (T *)`, unless a C local holds exactly this conversion: the
     // assignment that made it retains that local's name for it.
@@ -13982,6 +14048,9 @@ fn synthesize_surface_pointer_expression_routes(
     // lowers to the object's address as an aggregate local does.
     if let Some(object) = prepared_parameter_place(pointer) {
         return Some(object);
+    }
+    if let Some(witness) = synthesize_open_witness(pointer, None, state) {
+        return Some(witness);
     }
     if matches!(pointer.offset.view(), OffsetView::Constant(0))
         && let Some((name, pointer_type)) =
