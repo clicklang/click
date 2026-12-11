@@ -6220,16 +6220,8 @@ fn raise_pointer_comparison(
                     );
                 }
                 let address = value.node().address.export().ok()?;
-                if let Some(bounds) = value.node().array.bounds()
-                    && bounds.start == value.node().address
-                    && let Some(width) = bounds.written_width().word32_constant()
-                    && let Some(member) = synthesize_member_subobject_address(
-                        &address,
-                        width,
-                        value.node().program_type,
-                        parameter_binding,
-                        state,
-                    )
+                if let Some(member) =
+                    synthesize_bounded_member_pointer(value, &address, parameter_binding, state)
                 {
                     return Some(member);
                 }
@@ -14391,16 +14383,8 @@ fn synthesize_pointer_equality_operand(
     if let Some(local) = exact_pointer_holder(value, state) {
         return Some(SyntaxTerm::ProgramExpression(local));
     }
-    if let Some(bounds) = value.shared().node().array.bounds()
-        && bounds.start == value.shared().node().address
-        && let Some(width) = bounds.written_width().word32_constant()
-        && let Some(member) = synthesize_member_subobject_address(
-            value.address(),
-            width,
-            value.program_type(),
-            parameter_binding,
-            state,
-        )
+    if let Some(member) =
+        synthesize_bounded_member_pointer(value.shared(), value.address(), parameter_binding, state)
     {
         return Some(member);
     }
@@ -14526,6 +14510,53 @@ fn synthesize_integer_pointer_cast(
         SyntaxTerm::Old(expression) => Some(SyntaxTerm::Old(Box::new(cast(*expression)?))),
         read => cast(read),
     }
+}
+
+/// Spell a scalar member pointer through the member that supplies its bounds.
+/// A one-past pointer keeps that member even at the next member's address.
+fn synthesize_bounded_member_pointer(
+    value: &crate::kernel::SharedPointer,
+    address: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    let value = value.node();
+    let bounds = value.array.bounds()?;
+    let width = bounds.written_width().word32_constant()?;
+    if bounds.start == value.address {
+        return synthesize_member_subobject_address(
+            address,
+            width,
+            value.program_type,
+            parameter_binding,
+            state,
+        );
+    }
+    let start = bounds.start.export().ok()?;
+    if value.program_type.pointee_type()?.byte_width() != width
+        || address
+            .shared_element_index_from_base_with_width(&start, width)?
+            .operand_view()
+            .word32_constant()
+            != Some(1)
+    {
+        return None;
+    }
+    let member = synthesize_member_address_in(&start, width, value.program_type, || {
+        range_struct_owners(parameter_binding, state)
+            .into_iter()
+            .filter(|owner| {
+                let pointer = owner.pointer.shared().node();
+                pointer.provenance == value.provenance
+                    && pointer.array.owner() == value.array.owner()
+            })
+    })?;
+    Some(SyntaxTerm::Add(
+        Box::new(member),
+        Box::new(program_operand(
+            crate::kernel::program_expression::int32_literal(1),
+        )),
+    ))
 }
 
 /// A member subobject pointer whose bounds cover one scalar or pointer leaf of

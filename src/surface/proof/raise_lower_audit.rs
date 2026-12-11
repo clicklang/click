@@ -2357,6 +2357,32 @@ pass
     }
 
     #[test]
+    fn a_one_past_member_pointer_keeps_its_member_bounds() {
+        let records = round_trip_records(
+            "a_one_past_member_pointer_does_not_satisfy_a_pointer_equality.md",
+            include_str!(
+                "../../../mdtests/a_one_past_member_pointer_does_not_satisfy_a_pointer_equality.md"
+            ),
+        );
+        let member_comparisons = records
+            .iter()
+            .filter(|row| {
+                row[2] == "condition:PointerEqual" && row[7].contains("&(pair->first) + 1")
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            member_comparisons
+                .iter()
+                .any(|row| row[7].ends_with("== &(pair->second)")),
+            "{records:#?}"
+        );
+        assert!(
+            member_comparisons.iter().all(|row| row[0] == "same"),
+            "{member_comparisons:#?}"
+        );
+    }
+
+    #[test]
     fn a_range_of_static_storage_uses_the_scalar_address() {
         let records = round_trip_records(
             "program_entry_resource_bindings.md",
