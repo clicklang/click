@@ -2410,8 +2410,9 @@ fn collect_resource_carriers(resource: &Resource, carriers: &mut CarrierVariable
                     &ProgramValue::Pointer(range.pointer_carrier()),
                     carriers,
                 );
-                collect_bitvector_carriers(range.bound_terms().0, carriers);
-                collect_bitvector_carriers(range.bound_terms().1, carriers);
+                let (start, end) = range.retained_bounds();
+                collect_machine_operand_carriers(start.operand_view(), carriers);
+                collect_machine_operand_carriers(end.operand_view(), carriers);
             }
             Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
                 for argument in arguments.iter() {
@@ -4383,8 +4384,9 @@ impl<'a> TermRewrite<'a> {
                         &ProgramValue::Pointer(range.pointer_carrier()),
                         &mut variables,
                     );
-                    collect_bitvector_carriers(range.bound_terms().0, &mut variables);
-                    collect_bitvector_carriers(range.bound_terms().1, &mut variables);
+                    let (start, end) = range.retained_bounds();
+                    collect_machine_operand_carriers(start.operand_view(), &mut variables);
+                    collect_machine_operand_carriers(end.operand_view(), &mut variables);
                 }
                 Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
                     for argument in arguments.iter() {
@@ -12968,6 +12970,77 @@ mod tests {
             assert_eq!(carriers.integer, expected.integer);
             assert_eq!(carriers.algebraic, expected.algebraic);
             assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+        }
+    }
+
+    #[test]
+    fn memory_range_bounds_walk_their_stored_roots_like_their_written_terms() {
+        use crate::kernel::{KernelType, MachineBinaryOp, MachineIntegerType as T};
+        let _session = VerificationSession::enter();
+        let [start, end, offset, narrow] =
+            [1_007_440, 1_007_441, 1_007_442, 1_007_443].map(Variable);
+        let base = Pointer::new(
+            Address::new("bounded".into(), AddressOffset::variable(offset)),
+            ProgramType::Int32Pointer,
+        );
+        let word =
+            |variable| KernelTerm::variable(KernelType::Program(ProgramType::UInt64), variable);
+        let narrow = KernelTerm::variable(KernelType::Program(ProgramType::Int32), narrow);
+        let retained = |low: KernelTerm, high: KernelTerm| {
+            MemoryRange::from_retained_bounds(&base, low.into(), high.into(), 4).unwrap()
+        };
+        let ranges = [
+            retained(KernelTerm::machine_word(T::UInt64, 0), word(end)),
+            retained(
+                word(start),
+                KernelTerm::machine_binary_shared(
+                    T::UInt64,
+                    MachineBinaryOp::Add,
+                    [word(start), word(end)],
+                ),
+            ),
+            retained(
+                KernelTerm::machine_binary_shared(
+                    T::Int32,
+                    MachineBinaryOp::Add,
+                    [narrow.clone(), narrow],
+                ),
+                word(end),
+            ),
+            MemoryRange::new(
+                base.address().clone(),
+                OldMachineTerm::constant(0),
+                OldMachineTerm::var(end),
+            ),
+        ];
+        for (index, range) in ranges.iter().enumerate() {
+            let (low, high) = range.retained_bounds();
+            let shared = [low, high]
+                .map(|bound| matches!(bound.operand_view(), MachineOperandView::Shared(_)));
+            if index < 3 {
+                assert_eq!(shared, [true; 2], "range {index}");
+            }
+            for pointer_terms in [None, Some(Vec::new())] {
+                let mut expected = CarrierVariables::for_rewrite(false);
+                expected.pointer_terms = pointer_terms.clone();
+                collect_program_value_carriers(
+                    &ProgramValue::Pointer(range.pointer_carrier()),
+                    &mut expected,
+                );
+                collect_bitvector_carriers(range.bound_terms().0, &mut expected);
+                collect_bitvector_carriers(range.bound_terms().1, &mut expected);
+                let mut carriers = CarrierVariables::for_rewrite(false);
+                carriers.pointer_terms = pointer_terms;
+                collect_resource_carriers(&Resource::Memory(range.clone()), &mut carriers);
+                assert!(carriers.program_values.contains(&end), "range {index}");
+                assert_eq!(
+                    carriers.program_values, expected.program_values,
+                    "range {index}"
+                );
+                assert_eq!(carriers.integer, expected.integer);
+                assert_eq!(carriers.algebraic, expected.algebraic);
+                assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+            }
         }
     }
 
