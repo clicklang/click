@@ -2695,6 +2695,34 @@ pub(crate) fn held_read_fingerprint() -> u64 {
     hasher.finish()
 }
 
+/// A read's own identity, beside the held fingerprint, which keys every
+/// read alike: its version's read key, the cell's address handle and the
+/// load kind, each hashed in O(1) by content, none by an interned id. A
+/// recorded cell holding a read and a read being raised are both keyed by
+/// this one function over the read's retained parts.
+fn held_read_key_hash(
+    point: &ProgramPoint,
+    address: &SharedAddress,
+    kind: LoadKind,
+) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    point.selected_read_key()?.hash(&mut hasher);
+    address.hash(&mut hasher);
+    kind.hash(&mut hasher);
+    Some(hasher.finish())
+}
+
+/// [`held_read_key_hash`] of a read that owns its load.
+fn held_load_key_hash((load, kind): (&Load, LoadKind)) -> Option<u64> {
+    held_read_key_hash(load.point(), load.cell().shared(), kind)
+}
+
+/// The read identity of a term being raised, when it is a read.
+pub(crate) fn held_term_read_identity(term: &OldMachineTerm) -> Option<u64> {
+    held_load_key_hash(MachineOperandView::Old(term).held_read_identity()?)
+}
+
 /// A constant-time fingerprint of a term: its root's variant and, for a
 /// variable, constant or opaque handle, its payload, and for a format-carrying operator its
 /// format and operator, and the same of a binary node's two
@@ -2896,11 +2924,17 @@ pub(in crate::kernel) fn held_kernel_term_fingerprint(term: &KernelTerm) -> Opti
     Some(hash.finish())
 }
 
-/// The held-integer fingerprint of a concrete cell's value, as the
-/// recorded-cell and local-holding indexes key it.
-pub(super) fn cell_integer_fingerprint(value: &StoredMemoryValue) -> Option<u64> {
+/// A concrete cell's held-integer fingerprint, as the recorded-cell index
+/// keys it, and, when it holds a read,
+/// that read's identity ([`held_read_key_hash`]), from the same branch.
+fn cell_integer_holding(value: &StoredMemoryValue) -> Option<(u64, Option<u64>)> {
     if value.program_type() == ProgramType::UInt64 && value.written_machine_read().is_some() {
-        return value.exact_written_read().map(|_| held_read_fingerprint());
+        return value.exact_written_read().map(|(_, read)| {
+            (
+                held_read_fingerprint(),
+                held_load_key_hash(read.borrowed_identity()),
+            )
+        });
     }
     if let Some(root) = value.value().shared()
         && MachineIntegerType::from_program_type(value.program_type()).is_some()
@@ -2920,10 +2954,24 @@ pub(super) fn cell_integer_fingerprint(value: &StoredMemoryValue) -> Option<u64>
                 && matches!(producer.node(), KernelTermNode::MachineCast { .. })))
             && let Some(fingerprint) = held_kernel_term_fingerprint(producer)
         {
-            return Some(fingerprint);
+            let read = match producer.node() {
+                KernelTermNode::MemoryLoad {
+                    point,
+                    address,
+                    kind,
+                    ..
+                } => held_read_key_hash(point, address, *kind),
+                _ => None,
+            };
+            return Some((fingerprint, read));
         }
     }
-    recorded_integer_operand(value.native()).and_then(recorded_operand_fingerprint)
+    let operand = recorded_integer_operand(value.native())?;
+    let fingerprint = recorded_operand_fingerprint(operand)?;
+    Some((
+        fingerprint,
+        operand.held_read_identity().and_then(held_load_key_hash),
+    ))
 }
 
 fn can_designate_automatic_storage(slot: &Address) -> bool {
@@ -8143,20 +8191,24 @@ impl SymbolicMemory {
     pub(crate) fn changed_cell_integer_fingerprints(&self, earlier: Option<&Self>) -> Vec<u64> {
         self.changed_cell_integer_holdings(earlier)
             .into_iter()
-            .map(|(fingerprint, _)| fingerprint)
+            .map(|(fingerprint, _, _)| fingerprint)
             .collect()
     }
 
-    /// As [`Self::changed_cell_integer_fingerprints`], with the address of
-    /// the cell that holds each, in ascending address order.
+    /// As [`Self::changed_cell_integer_fingerprints`], with each value's
+    /// read identity when it holds a read ([`held_read_key_hash`]) and the
+    /// address of the cell that holds it, in ascending address order.
     pub(crate) fn changed_cell_integer_holdings<'a>(
         &'a self,
         earlier: Option<&'a Self>,
-    ) -> Vec<(u64, &'a Address)> {
+    ) -> Vec<(u64, Option<u64>, &'a Address)> {
         self.cells
             .changed_concrete_cells(earlier.map(|earlier| earlier.cells.as_ref()))
             .into_iter()
-            .filter_map(|(pointer, value)| Some((cell_integer_fingerprint(value)?, pointer)))
+            .filter_map(|(pointer, value)| {
+                let (fingerprint, read) = cell_integer_holding(value)?;
+                Some((fingerprint, read, pointer))
+            })
             .collect()
     }
 

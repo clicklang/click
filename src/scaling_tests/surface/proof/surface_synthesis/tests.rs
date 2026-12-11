@@ -1701,3 +1701,80 @@ fn a_recorded_aggregate_field_is_named_without_walking_aggregate_locals() {
         "naming a recorded aggregate field walked the aggregate locals: {costs:?}"
     );
 }
+
+// Reads all share one held fingerprint, so a recorded point whose cells hold
+// many reads keys each by its own read identity: naming one read held in a
+// local aggregate's field reads that read's entry, at the same work however
+// many other reads the point's cells hold.
+#[test]
+fn a_recorded_read_is_named_without_walking_colliding_reads() {
+    use crate::kernel::{AggregateField, AggregateLayout, LoadKind};
+    let _session = crate::kernel::VerificationSession::enter();
+    let layout = AggregateLayout::new(
+        4,
+        4,
+        vec![AggregateField::new("value", 0, ProgramType::Int32)],
+    );
+    let point = |index| {
+        ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind: ProgramPointKind::Exit,
+        })
+    };
+    let local = |owner: u64| {
+        Address::new(
+            AddressBase::Concrete(format!("local:read-owner-{owner}").into()),
+            AddressOffset::constant(0),
+        )
+    };
+    let source = |owner: u64| {
+        Address::new(
+            AddressBase::Concrete("read-source".into()),
+            AddressOffset::constant(4 * owner as i64),
+        )
+    };
+    let mut costs = Vec::new();
+    for size in [4u64, 64, 512] {
+        let mut memory = SymbolicMemory::new().with_block("read-source", 4 * size as u32);
+        let mut state = ExecutionState::new();
+        for owner in 0..size {
+            memory = memory.with_block(format!("local:read-owner-{owner}").as_str(), 4);
+            state = state.with_aggregate_local(format!("owner{owner}"), layout.clone(), local(owner));
+        }
+        let entry = state.clone().with_memory(memory.clone());
+        let at = entry.program_point();
+        let reads = (0..size)
+            .map(|owner| OldMachineTerm::read_named(at.clone(), Box::new(source(owner)), LoadKind::Int32))
+            .collect::<Vec<_>>();
+        let held = reads
+            .iter()
+            .enumerate()
+            .fold(memory, |memory, (owner, read)| {
+                memory.store(local(owner as u64), int32(read.clone()))
+            });
+        let mut recorded = RecordedStates::new();
+        recorded.insert(point(0), entry);
+        recorded.insert(point(1), state.with_memory(held));
+        let _points = SynthesisRecordedPointsScope::enter(&recorded);
+        let _scope = SurfaceSynthesisScope::enter();
+        let target = &reads[(size / 2) as usize];
+        let (spelled, work) = crate::instrumentation::measure_deterministic_work(|| {
+            synthesize_recorded_cell_value_with(target, |cell_state| {
+                synthesize_local_aggregate_field(target, cell_state)
+            })
+        });
+        assert_eq!(
+            spelled.map(|spelled| diagnostics::describe_contract_expression(&spelled)),
+            Some(format!("at(region(1).exit, owner{}->value)", size / 2))
+        );
+        costs.push((size, work));
+    }
+    // One keyed entry and one ordered-map placement: at most map depth.
+    let (first_size, first_work) = costs[0];
+    assert!(
+        costs
+            .iter()
+            .all(|(size, work)| *work <= first_work + 2 * (size / first_size).ilog2() as usize),
+        "naming a recorded read walked the colliding reads: {costs:?}"
+    );
+}
