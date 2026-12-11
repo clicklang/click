@@ -15010,7 +15010,10 @@ mod variable_provenance {
             MachineIntegerType::Int32,
             MachineOperandView::Old(&OldMachineTerm::var(variable)),
         );
-        assert!(matches!(root.node(), KernelTermNode::Variable(_)), "{root:?}");
+        assert!(
+            matches!(root.node(), KernelTermNode::Variable(_)),
+            "{root:?}"
+        );
         root
     }
 

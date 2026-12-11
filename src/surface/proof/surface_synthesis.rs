@@ -6161,10 +6161,9 @@ fn raise_machine_variable(
             name.into(),
         )));
     }
-    if let Some(name) = crate::surface::diagnostics::describe_parameter_machine_operand(
-        view,
-        parameter_binding,
-    ) {
+    if let Some(name) =
+        crate::surface::diagnostics::describe_parameter_machine_operand(view, parameter_binding)
+    {
         return Some(parameter_value_spelling(name, state));
     }
     if let Some(region) = SYNTHESIS_RECORDED_POINTS
@@ -6272,7 +6271,9 @@ fn raise_load_minted_variable(
                 bound_variables,
             )?)))
         })
-        .or_else(|| synthesize_load_at_recorded_point(&variable, parameter_binding, bound_variables))
+        .or_else(|| {
+            synthesize_load_at_recorded_point(&variable, parameter_binding, bound_variables)
+        })
 }
 
 /// `<call>.result` for a selected call step, or a refusal: a step result has
