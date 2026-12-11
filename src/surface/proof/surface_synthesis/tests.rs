@@ -4983,10 +4983,10 @@ fn a_variable_a_later_mint_draws_again_is_spelled_by_the_instance_that_holds_it_
 }
 
 #[test]
-fn recorded_cells_offer_the_points_that_held_a_value_newest_first() {
+fn recorded_cells_name_a_value_at_the_newest_point_that_held_it() {
     // A value two stores put in a cell, between which a store overwrote
-    // it, is offered at both points that recorded it there, newest first;
-    // a value no cell held is offered nowhere.
+    // it, is named at the newer of the two points that recorded it there,
+    // the one point the raise selects; a value no cell held has none.
     let cell = Address::new(
         AddressBase::Concrete("cell-introduced".into()),
         AddressOffset::constant(0),
@@ -5012,14 +5012,13 @@ fn recorded_cells_offer_the_points_that_held_a_value_newest_first() {
     for (index, memory) in [entry, first, overwritten, again].into_iter().enumerate() {
         recorded_states.insert(point(index), ExecutionState::new().with_memory(memory));
     }
-    let offered = |term: &OldMachineTerm| {
+    let selected = |term: &OldMachineTerm| {
         recorded_states
-            .points_holding_cell_integer(term)
-            .map(|(selector, _)| selector.clone())
-            .collect::<Vec<_>>()
+            .newest_point_holding_cell_integer(term)
+            .map(|(selector, _, _)| selector.clone())
     };
-    assert_eq!(offered(&value), vec![point(3), point(1)]);
-    assert!(offered(&OldMachineTerm::var(Variable(940_002))).is_empty());
+    assert_eq!(selected(&value), Some(point(3)));
+    assert_eq!(selected(&OldMachineTerm::var(Variable(940_002))), None);
 }
 
 #[test]
@@ -14996,5 +14995,278 @@ mod naming_prologue {
             .with_step_result(3, ExecutionValue::Shared(root.clone()))
             .with_local("r", held(call_word()));
         assert_eq!(raise(&root, &state).as_deref(), Some("r"));
+    }
+}
+
+/// A program variable no binder or live local names is raised by what
+/// minted it; holdings name only an ordinary variable with no minting
+/// provenance.
+mod variable_provenance {
+    use super::*;
+    use crate::kernel::{KernelTerm, KernelTermNode, LoadKind, MachineOperandView};
+
+    fn leaf(variable: Variable) -> KernelTerm {
+        let root = KernelTerm::written_machine_operand_view(
+            MachineIntegerType::Int32,
+            MachineOperandView::Old(&OldMachineTerm::var(variable)),
+        );
+        assert!(
+            matches!(root.node(), KernelTermNode::Variable(_)),
+            "{root:?}"
+        );
+        root
+    }
+
+    /// Recorded states in which the local `saved` held `variable`.
+    fn recorded_holding(variable: Variable) -> RecordedStates {
+        let mut recorded = RecordedStates::new();
+        recorded.insert(
+            ProgramPointSelector::Mark("held".into()),
+            ExecutionState::new()
+                .with_local("saved", crate::kernel::int32(OldMachineTerm::var(variable))),
+        );
+        recorded
+    }
+
+    fn raise(root: &KernelTerm) -> Option<String> {
+        raise_kernel_term(
+            root,
+            ParameterBinding::default(),
+            &ExecutionState::new(),
+            &BTreeMap::new(),
+        )
+        .map(|raised| diagnostics::describe_contract_expression(&raised))
+    }
+
+    /// An ordinary variable held only in a local aggregate's field is named
+    /// by that field at the recorded point whose memory put it there, at
+    /// the cell that point recorded: `at(point, record->b)`. In a state
+    /// with no recorded point no cell is named, so the aggregate locals are
+    /// not looked through and the variable is refused.
+    #[test]
+    fn a_variable_held_in_a_local_aggregate_field_is_named_at_its_recorded_cell() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let variable = Variable(1_056_102);
+        let slot = Address::new(
+            AddressBase::Concrete("local:aggregate-holding".into()),
+            AddressOffset::constant(0),
+        );
+        let layout = crate::kernel::AggregateLayout::new(
+            8,
+            4,
+            vec![
+                crate::kernel::AggregateField::new("a", 0, ProgramType::Int32),
+                crate::kernel::AggregateField::new("b", 4, ProgramType::Int32),
+            ],
+        );
+        let field = slot.with_offset(AddressOffset::constant(4));
+        let entry = SymbolicMemory::new().with_block("local:aggregate-holding", 8);
+        let held = entry
+            .clone()
+            .store(field, crate::kernel::int32(OldMachineTerm::var(variable)));
+        let with_record = |memory: SymbolicMemory| {
+            ExecutionState::new()
+                .with_memory(memory)
+                .with_aggregate_local("record", layout.clone(), slot.clone())
+        };
+        let raise = |state: &ExecutionState| {
+            raise_kernel_term(
+                &leaf(variable),
+                ParameterBinding::default(),
+                state,
+                &BTreeMap::new(),
+            )
+            .map(|raised| diagnostics::describe_contract_expression(&raised))
+        };
+        let live = with_record(held.clone());
+        assert_eq!(raise(&live), None);
+        let point = |index| {
+            ProgramPointSelector::from(ProgramPointRef {
+                region: CodeRegionRef::Region(index),
+                kind: ProgramPointKind::Exit,
+            })
+        };
+        let mut recorded = RecordedStates::new();
+        recorded.insert(point(0), with_record(entry));
+        recorded.insert(point(1), live.clone());
+        let _points = SynthesisRecordedPointsScope::enter(&recorded);
+        assert_eq!(
+            raise(&with_record(SymbolicMemory::new())).as_deref(),
+            Some("at(region(1).exit, record->b)")
+        );
+    }
+
+    /// Two fields of one recorded point holding the same variable: the
+    /// cell the point recorded last for it (the highest address its changed
+    /// cells give) names it, whichever order the stores ran in and in a
+    /// clone of the recorded points. A later point that overwrites that
+    /// field and stores the variable in the other field names the other.
+    #[test]
+    fn a_recorded_aggregate_holding_is_chosen_by_key_and_follows_overwrite() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let variable = Variable(1_056_103);
+        let slot = Address::new(
+            AddressBase::Concrete("local:aggregate-order".into()),
+            AddressOffset::constant(0),
+        );
+        let layout = crate::kernel::AggregateLayout::new(
+            8,
+            4,
+            vec![
+                crate::kernel::AggregateField::new("a", 0, ProgramType::Int32),
+                crate::kernel::AggregateField::new("b", 4, ProgramType::Int32),
+            ],
+        );
+        let a = slot.clone();
+        let b = slot.with_offset(AddressOffset::constant(4));
+        let held = || crate::kernel::int32(OldMachineTerm::var(variable));
+        let entry = SymbolicMemory::new().with_block("local:aggregate-order", 8);
+        let state = |memory: SymbolicMemory| {
+            ExecutionState::new()
+                .with_memory(memory)
+                .with_aggregate_local("record", layout.clone(), slot.clone())
+        };
+        let point = |index| {
+            ProgramPointSelector::from(ProgramPointRef {
+                region: CodeRegionRef::Region(index),
+                kind: ProgramPointKind::Exit,
+            })
+        };
+        let raise = |recorded: &RecordedStates| {
+            let _points = SynthesisRecordedPointsScope::enter(recorded);
+            raise_kernel_term(
+                &leaf(variable),
+                ParameterBinding::default(),
+                &state(SymbolicMemory::new()),
+                &BTreeMap::new(),
+            )
+            .map(|raised| diagnostics::describe_contract_expression(&raised))
+        };
+        let forward = entry
+            .clone()
+            .store(a.clone(), held())
+            .store(b.clone(), held());
+        let backward = entry
+            .clone()
+            .store(b.clone(), held())
+            .store(a.clone(), held());
+        for both in [forward.clone(), backward] {
+            let mut recorded = RecordedStates::new();
+            recorded.insert(point(0), state(entry.clone()));
+            recorded.insert(point(1), state(both));
+            let expected = Some("at(region(1).exit, record->b)");
+            assert_eq!(raise(&recorded).as_deref(), expected);
+            assert_eq!(raise(&recorded.clone()).as_deref(), expected);
+        }
+        let mut recorded = RecordedStates::new();
+        recorded.insert(point(0), state(entry.clone()));
+        let only_b = entry.clone().store(b.clone(), held());
+        recorded.insert(point(1), state(only_b.clone()));
+        let moved = only_b.store(b, crate::kernel::int32(9)).store(a, held());
+        recorded.insert(point(2), state(moved));
+        assert_eq!(
+            raise(&recorded).as_deref(),
+            Some("at(region(2).exit, record->a)")
+        );
+    }
+
+    /// A load of a local aggregate's own cell, in a state with no recorded
+    /// point, is named by that field: the load names its cell. A load of
+    /// another block's cell holding the same value is not placed in the
+    /// aggregate.
+    #[test]
+    fn a_load_of_a_local_aggregate_cell_is_named_by_its_field() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let slot = Address::new(
+            AddressBase::Concrete("local:aggregate-load".into()),
+            AddressOffset::constant(0),
+        );
+        let layout = crate::kernel::AggregateLayout::new(
+            8,
+            4,
+            vec![
+                crate::kernel::AggregateField::new("a", 0, ProgramType::Int32),
+                crate::kernel::AggregateField::new("b", 4, ProgramType::Int32),
+            ],
+        );
+        let b = slot.with_offset(AddressOffset::constant(4));
+        let state = ExecutionState::new()
+            .with_memory(
+                SymbolicMemory::new()
+                    .with_block("local:aggregate-load", 8)
+                    .with_block("heap:aggregate-load", 4),
+            )
+            .with_aggregate_local("record", layout, slot);
+        let heap = Address::new(
+            AddressBase::Concrete("heap:aggregate-load".into()),
+            AddressOffset::constant(0),
+        );
+        let read = |cell: &Address| {
+            OldMachineTerm::read_named(
+                state.program_point(),
+                Box::new(cell.clone()),
+                crate::kernel::LoadKind::Int32,
+            )
+        };
+        let (of_b, of_heap) = (read(&b), read(&heap));
+        let memory = state
+            .memory()
+            .clone()
+            .store(b, crate::kernel::int32(of_b.clone()))
+            .store(heap, crate::kernel::int32(of_heap.clone()));
+        let state = state.with_memory(memory);
+        let field = |term: &OldMachineTerm| {
+            synthesize_local_aggregate_field(term, &state)
+                .map(|raised| diagnostics::describe_contract_expression(&raised))
+        };
+        assert_eq!(field(&of_b).as_deref(), Some("record->b"));
+        assert_eq!(field(&of_heap), None);
+    }
+
+    /// An ordinary variable with no minting provenance is named by the
+    /// recorded local that held it.
+    #[test]
+    fn an_unminted_variable_is_named_by_its_recorded_local() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let variable = Variable(1_056_101);
+        let recorded = recorded_holding(variable);
+        let _points = SynthesisRecordedPointsScope::enter(&recorded);
+        let raised = raise(&leaf(variable));
+        assert!(
+            raised.as_deref().is_some_and(|text| text.contains("saved")),
+            "{raised:?}"
+        );
+    }
+
+    /// Membership selects: a variable a registered load minted is raised
+    /// by its load or refused. Here its read is in no state this raise can
+    /// see, so it is refused, although a recorded local held it and would
+    /// name an unminted variable.
+    #[test]
+    fn a_load_minted_variable_whose_read_does_not_spell_is_refused() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _scope = SurfaceSynthesisScope::enter();
+        let cell = Address::new(
+            AddressBase::Concrete("provenance-cell".into()),
+            AddressOffset::constant(0),
+        );
+        let memory = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block("provenance-cell", 4));
+        let site = memory.program_point();
+        let variable = crate::kernel::load_variable_for_cell_with_origin(
+            &site,
+            &cell,
+            LoadKind::Int32,
+            4,
+            &site,
+        );
+        assert!(crate::kernel::registered_load_for_variable(&variable).is_some());
+        let recorded = recorded_holding(variable);
+        let _points = SynthesisRecordedPointsScope::enter(&recorded);
+        assert_eq!(raise(&leaf(variable)), None);
     }
 }

@@ -2402,7 +2402,7 @@ impl RequestedAllocationSize {
                 return StoredMachineTerm::from_root(root).expect("UInt64 product literal");
             }
             let bytes = if let Some((_, read)) = stored.exact_written_read() {
-                KernelTerm::from_owned_machine_read(MachineIntegerType::UInt64, read.clone())
+                KernelTerm::from_owned_machine_read(MachineIntegerType::UInt64, read.into_owned())
             } else {
                 KernelTerm::written_machine_operand_view(MachineIntegerType::UInt64, operand)
             };

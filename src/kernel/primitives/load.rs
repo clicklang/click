@@ -35,6 +35,22 @@ struct LoadNode {
     /// are one load, as integer reads compare only `read_key()`.
     point: ProgramPoint,
     cell: Address,
+    /// Whether a read site built this load, recorded when it is built: a
+    /// load the compatibility-leaf export alone built is interned (its word
+    /// holds the load) but owns no read. A read site that later meets such a
+    /// load marks it, so the final state is the same in either order.
+    read_site: std::sync::atomic::AtomicBool,
+}
+
+/// Who asks [`Load::interned`] for a load.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// A lookup: creates nothing and marks nothing.
+    Lookup,
+    /// The compatibility-leaf export of a retained read descriptor.
+    Export,
+    /// Every other construction of a read.
+    ReadSite,
 }
 
 // A load's point holds memory whose cells hold addresses, which can hold
@@ -42,9 +58,13 @@ struct LoadNode {
 // overflows in downstream crates. Both parts are `Send` and `Sync` (asserted
 // below without the cycle), so the node is.
 //
-// SAFETY: `LoadNode` owns an id, a `ProgramPoint` and an `Address`, and has
-// no interior mutability of its own; `assert_parts_thread_safe` checks that
-// both parts are `Send + Sync`.
+// SAFETY: `LoadNode` owns an id, a `ProgramPoint`, an `Address` and an
+// `AtomicBool`; its only interior mutability is that atomic flag, and
+// `assert_parts_thread_safe` checks that the other two parts are
+// `Send + Sync`. The flag is read and written with `Ordering::Relaxed`:
+// it publishes no other data (the node's other fields are immutable after
+// construction), loads live in a thread-local interner, and a reader needs
+// only the flag's own value, which atomicity alone makes consistent.
 unsafe impl Send for LoadNode {}
 // SAFETY: as above.
 unsafe impl Sync for LoadNode {}
@@ -93,6 +113,33 @@ impl Load {
     /// the point's read key and the cell; a later selection with the same
     /// key returns the load already interned, keeping its first point.
     pub(crate) fn at(point: ProgramPoint, cell: &Address) -> Self {
+        Self::interned(point, cell, Origin::ReadSite).expect("an inserting lookup returns a load")
+    }
+
+    /// The load [`Self::at`] names, for the compatibility-leaf export of a
+    /// retained read descriptor: interned, since the exported word holds
+    /// it, but not marked as built by a read site.
+    pub(crate) fn exported_at(point: ProgramPoint, cell: &Address) -> Self {
+        Self::interned(point, cell, Origin::Export).expect("an inserting lookup returns a load")
+    }
+
+    /// Whether this load is registered and a read site built it, rather
+    /// than only the compatibility-leaf export ([`Self::exported_at`]).
+    pub(super) fn is_read_site(&self) -> bool {
+        self.is_registered()
+            && self
+                .node
+                .read_site
+                .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The load [`Self::at`] interned for `cell` at `point`, if any. A lookup
+    /// only: it never creates a load.
+    pub(crate) fn existing(point: ProgramPoint, cell: &Address) -> Option<Self> {
+        Self::interned(point, cell, Origin::Lookup)
+    }
+
+    fn interned(point: ProgramPoint, cell: &Address, origin: Origin) -> Option<Self> {
         use std::hash::{Hash, Hasher};
         // An arena starts only with a verification session, which also
         // clears this interner, and a `Load` keys a legacy point by arena id
@@ -124,12 +171,16 @@ impl Load {
                     Some(known)
                         if known.node.point.read_key() == key && known.node.cell == *cell =>
                     {
-                        return known.clone();
+                        if origin == Origin::ReadSite {
+                            Self::mark_read_site(&known.node);
+                        }
+                        return Some(known.clone());
                     }
                     Some(_) => {
                         crate::instrumentation::record_deterministic_work(1);
                         slot = (slot + 1) % LOAD_ID_RANGE;
                     }
+                    None if origin == Origin::Lookup => return None,
                     None => {
                         assert!(
                             interner.len() < LOAD_INTERNER_CAPACITY,
@@ -141,17 +192,33 @@ impl Load {
                                 content,
                                 point,
                                 cell: cell.clone(),
+                                read_site: std::sync::atomic::AtomicBool::new(
+                                    origin == Origin::ReadSite,
+                                ),
                             }),
                         };
                         interner.insert(slot, load.clone());
                         crate::kernel::fact_stability::undo_when_shadow_ends(move || {
                             LOAD_INTERNER.with(|interner| interner.borrow_mut().remove(&slot));
                         });
-                        return load;
+                        return Some(load);
                     }
                 }
             }
         })
+    }
+
+    /// Record that a read site built `node`, which the export built first.
+    /// A shadow run's mark is undone with the shadow, as its loads are.
+    fn mark_read_site(node: &Arc<LoadNode>) {
+        use std::sync::atomic::Ordering;
+        if node.read_site.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let node = Arc::clone(node);
+        crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+            node.read_site.store(false, Ordering::Relaxed);
+        });
     }
 
     /// This load as a pointer's address base: the opaque pointer whose
@@ -435,6 +502,30 @@ impl std::fmt::Debug for LoadCell {
 /// `build_support/read_construction.rs` keeps it so.
 pub(crate) fn read_operands(point: ProgramPoint, address: Box<Address>) -> (ReadPoint, LoadCell) {
     let load = Load::at(point.clone(), &address);
+    operands_of(point, address, load)
+}
+
+/// [`read_operands`] of the compatibility-leaf export of a retained read
+/// descriptor, whose load is interned by [`Load::exported_at`].
+pub(crate) fn exported_read_operands(
+    point: ProgramPoint,
+    address: Box<Address>,
+) -> (ReadPoint, LoadCell) {
+    let load = Load::exported_at(point.clone(), &address);
+    operands_of(point, address, load)
+}
+
+/// [`read_operands`] of a read whose load is already interned
+/// ([`Load::existing`]); `None` creates nothing.
+pub(crate) fn existing_read_operands(
+    point: ProgramPoint,
+    address: Box<Address>,
+) -> Option<(ReadPoint, LoadCell)> {
+    let load = Load::existing(point.clone(), &address)?;
+    Some(operands_of(point, address, load))
+}
+
+fn operands_of(point: ProgramPoint, address: Box<Address>, load: Load) -> (ReadPoint, LoadCell) {
     (ReadPoint(point), LoadCell { load, address })
 }
 
@@ -498,6 +589,36 @@ pub(crate) fn interned_load_contents() -> Vec<(u64, u64)> {
         loads.sort_unstable();
         loads
     })
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+    use crate::kernel::{ExecutionState, Variable};
+
+    /// A load the export alone built owns no read; a read site makes it
+    /// owned whether it comes before or after the export.
+    #[test]
+    fn a_load_is_a_read_site_whichever_of_export_and_read_comes_first() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point().for_exact_read();
+        let exported_first = Address::symbolic(Variable(997_811));
+        let read_first = Address::symbolic(Variable(997_812));
+
+        let exported = Load::exported_at(point.clone(), &exported_first);
+        assert!(exported.is_registered());
+        assert!(!exported.is_read_site());
+        assert!(!Load::exported_at(point.clone(), &exported_first).is_read_site());
+        let read = Load::at(point.clone(), &exported_first);
+        assert_eq!(read, exported);
+        assert!(exported.is_read_site());
+
+        let read = Load::at(point.clone(), &read_first);
+        let exported = Load::exported_at(point.clone(), &read_first);
+        assert_eq!(read, exported);
+        assert!(read.is_read_site());
+    }
 }
 
 #[cfg(test)]

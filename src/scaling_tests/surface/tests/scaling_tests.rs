@@ -8879,13 +8879,12 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
         assert_eq!(points, vec![ProgramPointSelector::from(point(0))]);
         assert!(work <= 4, "size {size}: naming one pointer did {work} work");
         // The value the first point stored is found by its fingerprint.
-        let (cells, work) = crate::instrumentation::measure_deterministic_work(|| {
+        let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {
             retained_states
-                .points_holding_cell_integer(&value(6 * size))
+                .newest_point_holding_cell_integer(&value(6 * size))
                 .map(|(selector, _)| selector.clone())
-                .collect::<Vec<_>>()
         });
-        assert_eq!(cells, vec![ProgramPointSelector::from(point(0))]);
+        assert_eq!(cell, Some(ProgramPointSelector::from(point(0))));
         assert!(
             work <= 4,
             "size {size}: naming one cell value did {work} work"

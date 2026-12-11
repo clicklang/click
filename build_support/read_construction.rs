@@ -8,7 +8,9 @@
 //!   `OldMachineTerm::read_named` (and `OldMachineTerm::memory_read`, which calls it);
 //! - their operands, the producer's `ReadPoint(..)` and the `LoadCell { .. }`
 //!   that holds the read's interned load, by `read_operands`, which only
-//!   `OldMachineTerm::read_named` calls (`design/loads.md`, step 3a);
+//!   `OldMachineTerm::read_named` calls (`design/loads.md`, step 3a), and
+//!   `exported_read_operands`, which only a retained descriptor's
+//!   compatibility-leaf export calls;
 //! - loads, `Load { .. }`, by `Load::at`, and pointer bases,
 //!   `AddressBase::Load(..)`, by `Load::base`.
 //!
@@ -49,7 +51,7 @@ impl Form {
     fn spelling(self) -> &'static str {
         match self {
             Self::MemoryLoad => "`OldMachineTerm::MemoryLoad(..)`",
-            Self::ReadOperands => "`read_operands(..)` calls",
+            Self::ReadOperands => "`read_operands(..)` and `exported_read_operands(..)` calls",
             Self::ReadPoint => "`ReadPoint(..)`",
             Self::LoadCell => "`LoadCell { .. }`",
             Self::Load => "`Load { .. }`",
@@ -101,7 +103,7 @@ const BASELINE: &[(&str, Form, usize)] = &[
     (
         "src/kernel/primitives/machine_integer.rs",
         Form::ReadOperands,
-        1,
+        2,
     ),
     // `read_operands` itself.
     ("src/kernel/primitives/load.rs", Form::ReadPoint, 1),
@@ -284,7 +286,9 @@ impl<'ast> Visit<'ast> for Counter {
             let segments: Vec<_> = path.path.segments.iter().map(|s| &s.ident).collect();
             match segments.as_slice() {
                 [.., last] if *last == "MemoryLoad" => self.add(Form::MemoryLoad),
-                [.., last] if *last == "read_operands" => self.add(Form::ReadOperands),
+                [.., last] if *last == "read_operands" || *last == "exported_read_operands" => {
+                    self.add(Form::ReadOperands)
+                }
                 [.., last] if *last == "ReadPoint" => self.add(Form::ReadPoint),
                 [.., last] if *last == "legacy_pointer_word_read" => {
                     self.add(Form::PointerWordRead)

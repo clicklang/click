@@ -114,7 +114,10 @@ impl DeclaredScope<'_> {
     /// The declared C type of `name`, as written: an array keeps its array
     /// type.
     fn declared_type(&self, name: &dyn crate::surface::binders::BinderKey) -> Option<ProgramType> {
-        self.declarations.c_variable_type(self.c_name(name)?)
+        let resolved = self.c_name(name)?;
+        self.declarations
+            .c_variable_type(resolved.clone())
+            .or_else(|| self.point_local_type(resolved.named()?))
     }
 
     fn declared_struct_of(
@@ -355,6 +358,7 @@ impl TypeScope for DeclaredScope<'_> {
             state
                 .local_object_type(name)
                 .or_else(|| state.locals().held_value_local(name).map(|(ty, _)| ty))
+                .or_else(|| state.locals().get(name).map(|value| value.program_type()))
         }) {
             return Some(ty);
         }

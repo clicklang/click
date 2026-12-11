@@ -1066,6 +1066,22 @@ pub(super) fn has_count_operand(expression: &SyntaxTerm) -> bool {
 /// Whether `expression` does `+`, `-`, `*` or negation at its top, looking
 /// through `old`, `at`, the arms of a match and the branches of a
 /// conditional, each of which is in the position the whole is in.
+/// Whether `expression` is `+`, `-`, `*` or negation applied to unsuffixed
+/// integer literals alone, with at least one operation.
+pub(in crate::surface) fn literal_arithmetic(expression: &SyntaxTerm) -> bool {
+    fn literals_only(expression: &SyntaxTerm) -> bool {
+        match expression {
+            SyntaxTerm::IntegerLiteral(_) => true,
+            SyntaxTerm::Negate(inner) => literals_only(inner),
+            SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right) => literals_only(left) && literals_only(right),
+            _ => false,
+        }
+    }
+    has_arithmetic_spine(expression) && literals_only(expression)
+}
+
 pub(in crate::surface) fn has_arithmetic_spine(expression: &SyntaxTerm) -> bool {
     match expression {
         SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..) | SyntaxTerm::Multiply(..) => true,

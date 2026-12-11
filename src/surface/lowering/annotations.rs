@@ -4628,8 +4628,8 @@ mod typed_loop_binding_tests {
 /// lowering of one loop statement without nested loops reads no other, and
 /// elaborating every bound clause there made each later loop pay for all the
 /// loops before it.
-fn elaborate_loop_invariants<'a>(
-    clauses: &'a StructuralClauses,
+fn elaborate_loop_invariants(
+    clauses: &StructuralClauses,
     parsed_function: &crate::languages::interface::ImportedFunction,
     spec_definitions: SpecDefinitions<'_>,
     source_layout: Option<&SourceExecutionLayout>,
@@ -6637,10 +6637,8 @@ impl AnnotationLowerer<'_> {
             );
         });
         let lowered = self.lower_surface_proposition(body, &predicate_environment);
-        if unfolding {
-            if let Some(unfolding) = self.unfolding_predicates.as_mut() {
-                unfolding.active.remove(definition.name());
-            }
+        if unfolding && let Some(unfolding) = self.unfolding_predicates.as_mut() {
+            unfolding.active.remove(definition.name());
         }
         lowered
     }
@@ -8466,6 +8464,33 @@ impl AnnotationLowerer<'_> {
                     _ => break,
                 }
             }
+            let mut source = source.clone();
+            if steps
+                .iter()
+                .any(|step| matches!(step, crate::kernel::SpecAddressStep::Subobject { .. }))
+                && let ProgramExpression::Cast {
+                    expression,
+                    target_type: ProgramType::Int32Pointer,
+                    pointee_struct: Some(tag),
+                    pointee_struct_size,
+                    pointee_volatile: false,
+                    pointee_constant: false,
+                    ..
+                } = base
+                && let ProgramExpression::Cast {
+                    target_type: character_view,
+                    pointee_volatile: false,
+                    pointee_constant: false,
+                    ..
+                } = expression.as_ref()
+                && character_view.is_character_pointer()
+            {
+                source.member_cast = Some(std::sync::Arc::new(crate::kernel::MemberCastSpelling {
+                    tag: std::sync::Arc::from(tag.as_str()),
+                    size: *pointee_struct_size,
+                    character_view: *character_view,
+                }));
+            }
             return Ok(SpecExpression::ObjectAddress(Box::new(
                 crate::kernel::SpecObjectAddress {
                     base: Box::new(self.lower_program_expression_to_spec(base, environment)?),
@@ -8474,7 +8499,7 @@ impl AnnotationLowerer<'_> {
                     volatile: *volatile,
                     pointee_constant: *pointee_constant,
                     access_class: access_class.clone(),
-                    source: source.clone(),
+                    source,
                     checked: matches!(expression, ProgramExpression::CheckedObjectAddress(_)),
                 },
             )));

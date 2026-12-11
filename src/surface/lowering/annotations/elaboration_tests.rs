@@ -19,11 +19,11 @@ struct Declared {
 type PointerElementDeclaration = (&'static str, ProgramType, u32);
 
 impl Declared {
-    fn elaborate<'s>(&self, proposition: &'s SyntaxProposition) -> SurfaceProposition {
+    fn elaborate(&self, proposition: &SyntaxProposition) -> SurfaceProposition {
         self.run(|elaborator, typing| elaborator.elaborate_proposition(proposition, typing))
     }
 
-    fn elaborate_clause<'s>(&self, proposition: &'s SyntaxProposition) -> SurfaceProposition {
+    fn elaborate_clause(&self, proposition: &SyntaxProposition) -> SurfaceProposition {
         self.run(|elaborator, typing| elaborator.elaborate_clause(proposition, typing))
     }
 

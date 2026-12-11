@@ -57,6 +57,7 @@ thread_local! {
     static SYNTHESIS_QUALIFIED_SOURCES: std::cell::RefCell<Option<SurfacePropositionMap>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_ENTRY_STATE: std::cell::RefCell<Option<ExecutionState>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_RESULT_POINTER: std::cell::RefCell<Option<crate::kernel::Pointer>> = const { std::cell::RefCell::new(None) };
+    static SYNTHESIS_RESULT_VARIABLE: std::cell::Cell<Option<Variable>> = const { std::cell::Cell::new(None) };
     static SYNTHESIS_PROGRAM_FUNCTIONS: std::cell::RefCell<Option<ExecutionEnvironment>> = const { std::cell::RefCell::new(None) };
     /// A second reference state, named by its own recorded program point selector
     /// rather than by `old(...)`. A loop back edge needs this: the iteration
@@ -71,6 +72,10 @@ thread_local! {
     /// point whose memory reads it, found by
     /// [`RecordedStates::point_reading_memory`].
     static SYNTHESIS_RECORDED_POINTS: std::cell::RefCell<Option<RecordedStates>> = const { std::cell::RefCell::new(None) };
+    /// While a recorded cell's term is spelled in its point's state: the
+    /// term's held fingerprint and the cell that held it there, so a local
+    /// aggregate's field is placed by that cell's address.
+    static SYNTHESIS_RECORDED_HOLDING_CELL: std::cell::RefCell<Option<(u64, crate::kernel::Address)>> = const { std::cell::RefCell::new(None) };
     /// The entry of the region whose footprint the proposition being raised
     /// places a resource in (`contains(X, R.footprint)`): an instance in `X`
     /// that region consumed or changed is spelled `at(R.entry, b)`.
@@ -127,6 +132,30 @@ impl Drop for SynthesisResultPointerScope {
     fn drop(&mut self) {
         SYNTHESIS_RESULT_POINTER.with(|slot| slot.replace(self.0.take()));
     }
+}
+
+pub(super) fn with_synthesis_result_variable<T>(
+    variable: Option<Variable>,
+    synthesize: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<Variable>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SYNTHESIS_RESULT_VARIABLE.with(|slot| slot.set(self.0));
+        }
+    }
+    let _restore = Restore(SYNTHESIS_RESULT_VARIABLE.with(|slot| slot.replace(variable)));
+    synthesize()
+}
+
+fn synthesis_result_variable(variable: Variable) -> Option<SyntaxTerm> {
+    SYNTHESIS_RESULT_VARIABLE
+        .with(|slot| slot.get() == Some(variable))
+        .then(|| {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::CONTRACT_RESULT,
+            ))
+        })
 }
 
 /// Name the exact function result even inside a resource viewed before the
@@ -1198,39 +1227,40 @@ fn synthesize_recorded_local(term: &OldMachineTerm) -> Option<SyntaxTerm> {
 
 /// `at(point, e)` for a term a memory cell held at a recorded point, where
 /// `e` spells it in that point's state: the field or element it is there.
-/// The recorded points are cleared for the inner spelling, so it never
-/// nests.
+/// The point is the newest one recorded with a cell holding the term's
+/// fingerprint; if the term does not spell there, it is refused. The
+/// recorded points are cleared for the inner spelling, so it never nests.
 fn synthesize_recorded_cell_value(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let candidates = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+    synthesize_recorded_cell_value_with(term, |state| {
+        synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
+    })
+}
+
+fn synthesize_recorded_cell_value_with(
+    term: &OldMachineTerm,
+    spell: impl FnOnce(&ExecutionState) -> Option<SyntaxTerm>,
+) -> Option<SyntaxTerm> {
+    let (selector, cell, state) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
-        Some(
-            slot.as_ref()?
-                .points_holding_cell_integer(term)
-                .map(|(selector, state)| (selector.clone(), state.clone()))
-                .collect::<Vec<_>>(),
-        )
+        let (selector, cell, state) = slot.as_ref()?.newest_point_holding_cell_integer(term)?;
+        Some((selector.clone(), cell.clone(), state.clone()))
     })?;
-    if candidates.is_empty() {
-        return None;
-    }
     let points = SYNTHESIS_RECORDED_POINTS.with(|slot| slot.replace(None));
-    let spelled = candidates.into_iter().find_map(|(selector, state)| {
-        Some(SyntaxTerm::At {
-            selector,
-            expression: Box::new(synthesize_surface_bitvector(
-                term,
-                parameter_binding,
-                &state,
-                bound_variables,
-            )?),
-        })
-    });
+    let holding = SYNTHESIS_RECORDED_HOLDING_CELL
+        .with(|slot| slot.replace(Some((crate::kernel::held_term_fingerprint(term), cell))));
+    let spelled = spell(&state);
+    SYNTHESIS_RECORDED_HOLDING_CELL.with(|slot| slot.replace(holding));
     SYNTHESIS_RECORDED_POINTS.with(|slot| slot.replace(points));
-    spelled
+    Some(SyntaxTerm::At {
+        selector,
+        expression: Box::new(spelled.or_declined(|| {
+            "recorded cell: the term does not spell at the newest point holding it".to_string()
+        })?),
+    })
 }
 
 struct SurfaceSynthesisScope(Option<SurfaceSynthesisBudget>);
@@ -1969,7 +1999,17 @@ fn synthesize_storage_element_pointer(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<ProgramExpression> {
-    let stride = match address.offset.view() {
+    // The indexed span can start at a field or interior byte of the object.
+    let (origin, index_offset) = match address.offset.view() {
+        OffsetView::Add(base, index) if matches!(base.view(), OffsetView::Constant(_)) => {
+            (address.with_offset(base.clone()), index)
+        }
+        _ => (
+            address.with_offset(AddressOffset::constant(0)),
+            &address.offset,
+        ),
+    };
+    let stride = match index_offset.view() {
         OffsetView::Int32Scaled { byte_width, .. } | OffsetView::Int64Scaled { byte_width, .. } => {
             byte_width
         }
@@ -1983,7 +2023,6 @@ fn synthesize_storage_element_pointer(
         16 => ProgramType::UInt128Pointer,
         _ => return None,
     };
-    let origin = address.with_offset(AddressOffset::constant(0));
     let index = synthesis_element_index(address, &origin, u32::try_from(stride).ok()?)?;
     let index = contract_expression_to_program_expression(&pointer_indices::raise(
         index.operand_view(),
@@ -2757,22 +2796,17 @@ fn synthesize_wide_displaced_loadable_segment(
         });
         return None;
     };
-    let Some(pointer) = synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
-    else {
+    let byte_view = (width == 1)
+        .then(|| displaced_struct_parameter_byte_view(base, parameter_binding, state))
+        .flatten();
+    let Some(pointer) = byte_view.or_else(|| {
+        synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
+            .map(|pointer| crate::kernel::program_expression::cast(pointer, element_pointer_type))
+    }) else {
         crate::surface::proof::raise_lower_audit::note_reason(|| {
             "loadability: its displaced base pointer has no spelling".to_string()
         });
         return None;
-    };
-    let pointer = ProgramExpression::Cast {
-        expression: Box::new(pointer),
-        target_type: element_pointer_type,
-        integer_mode: crate::kernel::IntegerCastMode::Standard,
-        pointee_struct: None,
-        pointee_struct_size: None,
-        pointee_volatile: false,
-        pointee_constant: false,
-        explicit_qualification: false,
     };
     let start = ProgramExpression::value(ProgramValue::uint64_literal(0));
     Some(SyntaxProposition::Loadable {
@@ -2789,6 +2823,46 @@ fn synthesize_wide_displaced_loadable_segment(
                 end: SyntaxTerm::ProgramExpression(count),
             },
         },
+    })
+}
+
+/// A byte address beyond a parameter's declared struct, such as trailing
+/// data after an embedded header. Acquire the allocation's bounds before
+/// stepping out of the struct.
+fn displaced_struct_parameter_byte_view(
+    address: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<ProgramExpression> {
+    use crate::kernel::program_expression::{add, cast, int32_literal};
+    if address.base != AddressBase::ExternalArgument {
+        return None;
+    }
+    let mut candidates: Box<dyn Iterator<Item = (_, _)>> = match parameter_binding.naming {
+        Some(naming) => Box::new(naming.pointer_roots(address)),
+        None => Box::new(
+            parameter_binding
+                .parameters
+                .iter()
+                .zip(parameter_binding.arguments),
+        ),
+    };
+    candidates.find_map(|(parameter, argument)| {
+        let size = pointer_parameter_struct(parameter)?.size().bytes()?;
+        let origin = argument.pointer_literal()?;
+        let name = crate::surface::surface_parameter_binding(parameter.binding_name());
+        if origin.is_wide() || !parameter_names_its_argument(&name, argument, state) {
+            return None;
+        }
+        let bytes = address
+            .shared_element_index_from_base_with_width(origin, 1)?
+            .operand_view()
+            .word32_constant()
+            .filter(|bytes| (size..=i32::MAX as u32).contains(bytes))?;
+        Some(add(
+            cast(ProgramExpression::Variable(name), ProgramType::UInt8Pointer),
+            int32_literal(bytes),
+        ))
     })
 }
 
@@ -5064,6 +5138,11 @@ fn synthesize_surface_atomic_proposition(
             _ => None,
         });
     let observed = std::cell::Cell::new(false);
+    let signed_conditional_equality = signed_word
+        && relation == CompareRelation::Equal
+        && [left, right]
+            .into_iter()
+            .any(|term| matches!(term, OldMachineTerm::If { .. }));
     let operand = |term: &OldMachineTerm| {
         if signed_word
             && relation == CompareRelation::Equal
@@ -5216,6 +5295,12 @@ fn synthesize_surface_atomic_proposition(
         if signed_word {
             spell_signed_low_word_operand(MachineOperandView::Old(term), &mut expression);
         }
+        // The arms can give the conditional an unsigned type. Spell the
+        // signed interpretation at the conditional itself and keep both
+        // operands in the machine comparison.
+        if signed_conditional_equality && matches!(term, OldMachineTerm::If { .. }) {
+            return synthesize_observation_operand(expression, ProgramType::Int32);
+        }
         // A bare arithmetic expression in a reparsed equality can become Integer arithmetic.
         // Give the generated uint32 word expression an explicit machine context.
         if unsigned_word_equality
@@ -5235,7 +5320,8 @@ fn synthesize_surface_atomic_proposition(
             )
         {
             synthesize_uint32_operand(expression)
-        } else if (matches!(
+        } else if !signed_conditional_equality
+            && (matches!(
             term,
             OldMachineTerm::RetainedBinary {
                 format: operand_format,
@@ -5321,6 +5407,19 @@ fn synthesize_surface_atomic_proposition(
                     == Some(ProgramType::UInt64)
             {
                 *neighbor = synthesize_observation_operand(neighbor.clone(), ProgramType::Int64)?;
+            }
+        }
+    }
+    if format == MachineIntegerType::Int64 && relation != CompareRelation::Equal && !observed.get()
+    {
+        // A 64-bit word can be named by an unsigned binding even when the
+        // retained order interprets it as signed.
+        for expression in [&mut surface_left, &mut surface_right] {
+            if spelled_declared_type(expression, parameter_binding, state)
+                == Some(ProgramType::UInt64)
+            {
+                *expression =
+                    synthesize_observation_operand(expression.clone(), ProgramType::Int64)?;
             }
         }
     }
@@ -6081,7 +6180,12 @@ fn raise_kernel_term_unaudited(
             return Some(difference);
         }
         return raise_machine_binary(*format, *operator, arguments, |child| {
-            raise_kernel_term(child, parameter_binding, state, bound_variables)
+            let expression = raise_kernel_term(child, parameter_binding, state, bound_variables)?;
+            if (*format, *operator) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract) {
+                synthesize_signed_wide_operand(expression, parameter_binding, state)
+            } else {
+                Some(expression)
+            }
         });
     }
     raise_kernel_term_dispatch(term, parameter_binding, state, bound_variables)
@@ -6120,6 +6224,184 @@ fn raise_named_machine_value(
         .as_ref()?
         .step_holding_kernel_integer(term)?;
     Some(call_step_result(step))
+}
+
+/// The value a parameter was passed, by the parameter's name. No local holds
+/// it now, or a holding would have named it, so if that parameter is a local
+/// of this state it has been reassigned, and its bare name means the new
+/// value; the passed value is the parameter read at function entry.
+fn parameter_value_spelling(name: String, state: &ExecutionState) -> SyntaxTerm {
+    let bare = if crate::surface::is_click_value_name(&name) {
+        SyntaxTerm::ProgramBinding(name.clone())
+    } else {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone().into()))
+    };
+    if state.locals().get(&name).is_some() {
+        SyntaxTerm::At {
+            selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Function,
+                kind: ProgramPointKind::Entry,
+            }),
+            expression: Box::new(bare),
+        }
+    } else {
+        bare
+    }
+}
+
+/// A program variable no binder or live local names, raised by what minted
+/// it. The order is fixed and each step is one keyed lookup:
+///
+/// 1. a proof binder bound to this variable (with its shadow check);
+/// 2. a passed parameter whose value it is. A parameter's value is minted
+///    at function entry; a later read event can return that same variable
+///    (a volatile read of an unchanged parameter) without minting it, so
+///    the parameter comes first;
+/// 3. the running statement's read event or call step whose result it is;
+/// 4. the one route its minting provenance selects, each a lookup keyed by
+///    the variable: a recorded call's result, a population entry count, a
+///    registered load, a model field, a slice's element count, or a binder
+///    origin (not yet raised). Each is a
+///    membership test that selects; once selected, a route that cannot
+///    spell the variable refuses it and no later kind is consulted. The
+///    keyed kinds come before the slice count and the binder origin because
+///    a population entry count is minted kernel-fresh, not ordinary, and a
+///    slice's element count can be the result a recorded call returned;
+///    both are named by those keyed kinds today;
+/// 5. only for an ordinary variable with no minting provenance, a holding,
+///    each found through a keyed index: a local aggregate field (at the
+///    cell a recorded point says held it), a reference-state local, a recorded
+///    local, the newest recorded cell, or (in smart search) a
+///    memory-resident local. This step is selected by the absence of
+///    provenance, so it is a dispatch, not a fallback from a route that
+///    failed.
+fn raise_machine_variable(
+    term: &crate::kernel::KernelTerm,
+    variable: Variable,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let view = MachineOperandView::Shared(term);
+    let old = OldMachineTerm::var(variable);
+    if let Some(name) = proof_binder_name(variable) {
+        return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            name.into(),
+        )));
+    }
+    if let Some(name) =
+        crate::surface::diagnostics::describe_parameter_machine_operand(view, parameter_binding)
+    {
+        return Some(parameter_value_spelling(name, state));
+    }
+    if let Some(region) = SYNTHESIS_RECORDED_POINTS
+        .with(|points| points.borrow().as_ref()?.read_event_naming_scalar(view))
+    {
+        return Some(SyntaxTerm::RegionResult(region));
+    }
+    if let Some(results) = &state.step_results
+        && let Some(result) = state_call_result(results.keyed_by_written_integer(&old), |value| {
+            value.matches_written_integer(&old)
+        })
+    {
+        return result;
+    }
+    if let Some(region) = SYNTHESIS_RECORDED_POINTS
+        .with(|slot| slot.borrow().as_ref()?.call_result_naming_integer(view))
+    {
+        return Some(SyntaxTerm::RegionResult(region));
+    }
+    if state.population_entry_count(variable).is_some()
+        || state.population_with_entry_count(variable).is_some()
+    {
+        return synthesize_population_entry_count(&old, parameter_binding, state);
+    }
+    if let Some((_, pointer)) = crate::kernel::registered_load_for_variable(&variable) {
+        return raise_load_minted_variable(
+            variable,
+            &pointer,
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
+    if model_field_origin_on_path(variable, state).is_some() {
+        return synthesize_scalar_model_field(variable, state);
+    }
+    if variable.counted_slice().is_some() {
+        return slices::raise_slice_count(&old, parameter_binding, state, bound_variables);
+    }
+    if !variable.is_ordinary() {
+        return None.or_declined(|| format!("{variable:?}: no raise for its binder origin"));
+    }
+    synthesize_local_aggregate_field(&old, state)
+        .or_else(|| synthesize_state_local(&old))
+        .or_else(|| synthesize_recorded_local(&old))
+        .or_else(|| {
+            synthesize_recorded_cell_value_with(&old, |cell_state| {
+                raise_kernel_term(term, parameter_binding, cell_state, bound_variables)
+            })
+        })
+        .or_else(|| smart_memory_local_holding(variable, state))
+        .or_declined(|| format!("{variable:?}: no minting provenance and no holding"))
+}
+
+/// A memory-resident scalar local holding exactly this variable reads as its
+/// own name. Looking for aliases is a bounded smart search; a simple
+/// certificate never scans unrelated slots.
+fn smart_memory_local_holding(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
+    if !crate::instrumentation::smart_tactic_active()
+        || STRUCTURAL_GOAL_SYNTHESIS.with(|slot| slot.get())
+    {
+        return None;
+    }
+    let name = state.local_name_holding_bitvector_variable(variable)?;
+    Some(program_operand(ProgramExpression::Variable(
+        surface_local_name(name),
+    )))
+}
+
+/// A variable a registered load minted: the local holding it at that load,
+/// then (in smart search) a memory-resident local, then the read itself in
+/// this state, at function entry, or at the recorded point that holds it.
+fn raise_load_minted_variable(
+    variable: Variable,
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    if let Some(name) = state.local_name_holding_bitvector_variable_at(variable, pointer) {
+        return Some(program_operand(ProgramExpression::Variable(
+            surface_local_name(name),
+        )));
+    }
+    if let Some(named) = smart_memory_local_holding(variable, state) {
+        return Some(named);
+    }
+    if let Some(load) = registered_load_in_state(&variable, state) {
+        return synthesize_surface_bitvector(
+            &load.into_word(),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
+    SYNTHESIS_ENTRY_STATE
+        .with(|slot| {
+            let slot = slot.borrow();
+            let entry = slot.as_ref()?;
+            let load = registered_load_in_state(&variable, entry)?;
+            Some(SyntaxTerm::Old(Box::new(synthesize_surface_bitvector(
+                &load.into_word(),
+                parameter_binding,
+                entry,
+                bound_variables,
+            )?)))
+        })
+        .or_else(|| {
+            synthesize_load_at_recorded_point(&variable, parameter_binding, bound_variables)
+        })
 }
 
 /// `<call>.result` for a selected call step, or a refusal: a step result has
@@ -6167,8 +6449,17 @@ fn synthesize_pointer_equality_proposition(
                         bound_variables,
                     );
                 }
+                let address = address.export().ok()?;
+                if let Some(member) = synthesize_member_array_element_address(
+                    &address,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                ) {
+                    return Some(member);
+                }
                 synthesize_surface_pointer_expression(
-                    &address.export().ok()?,
+                    &address,
                     parameter_binding,
                     state,
                     bound_variables,
@@ -6295,9 +6586,13 @@ fn raise_pointer_comparison(
                     );
                 }
                 let address = value.node().address.export().ok()?;
-                if let Some(member) =
-                    synthesize_bounded_member_pointer(value, &address, parameter_binding, state)
-                {
+                if let Some(member) = synthesize_bounded_member_pointer(
+                    value,
+                    &address,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                ) {
                     return Some(member);
                 }
                 let expression = synthesize_pointer_equality_address(
@@ -6692,6 +6987,40 @@ fn raise_predicate_pointer_argument(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    // A byte argument can retain a scalar member's own bounds. The
+    // untyped pointer cast keeps that view when selecting the byte type.
+    if pointer.program_type().is_character_pointer()
+        && pointer.shared().node().array.owner().is_none()
+        && let Some(bounds) = pointer.bounds()
+        && bounds.start() == pointer.address()
+        && let Some(width) = bounds.constant_width()
+        && let Some(binding) = state
+            .locals()
+            .name_for_slot(&pointer.address().with_offset(AddressOffset::constant(0)))
+        && binding.source_spelling().is_some()
+        && let Some(owner) = state.locals().aggregate_object_pointer(binding)
+        && let Some(layout) = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+            slot.borrow()
+                .as_ref()?
+                .structs
+                .get(binding.struct_name()?)
+                .cloned()
+        })
+        && pointer.provenance() == owner
+        && let Some(member) =
+            synthesize_member_address_in(pointer.address(), width, ProgramType::VoidPointer, || {
+                [StructOwner {
+                    base: ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable(
+                        surface_local_name(binding),
+                    ))),
+                    pointer: crate::kernel::Pointer::new(owner.clone(), ProgramType::Int32Pointer),
+                    layout,
+                }]
+            })
+    {
+        let member = synthesize_observation_operand(member, ProgramType::Pointer)?;
+        return synthesize_observation_operand(member, pointer.program_type());
+    }
     // A predicate over an aggregate local needs its declared pointee view.
     // The exact slot names the aggregate before the generic address routes
     // spell its byte storage.
@@ -6785,6 +7114,12 @@ fn spelled_at_character_view(
                 synthesize_observation_operand(expression, ProgramType::VoidPointer)?,
                 view,
             )
+        }
+        SyntaxTerm::CUnary {
+            operand,
+            op: CUnaryOp::PointerOffsetBytes(_),
+        } if matches!(operand.as_ref(), SyntaxTerm::RegionAllocation(_)) => {
+            synthesize_observation_operand(expression, view)
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(target))
             if matches!(target.as_ref(), ProgramExpression::Variable(_)) =>
@@ -7855,7 +8190,32 @@ fn raise_kernel_term_dispatch(
                 raise_array_argument_pointer(expression, *element_type)
             };
             match point {
-                Some(point) => synthesize_at_read_origin(point, state, raise)?,
+                Some(point) => {
+                    // The view at a named state can select the same indexed
+                    // version as the write that introduced the array contents.
+                    let block = pointer
+                        .pointer_payload()
+                        .map(|value| value.node().address.atom());
+                    let names_version = |selected: &ExecutionState| {
+                        block.is_some_and(|block| {
+                            selected
+                                .program_point()
+                                .indexed_array_version(block)
+                                .as_ref()
+                                == Some(point)
+                        })
+                    };
+                    if names_version(state) {
+                        raise(state)?
+                    } else if let Some(entry) =
+                        SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
+                        && names_version(&entry)
+                    {
+                        SyntaxTerm::Old(Box::new(raise(&entry)?))
+                    } else {
+                        synthesize_at_read_origin(point, state, raise)?
+                    }
+                }
                 // An array read at no state is an argument of a function
                 // that reads no memory, which lowers its plain pointer
                 // argument to no state.
@@ -8134,7 +8494,9 @@ fn raise_kernel_term_dispatch(
             }
         }
         Node::Variable(variable) => {
-            if let Some(name) = folds::binder_name(false, *variable)
+            if let Some(result) = synthesis_result_variable(*variable) {
+                result
+            } else if let Some(name) = folds::binder_name(false, *variable)
                 .or_else(|| bound_variables.get(variable).cloned())
             {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()))
@@ -8144,14 +8506,7 @@ fn raise_kernel_term_dispatch(
             ) {
                 named
             } else {
-                // The remaining parameter, recorded read and resource naming
-                // interfaces still compare against native program values.
-                synthesize_surface_bitvector(
-                    &OldMachineTerm::var(*variable),
-                    parameter_binding,
-                    state,
-                    bound_variables,
-                )?
+                raise_machine_variable(term, *variable, parameter_binding, state, bound_variables)?
             }
         }
         Node::MachineCast {
@@ -8168,8 +8523,9 @@ fn raise_kernel_term_dispatch(
             }
             let mut expression = recurse(operand)?;
             if *encoding == MachineCastSpelling::UInt64FromInt64
-                && spelled_declared_type(&expression, parameter_binding, state)
+                && (spelled_declared_type(&expression, parameter_binding, state)
                     == Some(ProgramType::UInt64)
+                    || unsigned_pointer_difference(MachineOperandView::Shared(operand)))
             {
                 expression = synthesize_observation_operand(expression, ProgramType::Int64)?;
             }
@@ -8377,6 +8733,16 @@ enum WideOperandSign {
     Signed,
 }
 
+/// A pointer difference retains its unsigned address subtraction underneath
+/// the signed `ptrdiff_t` observation.
+fn unsigned_pointer_difference(operand: MachineOperandView<'_>) -> bool {
+    matches!(
+        operand.binary(),
+        Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, parts))
+            if parts.into_iter().all(|part| part.integer_address().is_some())
+    )
+}
+
 fn wide_operand_sign(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
@@ -8394,6 +8760,11 @@ fn wide_operand_sign(
             }
         }
         OldMachineTerm::IntegerAddress(..) => WideOperandSign::Either,
+        cast_term!(UInt64FromInt64, difference)
+            if unsigned_pointer_difference(MachineOperandView::Old(difference)) =>
+        {
+            WideOperandSign::Unsigned
+        }
         // An operation the source wrote at `uint64` (`word | 1u64`,
         // `address(p) + tag`): its spelling is that unsigned operation.
         OldMachineTerm::RetainedBinary {
@@ -8579,6 +8950,19 @@ fn spelled_declared_type(
     }
 }
 
+/// Retain the signed interpretation of a word named by an unsigned binding.
+fn synthesize_signed_wide_operand(
+    expression: SyntaxTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    if spelled_declared_type(&expression, parameter_binding, state) == Some(ProgramType::UInt64) {
+        synthesize_observation_operand(expression, ProgramType::Int64)
+    } else {
+        Some(expression)
+    }
+}
+
 /// Whether a 64-bit equality is the unsigned comparison the source wrote:
 /// some operand reads an `unsigned long` cell and every other operand reads
 /// the same at either signedness. Decided once for both operands, so they
@@ -8607,6 +8991,17 @@ fn synthesize_unsigned_wide_operand(
         }
         OldMachineTerm::IntegerAddress(..) => {
             synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
+        }
+        cast_term!(UInt64FromInt64, difference)
+            if unsigned_pointer_difference(MachineOperandView::Old(difference)) =>
+        {
+            raise_kernel_term(
+                &crate::kernel::KernelTermImport::default()
+                    .machine(MachineIntegerType::UInt64, term),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
         }
         // The operation at its written `uint64` format, as the source wrote it.
         OldMachineTerm::RetainedBinary {
@@ -9876,6 +10271,53 @@ fn synthesize_named_member_range_base(
         })
 }
 
+/// A one-dimensional array whose elements have scalar C place syntax.
+fn scalar_array_field_element_type(
+    field: &crate::languages::interface::RecordField,
+) -> Option<ProgramType> {
+    if field.array_shape().is_some_and(|shape| shape.len() > 1)
+        || field.struct_name().is_some()
+        || field.union_name().is_some()
+    {
+        return None;
+    }
+    field
+        .interface_type()
+        .to_kernel_type()
+        .array_element_type()
+        .filter(|ty| !ty.is_pointer() && !matches!(ty, ProgramType::Float32 | ProgramType::Float64))
+}
+
+fn scalar_array_member_place(
+    owner: &StructOwner,
+    name: &str,
+    field: &crate::languages::interface::RecordField,
+) -> (ProgramExpression, SyntaxTerm) {
+    let lowered = ProgramExpression::TypedLoad {
+        pointer: Box::new(ProgramExpression::Subobject {
+            pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
+                owner.base.clone(),
+                field.offset(),
+            )),
+            width: field.byte_width(),
+        }),
+        value_type: field.interface_type().to_kernel_type(),
+        volatile: false,
+        pointee_constant: field.pointee_is_constant(),
+        access_class: None,
+        source: Default::default(),
+    };
+    let surface = SyntaxTerm::Field {
+        pointee_struct: None,
+        base: Box::new(program_operand(owner.base.clone())),
+        field: name.to_owned(),
+        field_type: Some(field.interface_type()),
+        lowered: lowered.clone(),
+        offset_bytes: field.offset(),
+    };
+    (lowered, surface)
+}
+
 /// A range over a scalar array member of a struct the call names, `p->data[a..b]`
 /// or the one element `p->data[j]`, spelled from the range's member carrier:
 /// the object it was selected within is a struct owner's pointee, and the
@@ -9906,50 +10348,14 @@ fn synthesize_member_array_range(
             continue;
         };
         let Some((name, field, index)) = owner.layout.fields().iter().find_map(|(name, field)| {
-            if field.array_shape().is_some_and(|shape| shape.len() > 1)
-                || field.struct_name().is_some()
-                || field.union_name().is_some()
-            {
-                return None;
-            }
-            // A scalar element, as the parser's indexed scalar field
-            // takes it: no pointer or floating-point arrays.
-            let element_type = field
-                .interface_type()
-                .to_kernel_type()
-                .array_element_type()
-                .filter(|element| {
-                    !element.is_pointer()
-                        && !matches!(element, ProgramType::Float32 | ProgramType::Float64)
-                })?;
+            let element_type = scalar_array_field_element_type(field)?;
             let from = offset.checked_sub(field.offset_bytes())?;
             (element_type.byte_width() == width && from < field.byte_width() && from % width == 0)
                 .then(|| (name, field, from / width))
         }) else {
             continue;
         };
-        let member = ProgramExpression::TypedLoad {
-            pointer: Box::new(ProgramExpression::Subobject {
-                pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
-                    owner.base.clone(),
-                    field.offset(),
-                )),
-                width: field.byte_width(),
-            }),
-            value_type: field.interface_type().to_kernel_type(),
-            volatile: false,
-            pointee_constant: field.pointee_is_constant(),
-            access_class: None,
-            source: Default::default(),
-        };
-        let member_surface = SyntaxTerm::Field {
-            pointee_struct: None,
-            base: Box::new(program_operand(owner.base.clone())),
-            field: name.clone(),
-            field_type: Some(field.interface_type()),
-            lowered: member.clone(),
-            offset_bytes: field.offset(),
-        };
+        let (member, member_surface) = scalar_array_member_place(&owner, name, field);
         let (start, end) = range.bound_terms();
         if index == 0 {
             let start_surface =
@@ -9994,6 +10400,80 @@ fn synthesize_member_array_range(
                 end: SyntaxTerm::ProgramExpression(one),
             },
         }));
+    }
+    None
+}
+
+/// Name an offset in a scalar array member at the member's element stride.
+fn synthesize_member_array_element_address(
+    address: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    if address.base != AddressBase::ExternalArgument {
+        return None;
+    }
+    let OffsetView::Add(base, offset) = address.offset.view() else {
+        return None;
+    };
+    // A later constant movement follows the indexed member address. Keep
+    // that step separate so it lowers to the same nested offset.
+    let (base, offset, trailing_bytes) = match (base.view(), offset.view()) {
+        (OffsetView::Add(member, index), OffsetView::Constant(bytes)) => {
+            (member, index, Some(bytes))
+        }
+        _ => (base, offset, None),
+    };
+    let (index, width) = match offset.view() {
+        OffsetView::Int32Scaled { index, byte_width }
+        | OffsetView::Int64Scaled {
+            index, byte_width, ..
+        } => (index, byte_width),
+        _ => return None,
+    };
+    let member_base = address.with_offset(base.clone());
+    for owner in range_struct_owners(parameter_binding, state) {
+        let mut members = owner.layout.fields().iter().filter(|(_, field)| {
+            scalar_array_field_element_type(field)
+                .is_some_and(|ty| i64::from(ty.byte_width()) == width)
+                && owner.pointer.address().offset_by_layout(field.offset()) == member_base
+        });
+        let (Some((name, field)), None) = (members.next(), members.next()) else {
+            continue;
+        };
+        let (_, member) = scalar_array_member_place(&owner, name, field);
+        let first = SyntaxTerm::Index(
+            Box::new(member),
+            Box::new(program_operand(ProgramExpression::value(int32(0)))),
+        );
+        let first = SyntaxTerm::CUnary {
+            operand: Box::new(first),
+            op: CUnaryOp::AddressOf { member: None },
+        };
+        let element = SyntaxTerm::Add(
+            Box::new(first),
+            Box::new(pointer_indices::raise(
+                index.operand_view(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?),
+        );
+        return Some(if let Some(bytes) = trailing_bytes {
+            if bytes % width != 0 {
+                return None;
+            }
+            let elements = i32::try_from(bytes / width).ok()?;
+            SyntaxTerm::Add(
+                Box::new(element),
+                Box::new(program_operand(ProgramExpression::value(int32(
+                    elements.cast_unsigned(),
+                )))),
+            )
+        } else {
+            element
+        });
     }
     None
 }
@@ -10073,6 +10553,52 @@ fn in_four_byte_units(base: ProgramExpression) -> ProgramExpression {
         }
         _ => base,
     }
+}
+
+/// Retag the base of an already displaced pointer before applying its index.
+fn four_byte_pointer_base(base: ProgramExpression) -> ProgramExpression {
+    match base {
+        ProgramExpression::Add(base, index) => {
+            ProgramExpression::Add(Box::new(four_byte_pointer_base(*base)), index)
+        }
+        base => as_four_byte_carrier(base),
+    }
+}
+
+/// Recover a C parameter's qualification after pointer arithmetic has
+/// packaged its index as a native expression. A bare reserved name can
+/// also be the contract result of the enclosing proof.
+fn qualify_program_index(
+    index: &ProgramExpression,
+    parameters: ParameterBinding<'_>,
+) -> Option<SyntaxTerm> {
+    let (left, right, operator): (_, _, fn(Box<SyntaxTerm>, Box<SyntaxTerm>) -> SyntaxTerm) =
+        match index {
+            ProgramExpression::Variable(name)
+                if crate::surface::is_click_value_name(name.clone())
+                    && name.named().is_some_and(|name| match parameters.index {
+                        Some(index) => index.position(name).is_some(),
+                        None => parameters.parameters.iter().any(|p| p.name() == name),
+                    }) =>
+            {
+                return Some(SyntaxTerm::ProgramBinding(name.to_string()));
+            }
+            ProgramExpression::Add(left, right) => (left, right, SyntaxTerm::Add),
+            ProgramExpression::Subtract(left, right) => (left, right, SyntaxTerm::Subtract),
+            ProgramExpression::Multiply(left, right) => (left, right, SyntaxTerm::Multiply),
+            _ => return None,
+        };
+    let (raised_left, raised_right) = (
+        qualify_program_index(left, parameters),
+        qualify_program_index(right, parameters),
+    );
+    if raised_left.is_none() && raised_right.is_none() {
+        return None;
+    }
+    Some(operator(
+        Box::new(raised_left.unwrap_or_else(|| program_operand(left.as_ref().clone()))),
+        Box::new(raised_right.unwrap_or_else(|| program_operand(right.as_ref().clone()))),
+    ))
 }
 
 /// The pointer `byte_offset` bytes, a multiple of four, past `base`. Off a
@@ -10242,6 +10768,12 @@ pub(super) fn synthesize_surface_pointer_offset(
                     state,
                     bound_variables,
                 )?)?;
+                if let Some(index) = qualify_program_index(&index, parameter_binding) {
+                    return Some(SyntaxTerm::Add(
+                        Box::new(program_operand(four_byte_pointer_base(base))),
+                        Box::new(index),
+                    ));
+                }
                 Some(SyntaxTerm::ProgramExpression(ProgramExpression::Add(
                     Box::new(in_four_byte_units(base)),
                     Box::new(index),
@@ -10508,6 +11040,9 @@ fn synthesize_cell_place(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<(SyntaxTerm, ProgramType)> {
+    if let Some(read) = synthesize_null_result_read(pointer, value_type) {
+        return Some((read, value_type));
+    }
     let untyped = value_type == ProgramType::Pointer;
     let spelled = |expression: SyntaxTerm| {
         let ty = spelled_load_type(&expression).unwrap_or(value_type);
@@ -10581,19 +11116,27 @@ fn synthesize_cell_place(
     ) {
         return Some((element, value_type));
     }
-    let address =
-        synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)
-            .or_else(|| {
-                // A callback postcondition can read through its return pointer
-                // from a view recorded before the result had a local name.
-                function_result_pointer_name(|result| {
-                    result.address().shared().syntax_equal(pointer.shared())
-                })
+    let address = displaced_struct_parameter_byte_view(pointer, parameter_binding, state)
+        .map(program_operand)
+        .or_else(|| {
+            synthesize_surface_pointer_expression(
+                pointer,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+        .or_else(|| {
+            // A callback postcondition can read through its return pointer
+            // from a view recorded before the result had a local name.
+            function_result_pointer_name(|result| {
+                result.address().shared().syntax_equal(pointer.shared())
             })
-            .or_else(|| {
-                let word = pointer.shared().integer_address_operand()?;
-                raise_integer_address_pointer(word, parameter_binding, state, bound_variables)
-            })?;
+        })
+        .or_else(|| {
+            let word = pointer.shared().integer_address_operand()?;
+            raise_integer_address_pointer(word, parameter_binding, state, bound_variables)
+        })?;
     // A pointer load no place names spells at Click's untyped `Pointer`,
     // whatever type the kernel decoded it at (`design/loads.md`, "Raising").
     let load_type = if untyped {
@@ -10897,8 +11440,8 @@ fn synthesize_spelled_point_read(
     };
     // A pointer place's plain read names the version
     // `ProgramPoint::place_read_version` gives at the type the place is
-    // spelled at, the version lowering builds; otherwise only an exact read
-    // of this point spells it.
+    // spelled at, the version lowering builds. An exact read or a typed load
+    // can select a different version of the same place.
     let pointer_place = value_type.is_pointer();
     let place_names = |state: &ExecutionState, ty: ProgramType| {
         state
@@ -10917,9 +11460,29 @@ fn synthesize_spelled_point_read(
                 Some((expression, ty))
             } else if exact_names(state) {
                 Some((SyntaxTerm::Exact(Box::new(expression)), ty))
+            } else if selects_at(state, ty) {
+                let address = synthesize_surface_pointer_expression(
+                    pointer,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?;
+                Some((synthesize_memory_load(address, ty), ty))
             } else {
                 None
             };
+        }
+        // A typed word load through a loaded address can select an earlier
+        // version than the changed-cell lookup used by a rewrite. `exact`
+        // names this recorded point when the ordinary typed load would not.
+        if matches!(expression, SyntaxTerm::MemoryLoad { .. })
+            && matches!(pointer.base, AddressBase::Load(_))
+            && MachineIntegerType::from_program_type(ty).is_some()
+            && version.is_cell_version()
+            && state.program_point().names_exact_read(version)
+            && !selects_at(state, ty)
+        {
+            return Some((SyntaxTerm::Exact(Box::new(expression)), ty));
         }
         if unchanged_at(state) {
             return Some((expression, ty));
@@ -10943,7 +11506,8 @@ fn synthesize_spelled_point_read(
         let point = state.program_point();
         if pointer_place {
             return exact_names(state)
-                || place(state).is_some_and(|(_, ty)| place_names(state, ty));
+                || place(state)
+                    .is_some_and(|(_, ty)| place_names(state, ty) || selects_at(state, ty));
         }
         if unchanged_at(state) {
             true
@@ -10964,10 +11528,13 @@ fn synthesize_spelled_point_read(
     // A by-value struct parameter's input object is read only at entry, as
     // `old(p.f)`: after the body binds its own copy, the bare name `p` names
     // the copy, whichever object the current state's locals hold.
+    // The retained input can carry the cell version from before the body copy.
     if let Some((field, ty)) =
         by_value_parameter_input_field(pointer, value_type, parameter_binding)
         && let Some(entry) = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
-        && (unchanged_at(&entry) || selects_at(&entry, ty))
+        && (version.is_cell_version_at_function_entry()
+            || unchanged_at(&entry)
+            || selects_at(&entry, ty))
     {
         return Some((SyntaxTerm::Old(Box::new(field)), ty));
     }
@@ -11571,6 +12138,12 @@ fn synthesize_surface_bitvector_unaudited(
         record_surface_synthesis_exhaustion("bitvector");
         return None;
     }
+    if let Some(result) = term
+        .written_variable()
+        .and_then(|var| synthesis_result_variable(*var))
+    {
+        return Some(result);
+    }
     if let Some(variable) = term.written_variable()
         && let Some(name) =
             folds::binder_name(false, *variable).or_else(|| bound_variables.get(variable).cloned())
@@ -11613,24 +12186,7 @@ fn synthesize_surface_bitvector_unaudited(
     // to a different proposition, and `both` then refused to split a bundle
     // whose text did not match its goal.
     if let Some(name) = describe_parameter_bitvector(term, parameter_binding) {
-        let reassigned = state.locals().get(&name).is_some();
-        return Some(if reassigned {
-            SyntaxTerm::At {
-                selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region: CodeRegionRef::Function,
-                    kind: ProgramPointKind::Entry,
-                }),
-                expression: Box::new(if crate::surface::is_click_value_name(&name) {
-                    SyntaxTerm::ProgramBinding(name)
-                } else {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable((name).into()))
-                }),
-            }
-        } else if crate::surface::is_click_value_name(&name) {
-            SyntaxTerm::ProgramBinding(name)
-        } else {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable((name).into()))
-        });
+        return Some(parameter_value_spelling(name, state));
     }
     if let Some(variable) = term.written_variable()
         && let Some(name) = proof_binder_name(*variable)
@@ -11879,6 +12435,11 @@ fn synthesize_surface_bitvector_unaudited(
                     parameter_binding,
                     bound_variables,
                 );
+            }
+            if let Some(value_type) = kind.scalar_read_type()
+                && let Some(read) = synthesize_null_result_read(kernel_pointer, value_type)
+            {
+                return Some(read);
             }
             // Address-only names are valid only after selecting this read's
             // epoch. A qualified object or owned field names current memory
@@ -12298,6 +12859,23 @@ fn synthesize_surface_bitvector_unaudited(
             right,
         } => {
             let (left, right) = binary(left, right)?;
+            let (left, right) =
+                if (*format, *op) == (MachineIntegerType::Int64, MachineBinaryOp::Subtract) {
+                    (
+                        Box::new(synthesize_signed_wide_operand(
+                            *left,
+                            parameter_binding,
+                            state,
+                        )?),
+                        Box::new(synthesize_signed_wide_operand(
+                            *right,
+                            parameter_binding,
+                            state,
+                        )?),
+                    )
+                } else {
+                    (left, right)
+                };
             Some(match op {
                 MachineBinaryOp::Add => SyntaxTerm::Add(left, right),
                 MachineBinaryOp::Subtract => SyntaxTerm::Subtract(left, right),
@@ -12706,105 +13284,99 @@ fn synthesize_parameter_field_indexed_int32_load(
     })
 }
 
+/// A local aggregate's field or element that holds `term`, spelled as that
+/// field. The cell is the one the term's provenance names: inside a
+/// recorded cell's spelling, the cell that held the term at that point;
+/// otherwise the cell a load term reads. One slot lookup and one search of
+/// that aggregate's fields place it; no aggregate local or field is walked.
 fn synthesize_local_aggregate_field(
     term: &OldMachineTerm,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    state
-        .locals()
-        .aggregate_object_values()
-        .find_map(|(name, layout, slot)| {
-            layout.fields().iter().find_map(|field| {
-                let (element_type, element_count) = match field.program_type() {
-                    ProgramType::Int32 => (ProgramType::Int32, 1),
-                    ProgramType::UInt8 => (ProgramType::UInt8, 1),
-                    ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-                    ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-                    _ => return None,
-                };
-                (0..element_count).find_map(|index| {
-                    let element_offset = field
-                        .offset_bytes()
-                        .checked_add(index.checked_mul(element_type.byte_width())?)?;
-                    let pointer = if element_offset == 0 {
-                        slot.clone()
-                    } else {
-                        slot.with_offset(crate::kernel::AddressOffset::add(
-                            slot.offset.clone(),
-                            crate::kernel::AddressOffset::constant(i64::from(element_offset)),
-                        ))
-                    };
-                    let ExpressionOutcome::Value(value) = state.memory().load(&pointer) else {
-                        return None;
-                    };
-                    if !crate::kernel::ExecutionValue::Native(value).matches_written_integer(term) {
-                        return None;
-                    }
-                    let base = ProgramExpression::Variable(surface_local_name(name));
-                    let lowered_pointer = if field.offset_bytes() == 0 {
-                        base.clone()
-                    } else {
-                        ProgramExpression::PointerOffsetBytes {
-                            pointer: Box::new(base.clone()),
-                            bytes: field.offset_bytes().into(),
-                        }
-                    };
-                    let field_expression = SyntaxTerm::Field {
-                        pointee_struct: None,
-                        base: Box::new(SyntaxTerm::ProgramExpression(base)),
-                        field: field.name().to_string(),
-                        field_type: None,
-                        lowered: ProgramExpression::TypedLoad {
-                            pointer: Box::new(lowered_pointer),
-                            value_type: field.program_type(),
-                            volatile: false,
-                            pointee_constant: false,
-                            access_class: None,
-                            source: Default::default(),
-                        },
-                        offset_bytes: field.offset_bytes().into(),
-                    };
-                    if element_count == 1 {
-                        Some(field_expression)
-                    } else if let Some(shape) = field.array_shape() {
-                        // Spell the element with one subscript per declared
-                        // dimension, as the parser reads it back.
-                        let mut remaining = index;
-                        let mut indexes = vec![ProgramExpression::value(int32(0)); shape.len()];
-                        for (slot, dimension) in indexes.iter_mut().zip(shape).rev() {
-                            *slot = ProgramExpression::value(int32(remaining % dimension));
-                            remaining /= dimension;
-                        }
-                        let SyntaxTerm::Field { lowered, .. } = &field_expression else {
-                            unreachable!()
-                        };
-                        let lowered = ProgramExpression::Index(
-                            Box::new(lowered.clone()),
-                            Box::new(crate::surface::parser::flatten_array_indices(
-                                indexes.clone(),
-                                shape,
-                            )),
-                        );
-                        Some(SyntaxTerm::ArrayIndex {
-                            base: Box::new(field_expression),
-                            indexes: indexes
-                                .into_iter()
-                                .map(SyntaxTerm::ProgramExpression)
-                                .collect(),
-                            dimensions: shape.to_vec(),
-                            lowered,
-                        })
-                    } else {
-                        Some(SyntaxTerm::Index(
-                            Box::new(field_expression),
-                            Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                int32(index),
-                            ))),
-                        ))
-                    }
-                })
-            })
+    let recorded = SYNTHESIS_RECORDED_HOLDING_CELL.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|(fingerprint, _)| *fingerprint == crate::kernel::held_term_fingerprint(term))
+            .map(|(_, cell)| cell.clone())
+    });
+    let cell = match (recorded, term) {
+        (Some(cell), _) => cell,
+        (None, OldMachineTerm::MemoryLoad(_, cell, _)) => cell.address().clone(),
+        (None, _) => return None,
+    };
+    let (name, field, index) = state.locals().aggregate_element_at(&cell)?;
+    let ExpressionOutcome::Value(value) = state.memory().load(&cell) else {
+        return None;
+    };
+    if !crate::kernel::ExecutionValue::Native(value).matches_written_integer(term) {
+        return None;
+    }
+    let element_count = match field.program_type() {
+        ProgramType::Int32Array(length) | ProgramType::UInt8Array(length) => length,
+        _ => 1,
+    };
+    let base = ProgramExpression::Variable(surface_local_name(name));
+    let lowered_pointer = if field.offset_bytes() == 0 {
+        base.clone()
+    } else {
+        ProgramExpression::PointerOffsetBytes {
+            pointer: Box::new(base.clone()),
+            bytes: field.offset_bytes().into(),
+        }
+    };
+    let field_expression = SyntaxTerm::Field {
+        pointee_struct: None,
+        base: Box::new(SyntaxTerm::ProgramExpression(base)),
+        field: field.name().to_string(),
+        field_type: None,
+        lowered: ProgramExpression::TypedLoad {
+            pointer: Box::new(lowered_pointer),
+            value_type: field.program_type(),
+            volatile: false,
+            pointee_constant: false,
+            access_class: None,
+            source: Default::default(),
+        },
+        offset_bytes: field.offset_bytes().into(),
+    };
+    if element_count == 1 {
+        Some(field_expression)
+    } else if let Some(shape) = field.array_shape() {
+        // Spell the element with one subscript per declared
+        // dimension, as the parser reads it back.
+        let mut remaining = index;
+        let mut indexes = vec![ProgramExpression::value(int32(0)); shape.len()];
+        for (slot, dimension) in indexes.iter_mut().zip(shape).rev() {
+            *slot = ProgramExpression::value(int32(remaining % dimension));
+            remaining /= dimension;
+        }
+        let SyntaxTerm::Field { lowered, .. } = &field_expression else {
+            unreachable!()
+        };
+        let lowered = ProgramExpression::Index(
+            Box::new(lowered.clone()),
+            Box::new(crate::surface::parser::flatten_array_indices(
+                indexes.clone(),
+                shape,
+            )),
+        );
+        Some(SyntaxTerm::ArrayIndex {
+            base: Box::new(field_expression),
+            indexes: indexes
+                .into_iter()
+                .map(SyntaxTerm::ProgramExpression)
+                .collect(),
+            dimensions: shape.to_vec(),
+            lowered,
         })
+    } else {
+        Some(SyntaxTerm::Index(
+            Box::new(field_expression),
+            Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                int32(index),
+            ))),
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -13230,6 +13802,16 @@ fn synthesize_memory_load(operand: SyntaxTerm, value_type: ProgramType) -> Synta
         volatile: false,
         pointee_constant: false,
     }
+}
+
+/// A guarded claim can retain a logical read through its null return value.
+/// The return's name supplies the pointer type needed by the load.
+fn synthesize_null_result_read(pointer: &Address, value_type: ProgramType) -> Option<SyntaxTerm> {
+    if pointer != &Address::null() {
+        return None;
+    }
+    let address = function_result_pointer_name(|result| result.address() == pointer)?;
+    Some(synthesize_memory_load(address, value_type))
 }
 
 fn typed_load_expression(pointer: ProgramExpression, value_type: ProgramType) -> ProgramExpression {
@@ -13763,7 +14345,16 @@ fn named_element_pointer(
         }
         (base, index) => SyntaxTerm::Add(Box::new(base), Box::new(index)),
     };
-    let Some(index) = synthesis_element_index(pointer, base, element_width) else {
+    // Keep separately applied pointer additions separate from arithmetic
+    // inside one index. Folding this sum changes the stored offset tree.
+    let nested_addition = matches!(
+        pointer.offset.view(),
+        OffsetView::Add(inner, _) if inner != &base.offset && matches!(inner.view(), OffsetView::Add(..))
+    );
+    let index = (!nested_addition)
+        .then(|| synthesis_element_index(pointer, base, element_width))
+        .flatten();
+    let Some(index) = index else {
         // A constant displacement from the object is `byte_offset(name, c)`.
         if let Some(bytes) = pointer
             .shared_element_index_from_base_with_width(base, 1)
@@ -14336,11 +14927,13 @@ fn synthesize_pointer_equality_operand(
     {
         return Some(result);
     }
+    if let Some(member) = synthesize_binder_member_address(value, bound_variables) {
+        return Some(member);
+    }
     let binder_addressed = binder_addressed_pointer(value, bound_variables);
     match binder_addressed {
         Some(BinderAddressed::Own(binder)) => {
-            return synthesize_binder_member_address(value, &binder)
-                .or(Some(SyntaxTerm::ProgramExpression(binder)));
+            return Some(SyntaxTerm::ProgramExpression(binder));
         }
         // A C local can hold exactly this value, such as the read a
         // binder's address was recovered for.
@@ -14504,6 +15097,23 @@ fn synthesize_pointer_equality_operand(
     // A load is one load at every pointer type; the value being raised is
     // this decoding of it, at the type it was decoded at.
     if let Some(read) = address_read {
+        if let Some(holder) = exact_pointer_holder(value, state) {
+            return Some(program_operand(holder));
+        }
+        // An initial member shares its parent's loaded address. Spell the
+        // member's own domain before using the load that supplied the parent.
+        if matches!(
+            value.shared().node().array,
+            crate::kernel::KernelArrayObject::Member(_)
+        ) && let Some(member) = synthesize_bounded_member_pointer(
+            value.shared(),
+            value.address(),
+            parameter_binding,
+            state,
+            bound_variables,
+        ) {
+            return Some(member);
+        }
         return synthesize_point_read(
             &read.point,
             &read.defining_address,
@@ -14534,9 +15144,13 @@ fn synthesize_pointer_equality_operand(
     if let Some(local) = exact_pointer_holder(value, state) {
         return Some(SyntaxTerm::ProgramExpression(local));
     }
-    if let Some(member) =
-        synthesize_bounded_member_pointer(value.shared(), value.address(), parameter_binding, state)
-    {
+    if let Some(member) = synthesize_bounded_member_pointer(
+        value.shared(),
+        value.address(),
+        parameter_binding,
+        state,
+        bound_variables,
+    ) {
         return Some(member);
     }
     let mut expression = synthesize_pointer_equality_address(
@@ -14666,12 +15280,13 @@ fn synthesize_integer_pointer_cast(
 /// Spell a scalar member pointer through the member that supplies its bounds.
 /// A one-past pointer keeps that member even at the next member's address.
 fn synthesize_bounded_member_pointer(
-    value: &crate::kernel::SharedPointer,
+    pointer: &crate::kernel::SharedPointer,
     address: &Address,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let value = value.node();
+    let value = pointer.node();
     let bounds = value.array.bounds()?;
     let width = bounds.written_width().word32_constant()?;
     if bounds.start == value.address {
@@ -14681,7 +15296,17 @@ fn synthesize_bounded_member_pointer(
             value.program_type,
             parameter_binding,
             state,
-        );
+        )
+        .or_else(|| {
+            synthesize_cast_member_address(
+                pointer,
+                address,
+                width,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        });
     }
     let start = bounds.start.export().ok()?;
     if value.program_type.pointee_type()?.byte_width() != width
@@ -14725,31 +15350,83 @@ fn synthesize_member_subobject_address(
     })
 }
 
-/// A binder's initial member shares the binder's address. The complete
-/// subobject pointer names the field through that binder's declared layout.
-fn synthesize_binder_member_address(
-    value: &crate::kernel::Pointer,
-    binder: &ProgramExpression,
+/// The exact loaded owner may have acquired its field layout through a cast.
+/// Use the written cast to select the declared member and its own bounds.
+fn synthesize_cast_member_address(
+    pointer: &crate::kernel::SharedPointer,
+    address: &Address,
+    width: u32,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let ProgramExpression::Variable(name) = binder else {
-        return None;
-    };
-    let bounds = value.shared().node().array.bounds()?;
-    if bounds.start != value.shared().node().address {
+    let value = pointer.node();
+    let source = value.qualifiers.as_ref()?.member_cast.as_ref()?;
+    let base = value.provenance.export().ok()?;
+    if !matches!(base.base, AddressBase::Load(_))
+        || !matches!(base.offset.view(), OffsetView::Constant(0))
+    {
         return None;
     }
+    let expression =
+        synthesize_surface_pointer_expression(&base, parameter_binding, state, bound_variables)?;
+    let character = synthesize_observation_operand(expression, source.character_view)?;
+    let character =
+        crate::surface::lowering::contract_expression_as_program_expression(&character)?;
+    let layout = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+        slot.borrow()
+            .as_ref()?
+            .structs
+            .get(source.tag.as_ref())
+            .cloned()
+    })?;
+    let owner = StructOwner {
+        base: ProgramExpression::Cast {
+            expression: Box::new(character),
+            target_type: ProgramType::Int32Pointer,
+            integer_mode: crate::kernel::IntegerCastMode::Standard,
+            pointee_struct: Some(source.tag.to_string()),
+            pointee_struct_size: source.size,
+            pointee_volatile: false,
+            pointee_constant: false,
+            explicit_qualification: false,
+        },
+        pointer: crate::kernel::Pointer::new(base, ProgramType::Int32Pointer),
+        layout,
+    };
+    synthesize_member_address_in(address, width, value.program_type, || [owner])
+}
+
+/// Name a member through the proof binder whose pointer supplied its domain.
+fn synthesize_binder_member_address(
+    value: &crate::kernel::Pointer,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let node = value.shared().node();
+    if !matches!(node.array, crate::kernel::KernelArrayObject::Member(_)) {
+        return None;
+    }
+    let bounds = node.array.bounds()?;
+    if bounds.start != node.address {
+        return None;
+    }
+    let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
+        (&value.provenance().base, value.provenance().offset.view())
+    else {
+        return None;
+    };
+    let name = folds::binder_name(false, *variable)
+        .or_else(|| bound_variables.get(variable).cloned())
+        .or_else(|| proof_binder_name(*variable))?;
     let width = bounds.written_width().word32_constant()?;
     let held = PROOF_BINDER_VALUES.with(|slot| {
         let slot = slot.borrow();
-        let SyntaxTerm::ProgramExpression(expression) = slot.get(name.source_spelling()?)? else {
+        let SyntaxTerm::ProgramExpression(expression) = slot.get(&name)? else {
             return None;
         };
         Some(expression.pointer_literal()?.clone())
     })?;
-    if held.address() != value.address()
-        || held.provenance() != value.provenance()
-        || held.program_type() == value.program_type()
-    {
+    if held.provenance() != value.provenance() {
         return None;
     }
     let crate::kernel::effective_type::CAccessClass::Struct(record) = held.object_class()? else {
@@ -14759,7 +15436,7 @@ fn synthesize_binder_member_address(
         .with(|slot| slot.borrow().as_ref()?.structs.get(record.tag()).cloned())?;
     synthesize_member_address_in(value.address(), width, value.program_type(), || {
         [StructOwner {
-            base: binder.clone(),
+            base: ProgramExpression::Variable(name.into()),
             pointer: held,
             layout,
         }]
@@ -15262,6 +15939,24 @@ fn synthesize_surface_pointer_expression_routes(
             )),
         });
     }
+    // A loaded base's wide displacement carries the index's signedness.
+    // Use the unsigned spelling of a read before it defaults to int64.
+    let raise_loaded_index = |index: &pointer_indices::SourceIndex,
+                              displacement: &AddressOffset| {
+        let operand = index.operand_view();
+        if matches!(
+            displacement.view(),
+            OffsetView::Int64Scaled { unsigned: true, .. }
+        ) && let Some(read) = pointer_indices::raise_unsigned_wide_read(
+            operand,
+            parameter_binding,
+            state,
+            bound_variables,
+        ) {
+            return Some(read);
+        }
+        pointer_indices::raise(operand, parameter_binding, state, bound_variables)
+    };
     if let Some(read) = pointer.as_loaded_value()
         && let Some((base, value_type)) = synthesize_copied_parameter_pointer(&read, state)
     {
@@ -15271,12 +15966,7 @@ fn synthesize_surface_pointer_expression_routes(
         let origin = pointer.with_offset(AddressOffset::constant(0));
         let width = value_type.pointee_type()?.byte_width();
         let index = synthesis_element_index(pointer, &origin, width)?;
-        let index = pointer_indices::raise(
-            index.operand_view(),
-            parameter_binding,
-            state,
-            bound_variables,
-        )?;
+        let index = raise_loaded_index(&index, &read.displacement)?;
         return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
     }
     // A pointer load nested in an address has no type of its own: it raises
@@ -15305,12 +15995,7 @@ fn synthesize_surface_pointer_expression_routes(
             .filter(|width| *width != 0)
             && let Some(index) = synthesis_element_index(pointer, &origin, width)
         {
-            let index = pointer_indices::raise(
-                index.operand_view(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )?;
+            let index = raise_loaded_index(&index, &read.displacement)?;
             return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
         }
         // The address holds a byte displacement: a constant one is
@@ -15335,12 +16020,7 @@ fn synthesize_surface_pointer_expression_routes(
             _ => return None,
         };
         let index = synthesis_element_index(pointer, &origin, stride as u32)?;
-        let index = pointer_indices::raise(
-            index.operand_view(),
-            parameter_binding,
-            state,
-            bound_variables,
-        )?;
+        let index = raise_loaded_index(&index, &read.displacement)?;
         // A symbolic member offset is a byte displacement inside the
         // loaded object's view. Retype the pointer without widening it.
         let base = if stride_type == ProgramType::UInt8Pointer
@@ -15372,12 +16052,7 @@ fn synthesize_surface_pointer_expression_routes(
         )?;
         let base = synthesize_memory_load(cell, ProgramType::UInt8Pointer);
         let index = synthesis_element_index(pointer, &origin, 1)?;
-        let index = pointer_indices::raise(
-            index.operand_view(),
-            parameter_binding,
-            state,
-            bound_variables,
-        )?;
+        let index = raise_loaded_index(&index, &read.displacement)?;
         return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
     }
     // A pointer a pure function returns is that call: its base retains the
@@ -15400,13 +16075,44 @@ fn synthesize_surface_pointer_expression_routes(
     {
         return Some(SyntaxTerm::RegionResult(region));
     }
-    if let Some(expression) = SYNTHESIS_RECORDED_POINTS.with(|points| {
-        points
-            .borrow()
-            .as_ref()?
-            .produced_address_expression(pointer)
-    }) {
+    let produced_address = |address: &Address| {
+        SYNTHESIS_RECORDED_POINTS.with(|points| {
+            points
+                .borrow()
+                .as_ref()?
+                .produced_address_expression(address)
+        })
+    };
+    if let Some(expression) = produced_address(pointer) {
         return Some(expression);
+    }
+    // A copied member's bytes are indexed from its offset within the
+    // allocation. Name that interior base at the allocation's region.
+    if matches!(pointer.base, AddressBase::Heap(_))
+        && let OffsetView::Add(prefix, offset) = pointer.offset.view()
+        && matches!(prefix.view(), OffsetView::Constant(_))
+        && matches!(
+            offset.view(),
+            OffsetView::Int32Scaled { byte_width: 1, .. }
+                | OffsetView::Int64Scaled { byte_width: 1, .. }
+        )
+    {
+        let origin = pointer.with_offset(prefix.clone());
+        if let Some(base) = produced_address(&origin) {
+            let index = synthesis_element_index(pointer, &origin, 1)?;
+            return Some(SyntaxTerm::Add(
+                Box::new(synthesize_observation_operand(
+                    base,
+                    ProgramType::UInt8Pointer,
+                )?),
+                Box::new(pointer_indices::raise(
+                    index.operand_view(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?),
+            ));
+        }
     }
     if let Some(field) = synthesize_owned_pointer_field(pointer, state) {
         return Some(field);
@@ -15423,18 +16129,23 @@ fn synthesize_surface_pointer_expression_routes(
             expression: Box::new(expression),
         });
     }
-    if let Some(pointer) =
+    if let Some(raised) =
         synthesize_surface_pointer_in_frame(pointer, parameter_binding, state, bound_variables)
     {
-        if let ProgramExpression::Variable(name) = &pointer
+        if let ProgramExpression::Variable(name) = &raised
             && let Some(result) = synthesize_call_capture(state, name)
         {
             return Some(result);
         }
+        if pointer.base == AddressBase::ExternalArgument
+            && let Some(qualified) = qualify_program_index(&raised, parameter_binding)
+        {
+            return Some(qualified);
+        }
         // `synthesize_surface_pointer` names a program parameter or local,
         // never the contract result: one named like a Click value is
         // `program::name`, as the load route above spells it.
-        return Some(program_operand(pointer));
+        return Some(program_operand(raised));
     }
     // A wide index can include a proof value or a recorded read, which
     // requires the Surface sum even though the array itself is a program local.
@@ -15479,18 +16190,52 @@ fn synthesize_surface_pointer_expression_routes(
     }
     // The same through a pointer local, as the locals route above spells
     // it when the index is a program expression.
-    if let Some((name, base, Ok(element_width))) = derivation_holder(pointer, state)
-        && let Some(sum) = named_element_pointer(
+    if let Some((name, base, Ok(element_width))) = derivation_holder(pointer, state) {
+        if let Some(sum) = named_element_pointer(
             pointer,
             base.address(),
             element_width,
-            name,
+            name.clone(),
             parameter_binding,
             state,
             bound_variables,
-        )
-    {
-        return Some(sum);
+        ) {
+            return Some(sum);
+        }
+        // An indexed field can have a signed byte product and a constant
+        // member offset, independently of the base pointer's element size.
+        if let OffsetView::Add(object, field) = pointer.offset.view()
+            && let OffsetView::Constant(bytes) = field.view()
+            && let Ok(bytes) = u32::try_from(bytes)
+        {
+            let object = pointer.with_offset(object.clone());
+            if let Some(OffsetView::Int64Scaled {
+                index,
+                byte_width: 1,
+                unsigned: false,
+            }) = direct_element_displacement(&object, base.address()).map(AddressOffset::view)
+                && let Some(SyntaxTerm::Multiply(left, right)) = pointer_indices::raise(
+                    index.operand_view(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+            {
+                // The byte product itself must evaluate as signed.
+                let left = synthesize_observation_operand(*left, ProgramType::Int64)?;
+                let start = synthesize_observation_operand(
+                    program_operand(name),
+                    ProgramType::UInt8Pointer,
+                )?;
+                return synthesize_byte_offset(
+                    SyntaxTerm::Add(
+                        Box::new(start),
+                        Box::new(SyntaxTerm::Multiply(Box::new(left), right)),
+                    ),
+                    bytes,
+                );
+            }
+        }
     }
     if let Some(expression) =
         call_result_pointer_expression(pointer, parameter_binding, state, bound_variables)

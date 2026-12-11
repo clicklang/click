@@ -1,5 +1,5 @@
 //! Borrow the structural identity of a written predicate operand.
-use super::exact_key::ExactWrittenKey;
+use super::exact_key::{ExactWrittenKey, owned_atom_from_root};
 use super::*;
 use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use std::cmp::Ordering;
@@ -53,7 +53,9 @@ impl<'a> PredicateWord<'a> {
                     return Some(Self::Arithmetic(root));
                 }
                 node => {
-                    if node.exact_written_call_key().is_some() {
+                    if node.exact_written_call_key().is_some()
+                        || crate::kernel::machine_integer::comparison::is_promotion_atom(root)
+                    {
                         return Some(Self::Root(root));
                     }
                     match node.written_word_slot() {
@@ -90,8 +92,51 @@ impl<'a> PredicateWord<'a> {
                 .node()
                 .exact_written_call_key()
                 .or_else(|| ExactWrittenKey::from_slot(root.node().written_word_slot()?)),
+            // The single identity of a promotion in both forms: a typed cast
+            // root and its written cast word project to one exact cast key,
+            // each from its own fields, so they order and hash alike by
+            // construction. Once the Native promotion path is removed, the
+            // Native-side projection goes with it.
+            Self::Root(root) if Self::is_cast_of_variable(root) => owned_atom_from_root(root),
             _ => None,
         }
+    }
+
+    /// A cast chain over a variable: a promotion, or a promotion's operand
+    /// once a 32-bit equality reads it through its sign cast.
+    fn is_cast_of_variable(mut root: &KernelTerm) -> bool {
+        let mut casts = 0;
+        while let KernelTermNode::MachineCast { operand, .. } = root.node() {
+            casts += 1;
+            root = operand;
+        }
+        casts > 0 && matches!(root.node(), KernelTermNode::Variable(_))
+    }
+
+    /// The rank the derived order of this word's written form reads first.
+    fn variant_rank(self) -> Option<isize> {
+        Some(match self {
+            Self::Native(word) => word.variant_rank(),
+            Self::Arithmetic(root) => match root.node() {
+                KernelTermNode::MachineBinary { .. } => 2,
+                _ => 3,
+            },
+            Self::Fold(_) => 5,
+            Self::Match(_) => 8,
+            Self::Count(_) => 19,
+            Self::Root(_) => self.exact_written_key()?.rank(),
+        })
+    }
+
+    /// A promotion orders before or after a word of another variant by rank
+    /// alone, as the derived order of its written cast word does.
+    fn promotion_rank_order(root: &'a KernelTerm, other: Self) -> Option<Ordering> {
+        if !Self::is_cast_of_variable(root) {
+            return None;
+        }
+        let rank = Self::Root(root).variant_rank()?;
+        let other = other.variant_rank()?;
+        (rank != other).then(|| rank.cmp(&other))
     }
 
     fn compare_native(root: &KernelTerm, other: &OldMachineTerm) -> Ordering {
@@ -168,6 +213,9 @@ impl Ord for PredicateWord<'_> {
                 {
                     return left.cmp(&right);
                 }
+                if let Some(order) = Self::promotion_rank_order(root, right) {
+                    return order;
+                }
                 let word = MachineOperandView::Shared(root).written_predicate_operand();
                 PredicateWord::Native(&word).cmp(&right)
             }
@@ -176,6 +224,9 @@ impl Ord for PredicateWord<'_> {
                     && let Some(left) = left.exact_written_key()
                 {
                     return left.cmp(&right);
+                }
+                if let Some(order) = Self::promotion_rank_order(root, left) {
+                    return order.reverse();
                 }
                 let word = MachineOperandView::Shared(root).written_predicate_operand();
                 left.cmp(&PredicateWord::Native(&word))
@@ -341,6 +392,171 @@ mod tests {
             };
             assert!(!compound.has_cached_native_argument());
         }
+    }
+}
+
+#[cfg(test)]
+mod promotion_identity_tests {
+    use super::*;
+    use crate::kernel::{KernelTermExport, MachineCastSpelling, VerificationSession};
+    use std::hash::DefaultHasher;
+
+    /// A typed promotion root orders and hashes as the written cast word it
+    /// exports to, against every other word, without exporting.
+    #[test]
+    fn a_typed_promotion_orders_and_hashes_as_its_written_cast() {
+        use MachineIntegerType as Ty;
+        let _session = VerificationSession::enter();
+        let variable =
+            |ty: Ty, id| KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(id));
+        let cast = |encoding, source, destination, operand| {
+            KernelTerm::machine_cast_shared(encoding, source, destination, operand)
+        };
+        let generic = MachineCastSpelling::Generic;
+        let roots = [
+            cast(
+                generic,
+                Ty::Int32,
+                Ty::UInt32,
+                variable(Ty::Int32, 1_041_000),
+            ),
+            cast(
+                generic,
+                Ty::UInt32,
+                Ty::Int32,
+                variable(Ty::UInt32, 1_041_000),
+            ),
+            cast(
+                generic,
+                Ty::UInt32,
+                Ty::Int32,
+                variable(Ty::UInt32, 1_041_001),
+            ),
+            cast(generic, Ty::Int8, Ty::Int32, variable(Ty::Int8, 1_041_002)),
+            cast(
+                generic,
+                Ty::UInt16,
+                Ty::UInt32,
+                variable(Ty::UInt16, 1_041_002),
+            ),
+            cast(
+                generic,
+                Ty::UInt16,
+                Ty::Int32,
+                variable(Ty::UInt16, 1_041_003),
+            ),
+            cast(
+                generic,
+                Ty::UInt32,
+                Ty::Int32,
+                cast(
+                    MachineCastSpelling::UInt32From64,
+                    Ty::UInt64,
+                    Ty::UInt32,
+                    variable(Ty::UInt64, 1_041_004),
+                ),
+            ),
+        ];
+        assert!(
+            roots
+                .iter()
+                .all(crate::kernel::machine_integer::comparison::is_promotion_atom)
+        );
+        let words = roots.each_ref().map(|root| {
+            MachineOperandView::Shared(root)
+                .written_predicate_operand()
+                .into_owned()
+        });
+        let mut others = words.to_vec();
+        others.extend([
+            OldMachineTerm::var(Variable(1_041_000)),
+            OldMachineTerm::var(Variable(1_041_005)),
+            OldMachineTerm::constant(7),
+            OldMachineTerm::written_binary(
+                Ty::Int32,
+                MachineBinaryOp::Add,
+                OldMachineTerm::var(Variable(1_041_000)),
+                OldMachineTerm::constant(1),
+            ),
+        ]);
+        let hash = |word: PredicateWord<'_>| {
+            let mut state = DefaultHasher::new();
+            word.hash(&mut state);
+            state.finish()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        for (root, word) in roots.iter().zip(&words) {
+            let view = MachineOperandView::Shared(root);
+            let typed = PredicateWord::from_predicate_view(view).expect("a promotion identity");
+            assert!(matches!(typed, PredicateWord::Root(_)));
+            assert_eq!(hash(typed), hash(PredicateWord::Native(word)));
+            for other in &others {
+                assert_eq!(typed.cmp(&PredicateWord::Native(other)), word.cmp(other));
+                assert_eq!(PredicateWord::Native(other).cmp(&typed), other.cmp(word));
+            }
+            for (other_root, other_word) in roots.iter().zip(&words) {
+                let other = PredicateWord::from_operand(MachineOperandView::Shared(other_root));
+                assert_eq!(typed.cmp(&other), word.cmp(other_word));
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    /// The written variant rank is the discriminant the derived hash writes
+    /// first, and words of different ranks order by rank.
+    #[test]
+    fn variant_rank_is_the_derived_discriminant() {
+        use MachineIntegerType as Ty;
+        let _session = VerificationSession::enter();
+        let variable = OldMachineTerm::var(Variable(1_041_010));
+        let OldMachineTerm::RetainedLiteral(leaf) = OldMachineTerm::constant(3) else {
+            panic!("retained literal");
+        };
+        let samples = [
+            OldMachineTerm::constant(3),
+            variable.clone(),
+            OldMachineTerm::written_binary(
+                Ty::Int32,
+                MachineBinaryOp::Add,
+                variable.clone(),
+                OldMachineTerm::constant(1),
+            ),
+            OldMachineTerm::written_unary(Ty::Int32, MachineUnaryOp::BitwiseNot, variable.clone()),
+            OldMachineTerm::If {
+                condition: StoredConditionTerm::variable(Variable(1_041_011)),
+                then_term: Box::new(variable.clone()),
+                else_term: Box::new(OldMachineTerm::constant(1)),
+            },
+            OldMachineTerm::machine_integer_cast(Ty::Int32, Ty::UInt32, variable.clone()),
+            OldMachineTerm::SharedLeaf(leaf),
+        ];
+        #[derive(Default)]
+        struct FirstWrite(Option<Vec<u8>>);
+        impl Hasher for FirstWrite {
+            fn write(&mut self, bytes: &[u8]) {
+                self.0.get_or_insert_with(|| bytes.to_vec());
+            }
+            fn finish(&self) -> u64 {
+                0
+            }
+        }
+        for word in &samples {
+            let mut first = FirstWrite::default();
+            word.hash(&mut first);
+            assert_eq!(first.0, Some(word.variant_rank().to_ne_bytes().to_vec()));
+            for other in &samples {
+                if word.variant_rank() != other.variant_rank() {
+                    assert_eq!(
+                        word.cmp(other),
+                        word.variant_rank().cmp(&other.variant_rank())
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            samples.each_ref().map(OldMachineTerm::variant_rank),
+            [0, 1, 2, 3, 4, 12, 18]
+        );
     }
 }
 

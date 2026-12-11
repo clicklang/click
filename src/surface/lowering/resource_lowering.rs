@@ -3121,11 +3121,17 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         SyntaxTerm::Exact(_) => Err(ClickError::new(
             "a declared resource argument is a C expression and has no `exact` read; read the place as ordinary C",
         )),
-        SyntaxTerm::Let { body, .. } => {
-            // `apply_contract_lets_to_expression` already substituted every
-            // referenced value into the body; the wrapper only preserves
-            // sharing for later passes. Unwrap to the substituted body.
-            resource_argument_to_program_expression(body)
+        SyntaxTerm::Let {
+            name, value, body, ..
+        } => {
+            // A declared resource argument is a C expression, which has no
+            // binding form: the let reads as the expression it names.
+            let body = super::contract_substitution::substitute_contract_expression(
+                body,
+                &BTreeMap::from([(name.clone(), value.as_ref().clone())]),
+            )
+            .map_err(ClickError::new)?;
+            resource_argument_to_program_expression(&body)
         }
     }
 }

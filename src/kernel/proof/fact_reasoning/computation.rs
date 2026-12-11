@@ -1420,7 +1420,7 @@ pub(super) fn canonical_affine_atom_key(
         }
         if let Some(read) = root.held_written_machine_read()
             && read.is_registered()
-            && let Some(canonical) = crate::kernel::eval::canonical_selected_read_value(read)
+            && let Some(canonical) = crate::kernel::eval::canonical_selected_read_value(&read)
         {
             use crate::kernel::execution_value::storage_keys::ScalarAtom;
             use crate::kernel::memory_history::CanonicalReadValue;

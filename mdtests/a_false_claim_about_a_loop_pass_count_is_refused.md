@@ -38,5 +38,5 @@ int32 doubled(int32 n) {
 ```
 
 ```expect
-fail: to_integer(total) == (3 * (iterations + 1))` remained open
+fail: to_integer((total as int32)) == (3 * (iterations + 1))` remained open
 ```

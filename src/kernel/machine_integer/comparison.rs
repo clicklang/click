@@ -43,11 +43,8 @@ pub(crate) fn structural_machine_comparison_view(
 ) -> Option<StructuralComparisonView<'_>> {
     let (format, relation, operands) = condition.comparison()?;
     let [left, right] = operands.map(|operand| {
-        match operand {
-            crate::kernel::MachineOperandView::Old(value) => {
-                return Some(ComparisonOperand::Written(value));
-            }
-            _ => {}
+        if let crate::kernel::MachineOperandView::Old(value) = operand {
+            return Some(ComparisonOperand::Written(value));
         }
         operand
             .try_retain(format)
@@ -1025,6 +1022,38 @@ fn comparison_atoms(
         V::Old(_) => None,
     });
     (operands, atoms)
+}
+
+/// A C promotion of a narrow variable, or a signedness cast of a word
+/// variable: a comparison atom whose bound source replay files.
+pub(in crate::kernel) fn is_promotion_atom(root: &KernelTerm) -> bool {
+    let KernelTermNode::MachineCast {
+        encoding: crate::kernel::MachineCastSpelling::Generic,
+        source,
+        destination,
+        operand,
+    } = root.node()
+    else {
+        return false;
+    };
+    let sign_cast = crate::kernel::is_sign_cast32(*source, *destination);
+    if !sign_cast && !crate::kernel::is_narrow_widening32(*source, *destination) {
+        return false;
+    }
+    match operand.node() {
+        KernelTermNode::Variable(_) => true,
+        KernelTermNode::MachineCast {
+            encoding: crate::kernel::MachineCastSpelling::UInt32From64,
+            operand,
+            ..
+        } => {
+            sign_cast
+                && crate::kernel::MachineOperandView::Shared(operand)
+                    .variable()
+                    .is_some()
+        }
+        _ => false,
+    }
 }
 
 fn observation_comparison(
@@ -3149,9 +3178,7 @@ mod stored_spelling_tests {
 #[cfg(test)]
 mod scalar_atom_comparison_tests {
     use super::*;
-    use crate::kernel::{
-        KernelTermExport, KernelTermImport, KernelType, Variable, VerificationSession,
-    };
+    use crate::kernel::{KernelTermExport, KernelType, Variable, VerificationSession};
 
     /// A typed variable and literal build the comparison their written words
     /// build, at every 32- and 64-bit format, without exporting a word.

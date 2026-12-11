@@ -576,9 +576,11 @@ fn canonicalize_retained_tree(
                 }
                 let read = match term.node() {
                     KernelTermNode::ImportedScalar(input) => {
-                        input.exact_machine_read().map(|(_, read)| read)
+                        input.exact_machine_read().map(|(_, read)| read.clone())
                     }
-                    _ => term.held_written_machine_read(),
+                    _ => term
+                        .held_written_machine_read()
+                        .map(std::borrow::Cow::into_owned),
                 };
                 if let Some(read) = read {
                     let (point, _, kind) = read.written_read_parts();
@@ -630,7 +632,7 @@ fn canonicalize_retained_tree(
             return None;
         };
         let carrier = MachineIntegerType::from_program_type(*ty)?;
-        let rebuilt = if let Some(read) = read {
+        let rebuilt = if let Some(read) = &read {
             let key = canonical_written_read_key(read);
             match resolve_read(read, carrier)? {
                 CanonicalReadValue::RetainedRead(_, selected)
@@ -3936,8 +3938,7 @@ fn matches_stored_narrow_read(
         MachineOperandView::Shared(root)
             if root.ty() == &KernelType::Program(stored.program_type()) =>
         {
-            let Some(crate::kernel::IntegerReadForm::Slot(expected, _)) = root.integer_read_form()
-            else {
+            let Some(expected) = root.owned_integer_read() else {
                 return false;
             };
             let (expected_load, expected_kind) = expected.identity();
@@ -5121,7 +5122,7 @@ impl CanonicalReadValue {
             }
             WrittenWordSlot::Produced(producer) => {
                 if let Some((carrier, read)) = producer.exact_written_read() {
-                    return Self::RetainedRead(carrier, read.clone());
+                    return Self::RetainedRead(carrier, read.into_owned());
                 }
                 if producer
                     .root()
@@ -5207,13 +5208,7 @@ fn exact_stored_slice_count(stored: &StoredMemoryValue) -> Option<WrittenMachine
                 };
                 read.clone()
             }
-            _ => {
-                let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form()
-                else {
-                    return None;
-                };
-                read.clone()
-            }
+            _ => root.owned_integer_read()?.into_owned(),
         },
         _ => return None,
     };
@@ -5640,7 +5635,7 @@ fn retained_arithmetic_canonicalizes_one_read_and_preserves_the_other() {
     };
     assert_eq!(arguments[0], KernelTerm::machine_word(format, 13));
     let held = arguments[1].held_written_machine_read().unwrap();
-    assert!(canonical_written_read_key(held) == canonical_written_read_key(&right));
+    assert!(canonical_written_read_key(&held) == canonical_written_read_key(&right));
 
     let legacy =
         canonicalize_atomic_loads_deep(&KernelTermExport::condition_machine_operand(&sum).unwrap());
@@ -5854,7 +5849,7 @@ pub(crate) fn wide_read_has_recorded_value<'a>(
             let (point, pointer, kind) = operand.written_read_parts()?;
             let stored = StoredMachineTerm::from_root(root.clone())?;
             if let Some((_, read)) = stored.exact_written_read() {
-                return Some(read.clone());
+                return Some(read.into_owned());
             }
             Some(crate::kernel::KernelMemoryRead::at(point.clone(), pointer).written_read(kind))
         }
@@ -6851,7 +6846,7 @@ pub(super) fn store_machine_equation_at(
     let operands = [MachineOperandView::Old(&read), stored_bits];
     let condition = if format == MachineIntegerType::Int64
         && let MachineOperandView::Shared(root) = stored_bits
-        && let Some(crate::kernel::IntegerReadForm::Slot(held, _)) = root.integer_read_form()
+        && let Some(held) = root.owned_integer_read()
         && let OldMachineTerm::MemoryLoad(_, cell, written_kind) = &read
     {
         // For two registered reads the load and kind decide reflexivity.

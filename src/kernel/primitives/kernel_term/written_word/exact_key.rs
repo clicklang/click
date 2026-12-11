@@ -1019,6 +1019,8 @@ mod tests {
         assert!(!read.has_cached_machine_leaf());
         assert!(!root.node().written_call_has_native_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+        // Opening the compatibility leaf interns the descriptor's load, but
+        // no read site built it: the read stays unowned.
         read.machine_read_leaf().unwrap();
         let warm = KernelTerm::written_word_call(
             format,

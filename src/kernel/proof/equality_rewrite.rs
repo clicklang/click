@@ -1428,10 +1428,7 @@ fn rewrite_shared_pointer_reads(
         |word| Some(rewrite_word(word)),
         rebuild_transported_machine_node,
         |root| {
-            let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form()
-            else {
-                return None;
-            };
+            let read = root.owned_integer_read()?;
             let KernelType::Program(ty) = root.ty() else {
                 return None;
             };
@@ -1440,7 +1437,7 @@ fn rewrite_shared_pointer_reads(
                 return None;
             }
 
-            let readback = crate::kernel::eval::written_read_observation(read);
+            let readback = crate::kernel::eval::written_read_observation(&read);
             let rewritten = rewrite_pointer(&readback.pointer);
             let address = KernelTerm::scalar_read_address(&rewritten)?;
             let selected = crate::kernel::eval::select_exact_scalar_cell(
@@ -1739,7 +1736,7 @@ fn rewrite_address_goal(
     let right_point = right.written()?;
     let left = rewrite(left_point);
     let right = rewrite(right_point);
-    // Once both operands are non-null object addresses, the written
+    // Once both operands are written as ordinary object pointers, the
     // comparison lowers as a numeric pointer comparison. Preserve the
     // address-only meaning of the original null test.
     if (left_point == &Address::null() || right_point == &Address::null())
@@ -1752,6 +1749,12 @@ fn rewrite_address_goal(
                         .memory()
                         .known_retained_value(load.cell())
                         .is_some_and(|value| value.program_type().is_object_pointer()),
+                    AddressBase::PureFunctionApplication(application) => {
+                        // A source-level pointer-returning call is an ordinary
+                        // pointer operand. Internal address encodings have
+                        // their own comparison forms.
+                        !application.name().starts_with('$')
+                    }
                     AddressBase::Concrete(_)
                     | AddressBase::ExternalArgument
                     | AddressBase::ExternalObject(_)
@@ -2720,17 +2723,14 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 };
                 let (new_left, new_right) = (map(&left), map(&right));
                 if left != new_left || right != new_right {
-                    // Lowering compares a thin pointer with null by address.
-                    // A rewrite that introduces null produces the same test.
-                    if (new_left.is_null() || new_right.is_null())
-                        && !new_left.is_wide()
+                    // Keep the logical comparison of thin pointers after a
+                    // rewrite makes them identical or introduces null.
+                    if !new_left.is_wide()
                         && !new_right.is_wide()
+                        && (new_left == new_right || new_left.is_null() || new_right.is_null())
                     {
                         return Ok(Proposition::condition_is(
-                            StoredConditionTerm::address_equal(
-                                new_left.address(),
-                                new_right.address(),
-                            ),
+                            StoredConditionTerm::logical_pointer_equal(&new_left, &new_right),
                             *expected,
                         ));
                     }
@@ -3371,6 +3371,38 @@ fn absent_unless_changed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rewritten_null_comparison_keeps_the_numeric_address_of_a_pure_call() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Address::new("p".into(), AddressOffset::constant(0));
+        let null = Address::null();
+        let call = Address::new(
+            AddressBase::PureFunctionApplication(SharedPureApplication::intern(
+                "tree_parent".into(),
+                vec![],
+            )),
+            AddressOffset::constant(0),
+        );
+        let rewritten = rewrite_address_goal(
+            [pointer.shared().clone(), null.shared().clone()],
+            false,
+            |address| {
+                if address == &null {
+                    call.clone()
+                } else {
+                    address.clone()
+                }
+            },
+        );
+        assert_eq!(
+            rewritten.ok(),
+            Some(Proposition::condition_is(
+                StoredConditionTerm::numeric_pointer_address_equal(&pointer, &call),
+                false,
+            )),
+        );
+    }
 
     #[test]
     fn a_rewrite_source_is_null_only_for_a_null_pointer_source() {
@@ -4386,6 +4418,40 @@ mod tests {
             assert_eq!(right.export().unwrap(), other);
             assert!(!root.has_cached_native_argument());
             assert!(!result.root().unwrap().has_cached_native_argument());
+        }
+    }
+
+    #[test]
+    fn an_address_rewrite_keeps_a_reflexive_thin_comparison_as_written() {
+        let _session = VerificationSession::enter();
+        let from = Address::symbolic(Variable(982894));
+        let to = Address::symbolic(Variable(982895));
+        let owner = Address::symbolic(Variable(982896));
+        let pointer = |address: &Address| {
+            Pointer::new(address.clone(), ProgramType::Int32Pointer)
+                .with_provenance(owner.clone())
+                .with_bounds_owner(Some(owner.clone()))
+        };
+        let equality =
+            Proposition::condition_is(StoredConditionTerm::written_address_equal(&from, &to), true);
+        for truth in [false, true] {
+            let goal = Proposition::condition_is(
+                StoredConditionTerm::written_pointer_equal(&pointer(&from), &pointer(&to)),
+                truth,
+            );
+            let rewritten = rewrite_proposition_by_exact_equality(
+                &goal,
+                &equality,
+                std::slice::from_ref(&equality),
+            )
+            .unwrap();
+            assert_eq!(
+                rewritten,
+                Proposition::condition_is(
+                    StoredConditionTerm::written_address_equal(&to, &to),
+                    truth
+                )
+            );
         }
     }
 

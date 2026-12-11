@@ -34,8 +34,14 @@ case $2 in
         ;;
     string-data)
         source_file=json_object.c
-        source_options='{"projection": "dependency-closure", "functions": ["get_string_component_mutable"]}'
-        sidecars=(string-data-inline.click string-data-heap.click string-data-heap-payload.click)
+        source_options='{"projection": "dependency-closure", "functions": ["get_string_component"]}'
+        sidecars=(
+            string-data-inline.click
+            string-data-heap.click
+            string-data-heap-payload.click
+            string-data-const-inline-payload.click
+            string-data-const-heap-payload.click
+        )
         ;;
     *) echo "Unknown json-c proof: $2" >&2; exit 2 ;;
 esac

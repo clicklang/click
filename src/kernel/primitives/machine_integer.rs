@@ -30,6 +30,29 @@ impl WrittenMachineRead {
         pointer: Box<super::Address>,
         kind: super::LoadKind,
     ) -> Self {
+        Self::built(point, pointer, kind, false)
+    }
+
+    /// The read a retained descriptor exports as a compatibility leaf. Its
+    /// load is interned, since the word holds it, but is not marked as built
+    /// by a read site, so the export alone makes no read owned
+    /// ([`crate::kernel::KernelTerm::owned_integer_read`]).
+    #[cfg_attr(test, track_caller)]
+    pub(in crate::kernel) fn exported(
+        point: super::ProgramPoint,
+        pointer: Box<super::Address>,
+        kind: super::LoadKind,
+    ) -> Self {
+        Self::built(point, pointer, kind, true)
+    }
+
+    #[cfg_attr(test, track_caller)]
+    fn built(
+        point: super::ProgramPoint,
+        pointer: Box<super::Address>,
+        kind: super::LoadKind,
+        exported: bool,
+    ) -> Self {
         // A read named by a memory is named, as every read is, at the newest
         // point after which nothing on its path could have changed its bytes.
         let point = match point.read_version_id() {
@@ -48,8 +71,37 @@ impl WrittenMachineRead {
         // The term's identity is the load of the cell at the point's read
         // key, re-interned for every address a rewrite builds; the point
         // stays the producer's selection (`design/loads.md`, step 3a).
-        let (point, cell) = crate::kernel::read_operands(point, pointer);
+        let (point, cell) = if exported {
+            crate::kernel::exported_read_operands(point, pointer)
+        } else {
+            crate::kernel::read_operands(point, pointer)
+        };
         Self { point, cell, kind }
+    }
+
+    /// The read a typed descriptor names, at its own point and address, when
+    /// its producer already interned its load. A lookup: it creates no load.
+    ///
+    /// The load's key is identical by construction: `Address` is a
+    /// `repr(transparent)` wrapper of `SharedAddress`, and
+    /// [`super::SharedAddress::written`] reinterprets this same handle, so
+    /// [`super::Load::at`] hashes and compares exactly what it would for the
+    /// native address. Do not replace the view with
+    /// [`super::SharedAddress::export`]: that allocates, and for an inline
+    /// block re-interns the block. An inline block whose export re-interns
+    /// it names no read here; its read keeps its written slot.
+    pub(in crate::kernel) fn from_descriptor(
+        point: &super::ProgramPoint,
+        address: &super::SharedAddress,
+        kind: super::LoadKind,
+    ) -> Option<Self> {
+        if !address.export_keeps_handle() {
+            return None;
+        }
+        let address = address.written().ok()?;
+        let (point, cell) =
+            super::existing_read_operands(point.clone(), Box::new(address.clone()))?;
+        Some(Self { point, cell, kind })
     }
 
     pub(crate) fn from_word(value: OldMachineTerm) -> Result<Self, OldMachineTerm> {
@@ -67,6 +119,12 @@ impl WrittenMachineRead {
 
     pub(in crate::kernel) fn is_registered(&self) -> bool {
         self.cell.load().is_registered()
+    }
+
+    /// Whether this read's load is registered and a read site, not only the
+    /// compatibility-leaf export, built it.
+    pub(in crate::kernel) fn is_read_site(&self) -> bool {
+        self.cell.load().is_read_site()
     }
 
     pub(in crate::kernel) fn is_registered_at_format(&self, format: MachineIntegerType) -> bool {

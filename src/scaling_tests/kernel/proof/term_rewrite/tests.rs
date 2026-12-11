@@ -6,6 +6,50 @@ use super::*;
 use crate::kernel::binary_node;
 
 #[test]
+fn complete_word_cast_rewrite_uses_the_selected_cell_at_every_memory_size() {
+    let _session = VerificationSession::enter();
+    let cell = Address::symbolic(Variable(970_020));
+    let other_cell = Address::symbolic(Variable(970_021));
+    let null = Pointer::new(Address::null(), ProgramType::UInt64Pointer);
+    let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+    let mut work = Vec::new();
+    for size in [16, 64, 256] {
+        let mut memory = SymbolicMemory::new();
+        for index in 0..size {
+            memory = memory
+                .with_block(format!("unrelated-word-{index}"), 8)
+                .store(
+                    cell.clone(),
+                    crate::kernel::uint64(OldMachineTerm::uint64_constant(index)).unwrap(),
+                );
+        }
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let from = OldMachineTerm::read_named(point.clone(), cell.clone(), kind);
+        let to = OldMachineTerm::read_named(point.clone(), other_cell.clone(), kind);
+        let cast = Pointer::from_read_at(
+            Address::from_integer_address(from.clone()).unwrap(),
+            ProgramType::UInt64Pointer,
+            &point,
+            &cell,
+        );
+        let mut rewrite = TermRewrite::for_bits(&from, &to);
+        let ([rewritten, untouched_null], units) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                rewrite.rewrite_pointer_operands(cast.clone(), null.clone())
+            });
+        assert_eq!(
+            rewritten.address(),
+            &Address::from_integer_address(to.clone()).unwrap()
+        );
+        assert!(rewritten.same_provenance_as(&cast));
+        assert_eq!(untouched_null, null);
+        assert!(rewrite.replaced_anything());
+        work.push(units);
+    }
+    assert!(work[2] <= work[0] + 8, "{work:?}");
+}
+
+#[test]
 fn retained_contract_offset_rewrite_visits_shared_displacements_once() {
     let _session = VerificationSession::enter();
     let from = OldMachineTerm::var(Variable(970_008));

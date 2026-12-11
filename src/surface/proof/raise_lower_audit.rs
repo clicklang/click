@@ -1064,6 +1064,23 @@ void inspect(struct cell *slot, struct cell *replacement) {
     }
 
     #[test]
+    fn an_initialized_range_keeps_its_signed_bound_comparison() {
+        let records = round_trip_records(
+            "an_extern_allocator_states_a_bounded_64_bit_size_as_int32.md",
+            include_str!(
+                "../../../mdtests/an_extern_allocator_states_a_bounded_64_bit_size_as_int32.md"
+            ),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[2] == "forall/implies/MemoryReadDefined" && row[4] == "step"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_call_reads_through_a_forward_declared_record_pointer() {
         let records = round_trip_records(
             "forward_declared_record_pointer.md",
@@ -1119,6 +1136,26 @@ pass
                 "{original}: {lines:#?}"
             );
         }
+    }
+
+    #[test]
+    fn a_rewritten_word_through_a_loaded_address_keeps_its_version() {
+        let records = round_trip_records(
+            "a_parent_word_frames_across_a_child_store_in_a_loop.md",
+            include_str!("../../../mdtests/a_parent_word_frames_across_a_child_store_in_a_loop.md"),
+        );
+        let comparison = records.iter().find(|row| {
+            row[1] == "goal"
+                && row[2] == "condition:Compare(int64 ==)"
+                && row[4] == "rewrite"
+                && row[6].starts_with("gparent->rb_left->__rb_parent_color == ")
+        });
+        let comparison = comparison.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(comparison[0], "same", "{comparison:#?}");
+        assert!(
+            comparison[7].starts_with("exact(load<int64>(gparent->rb_left)) == "),
+            "{comparison:#?}"
+        );
     }
 
     /// An instance a tactic call made is named at the author's mark after
@@ -1637,6 +1674,41 @@ pass
         );
     }
 
+    /// A volatile read of an unchanged parameter returns the parameter's own
+    /// value. That value is minted at function entry, so it raises by the
+    /// parameter's name rather than by the read event that observed it.
+    #[test]
+    fn a_parameter_value_read_by_a_volatile_access_raises_by_its_parameter() {
+        let name = "volatile_read_event_results.md";
+        let fixture = crate::cli::parse_mdtest(
+            std::path::Path::new(name),
+            include_str!("../../../mdtests/volatile_read_event_results.md"),
+        )
+        .unwrap();
+        let sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>();
+        let lines = capture(|| {
+            let _ = crate::surface::verify_c_sources(
+                fixture.click_source.as_deref().unwrap(),
+                &sources,
+            );
+        });
+        let rows = lines
+            .iter()
+            .map(|line| line.trim_end_matches('\n').split('\t').collect::<Vec<_>>())
+            .filter(|fields| fields[6] == "value == value")
+            .collect::<Vec<_>>();
+        assert!(!rows.is_empty(), "{lines:#?}");
+        assert!(
+            rows.iter()
+                .all(|fields| fields[0] == "same" && fields[7] == "value == value"),
+            "{rows:#?}"
+        );
+    }
+
     /// A raised form that does not lower records the lowering error as its
     /// reason.
     #[test]
@@ -2052,6 +2124,93 @@ void caller(struct node* child, int32* slot) {
         round_trip_field(name, text, 6)
     }
 
+    #[test]
+    fn member_addresses_keep_the_load_or_binder_that_names_the_parent() {
+        for (name, source, member) in [
+            (
+                "branch_interface_keeps_model_pointer_names.md",
+                include_str!("../../../mdtests/branch_interface_keeps_model_pointer_names.md"),
+                "&(child->tag)",
+            ),
+            (
+                "model_pointer_alias_nonzero_field_load.md",
+                include_str!("../../../mdtests/model_pointer_alias_nonzero_field_load.md"),
+                "&(id->next)",
+            ),
+        ] {
+            let records = round_trip_records(name, source);
+            let equalities = records
+                .iter()
+                .filter(|row| row[2] == "condition:PointerEqual")
+                .collect::<Vec<_>>();
+            assert!(
+                equalities.iter().any(|row| row[7].contains(member)),
+                "{name}: {equalities:#?}"
+            );
+            assert!(
+                equalities.iter().all(|row| row[0] == "same"),
+                "{name}: {equalities:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_packed_parent_word_rewrite_can_read_another_cell() {
+        let c = "struct node { unsigned long word; };\n\
+                 void check(struct node *source, struct node *copy, struct node *parent) {}";
+        let proof = r#"
+verifying "packed.c";
+void check(struct node* source, struct node* copy, struct node* parent) {
+    views source->word;
+    views copy->word;
+    requires source == copy;
+    requires source->word == copy->word;
+    requires ((copy->word & ~3u64) as (struct node *)) == parent;
+    ensures ((source->word & ~3u64) as (struct node *)) == parent;
+} by {
+    step_until(function.exit);
+    rewrite(source->word, copy->word);
+    close();
+}
+"#;
+        crate::surface::verify_c_sources(proof, &[("packed.c", c)]).unwrap();
+    }
+
+    #[test]
+    fn a_loaded_member_address_raises_with_its_cast_layout() {
+        let source = r#"
+```c filename=loaded.c
+struct link { struct link *child; };
+struct sized { struct link link; int size; };
+void check(struct link *node, struct sized *other) { other->size = 1; }
+```
+
+```click
+verifying "loaded.c";
+void check(struct link* node, struct sized* other) {
+    views node->child;
+    views ((node->child as (uint8 *)) as (struct sized *))->size;
+    owns other->size;
+    requires node->child != 0;
+    requires other != 0;
+    requires &((node->child as (uint8 *)) as (struct sized *))->size != &other->size;
+    ensures other->size == 1;
+} by {
+    have &((node->child as (uint8 *)) as (struct sized *))->size != &other->size by close();
+    step_until(function.exit);
+    close();
+}
+```
+"#;
+        let records = round_trip_records("loaded_cast_member.md", source);
+        let comparison = records
+            .iter()
+            .find(|row| row[2] == "condition:PointerEqual" && row[6].contains("&other->size"))
+            .expect("the loaded member address was compared");
+        assert_eq!(comparison[0], "same", "{comparison:#?}");
+        assert!(comparison[7].contains("struct sized"), "{comparison:#?}");
+    }
+
     /// Each fact's outcome and the text it raised to.
     fn raised_round_trips(name: &str, text: &str) -> Vec<(String, String)> {
         round_trip_field(name, text, 7)
@@ -2139,6 +2298,12 @@ void caller(struct node* child, int32* slot) {
                 "c_pointer_distance_wide_index.md",
                 include_str!("../../../mdtests/c_pointer_distance_wide_index.md"),
             ),
+            (
+                "a_raised_size_t_pointer_difference_lowers_to_the_stored_value.md",
+                include_str!(
+                    "../../../mdtests/a_raised_size_t_pointer_difference_lowers_to_the_stored_value.md"
+                ),
+            ),
         ] {
             let records = round_trip_records(name, fixture);
             assert!(!records.is_empty(), "{name}");
@@ -2155,20 +2320,11 @@ void caller(struct node* child, int32* slot) {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/cpp_preserve_names_an_ambiguous_read.md");
         let target = crate::cli::load_target_inputs(&path, None).unwrap();
-        let line = target
-            .project
-            .entry_source()
-            .unwrap()
-            .lines()
-            .position(|line| line.starts_with("struct View resize("))
-            .unwrap()
-            + 1;
         let records = capture(|| {
-            crate::surface::verify_project_at(
+            crate::surface::verify_project_functions(
                 &target.project,
                 &target.inputs.program_inputs(),
-                line,
-                1,
+                ["resize".to_owned()],
             )
             .unwrap();
         });
@@ -2188,6 +2344,32 @@ void caller(struct node* child, int32* slot) {
             );
         }
         assert!(raised.iter().all(|row| row[0] == "same"), "{raised:#?}");
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    fn an_array_index_can_name_the_contract_result() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/label-build-flags/label.click");
+        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let records = capture(|| {
+            crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["label_copy".to_owned()],
+            )
+            .unwrap();
+        });
+        let writes = records
+            .iter()
+            .map(|row| row.split('\t').collect::<Vec<_>>())
+            .filter(|row| row[4] == "have" && row[6].contains("dst[n]"))
+            .collect::<Vec<_>>();
+        assert!(
+            writes.iter().any(|row| row[7].contains("dst + result")),
+            "{writes:#?}"
+        );
+        assert!(writes.iter().all(|row| row[0] == "same"), "{writes:#?}");
     }
 
     #[test]
@@ -2469,7 +2651,7 @@ pass
     }
 
     #[test]
-    fn a_signed_conditional_keeps_its_unsigned_neighbors_conversion() {
+    fn signed_wide_comparisons_keep_unsigned_operand_conversions() {
         let records = round_trip_records(
             "conditional_signedness_casts.md",
             include_str!("../../../mdtests/conditional_signedness_casts.md"),
@@ -2477,6 +2659,7 @@ pass
         for spelling in [
             "(if flag == true { x } else { 3i64 }) == (w as int64)",
             "(if flag == true { (w as int64) } else { 3i64 }) == (w as int64)",
+            "(w as int64) < y",
         ] {
             assert!(
                 records
@@ -2547,6 +2730,138 @@ pass
             .collect::<Vec<_>>();
         assert!(!returned.is_empty(), "{records:#?}");
         assert!(returned.iter().all(|row| row[0] == "same"), "{returned:#?}");
+    }
+
+    #[test]
+    fn a_signed_pointer_offset_converts_its_unsigned_operand_before_subtraction() {
+        let records = round_trip_records(
+            "promoted_pointer_offsets_expose_stable_bounds.md",
+            include_str!("../../../mdtests/promoted_pointer_offsets_expose_stable_bounds.md"),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[7].contains("0i64 - i as int64")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_rewritten_zero_index_keeps_the_parameter_address() {
+        let records = round_trip_records(
+            "unknown_pointer_formation_keeps_zero_offsets_one_past_and_full_aliases.md",
+            include_str!(
+                "../../../mdtests/unknown_pointer_formation_keeps_zero_offsets_one_past_and_full_aliases.md"
+            ),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[2] == "condition:AddressEqual" && row[4] == "rewrite"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_footprint_separation_does_not_rewrite_only_its_range_carrier() {
+        let records = round_trip_records(
+            "a_store_inside_the_copy_does_not_keep_copied_bytes.md",
+            include_str!("../../../mdtests/a_store_inside_the_copy_does_not_keep_copied_bytes.md"),
+        );
+        assert!(records.iter().any(|row| row[2] == "ResourceSeparate"));
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_logical_result_keeps_its_identity_beside_a_c_parameter() {
+        let records = round_trip_records(
+            "array_index_return_beside_program_result.md",
+            r#"
+```c filename=choose_index.c
+unsigned long choose(void);
+unsigned long choose_index(char *dst, unsigned long result) {
+    unsigned long i = choose();
+    dst[i] = 0;
+    return i;
+}
+```
+```click
+verifying "choose_index.c";
+extern uint64 choose() {
+    ensures result < 32u64;
+}
+uint64 choose_index(char *dst, uint64 result) {
+    owns dst[0u64..32u64];
+    ensures dst[result] == '\0';
+} by {
+    step_until(function.exit);
+    have dst[result] == '\0' by { close(); }
+    close();
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|row| row[7].contains("dst + result")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_guarded_read_names_its_typed_null_return_value() {
+        let records = round_trip_records(
+            "an_omitted_proof_folds_the_resource_its_contract_produces.md",
+            include_str!(
+                "../../../mdtests/an_omitted_proof_folds_the_resource_its_contract_produces.md"
+            ),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[7].contains("load<int32>(at(function.exit, result))")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_rewritten_predicate_argument_keeps_its_declared_signedness() {
+        let records = round_trip_records(
+            "c_named_contract_refinement_unfolds_old_current_predicate.md",
+            include_str!(
+                "../../../mdtests/c_named_contract_refinement_unfolds_old_current_predicate.md"
+            ),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[2] == "predicate" && row[4] == "rewrite"),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn an_address_comparison_keeps_the_stride_of_a_member_array() {
+        let records = round_trip_records(
+            "a_loop_walking_a_member_array_stays_in_it.md",
+            include_str!("../../../mdtests/a_loop_walking_a_member_array_stays_in_it.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[2] == "condition:AddressEqual"
+                    && row[6].contains("loop(0).head")
+                    && row[7].contains("r->arr[0]")
+            }),
+            "{records:#?}"
+        );
     }
 
     #[test]
@@ -3072,6 +3387,19 @@ char *data(struct base *p) {
     }
 
     #[test]
+    fn a_displaced_inline_payload_uses_allocation_bounds_before_the_offset() {
+        let records = round_trip_records(
+            "inline_member_allocation_byte_view.md",
+            include_str!("../../../mdtests/inline_member_allocation_byte_view.md"),
+        );
+        let loadable = records
+            .iter()
+            .find(|row| row[1] == "fact" && row[2] == "MemoryLoadable")
+            .unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(loadable[0], "same", "{loadable:#?}");
+    }
+
+    #[test]
     fn a_byte_copy_round_trips_with_its_allocation_views() {
         let records = round_trip_records(
             "a_byte_view_holding_supplies_a_read_its_reader_has_bounds_for.md",
@@ -3092,6 +3420,105 @@ char *data(struct base *p) {
             claims.iter().all(|fields| fields[0] == "same"),
             "{claims:#?}"
         );
+    }
+
+    #[test]
+    fn a_copied_byte_range_keeps_its_destination_displacement() {
+        let records = round_trip_records(
+            "memcpy_preserves_initialization_in_copied_and_untouched_bytes.md",
+            include_str!(
+                "../../../mdtests/memcpy_preserves_initialization_in_copied_and_untouched_bytes.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same" && row[2] == "forall/implies/condition:Compare(uint8 ==)"
+            }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
+    fn a_copy_from_a_scalar_member_keeps_the_members_byte_view() {
+        let records = round_trip_records(
+            "memcpy_typed_scalar_arguments.md",
+            include_str!("../../../mdtests/memcpy_typed_scalar_arguments.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same" && row[2] == "predicate" && row[7].contains("source")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_copied_byte_range_in_an_allocation_keeps_its_byte_view() {
+        let records = round_trip_records(
+            "byte_representation_integer_bytes_as_pointer_refused.md",
+            include_str!(
+                "../../../mdtests/byte_representation_integer_bytes_as_pointer_refused.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[2] == "predicate"
+                    && row[6].starts_with("click::bytes::equal(")
+            }),
+            "{records:#?}"
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same" && row[2] == "forall/implies/condition:Compare(uint8 ==)"
+            }),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
+    fn restoring_child_pointers_keeps_their_local_names_and_cell_versions() {
+        let records = round_trip_records(
+            "loop_break_exit_refold_join.md",
+            include_str!("../../../mdtests/loop_break_exit_refold_join.md"),
+        );
+        for original in ["l == root->left", "r == root->right"] {
+            assert!(
+                records.iter().any(|row| {
+                    row[0] == "same" && row[6] == original && row[7].contains("load<")
+                }),
+                "{original}: {records:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_indexed_field_keeps_its_signed_byte_displacement() {
+        let records = round_trip_records(
+            "a_callee_owning_a_size_t_struct_range_reads_and_writes_its_fields.md",
+            include_str!(
+                "../../../mdtests/a_callee_owning_a_size_t_struct_range_reads_and_writes_its_fields.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| row[7].contains("byte_offset(")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn an_array_index_keeps_the_name_of_a_c_parameter_called_result() {
+        let records = round_trip_records(
+            "result_parameter_array_indices_certify.md",
+            include_str!("../../../mdtests/result_parameter_array_indices_certify.md"),
+        );
+        assert!(
+            records.iter().any(|row| row[7].contains("program::result")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]
@@ -4503,6 +4930,65 @@ int32 keep(int32* p) {
         );
     }
 
+    #[test]
+    fn separate_pointer_additions_round_trip_without_combining_indices() {
+        let rows = round_trip_records(
+            "byte_pointer_association_theorem.md",
+            include_str!("../../../mdtests/byte_pointer_association_theorem.md"),
+        );
+        let comparisons = rows
+            .iter()
+            .filter(|row| row[2] == "condition:AddressEqual")
+            .collect::<Vec<_>>();
+        assert!(
+            comparisons
+                .iter()
+                .any(|row| row[7].contains("((base + index) + 4)")
+                    && row[7].contains("(base + (index + 4))")),
+            "{comparisons:#?}"
+        );
+        assert!(
+            comparisons.iter().all(|row| row[0] == "same"),
+            "{comparisons:#?}"
+        );
+    }
+
+    #[test]
+    fn a_member_array_step_round_trips_after_its_index() {
+        let records = round_trip_records(
+            "a_loop_walking_a_member_array_stays_in_it.md",
+            include_str!("../../../mdtests/a_loop_walking_a_member_array_stays_in_it.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same"
+                    && row[2] == "condition:AddressEqual"
+                    && row[7].contains("&(r->arr[0]) + at(loop(0).head, i) + 1")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn a_loaded_pointer_keeps_its_unsigned_index_read() {
+        let rows = round_trip_records(
+            "a_field_pointer_plus_offset_indexes_as_a_pointer.md",
+            include_str!("../../../mdtests/a_field_pointer_plus_offset_indexes_as_a_pointer.md"),
+        );
+        let comparisons = rows
+            .iter()
+            .filter(|row| row[2] == "or/condition:Compare(uint64 >=)")
+            .collect::<Vec<_>>();
+        assert!(!comparisons.is_empty(), "{rows:#?}");
+        assert!(
+            comparisons
+                .iter()
+                .all(|row| row[0] == "same" && row[7].contains("b->content + b->offset")),
+            "{comparisons:#?}"
+        );
+    }
+
     /// A C++ class template's member sits at its layout's symbolic offset,
     /// `this + offsetof(L, second)`, which has no number. It raises as the
     /// member, `this->second`, which the parser lowers back to that offset.
@@ -4652,6 +5138,21 @@ int32 fill(int32* p) {
         let fact = fact.unwrap_or_else(|| panic!("{records:#?}"));
         assert_eq!(fact[0], "same", "{fact:#?}");
         assert_eq!(fact[7], "first_is_seven(p)", "{fact:#?}");
+    }
+
+    #[test]
+    fn a_pure_function_array_argument_raises_through_its_current_version() {
+        let records = round_trip_records(
+            "bubble_sort3_loop_permutation.md",
+            include_str!("../../../mdtests/bubble_sort3_loop_permutation.md"),
+        );
+        assert!(
+            records
+                .iter()
+                .any(|row| row[7].contains("permutation::count")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]
@@ -5396,6 +5897,28 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         }
     }
 
+    #[test]
+    fn a_signed_conditional_equality_round_trips_at_its_comparison_type() {
+        let records = round_trip_records(
+            "a_wrong_scalar_if_over_a_by_value_record_field_is_refused_at_its_claim.md",
+            include_str!(
+                "../../../mdtests/a_wrong_scalar_if_over_a_by_value_record_field_is_refused_at_its_claim.md"
+            ),
+        );
+        let comparisons = records
+            .iter()
+            .filter(|row| {
+                row[2] == "condition:Compare(int32 ==)"
+                    && row[6].starts_with("old(p.flag) as int32 == (if ")
+            })
+            .collect::<Vec<_>>();
+        assert!(!comparisons.is_empty(), "{records:#?}");
+        assert!(
+            comparisons.iter().all(|row| row[0] == "same"),
+            "{comparisons:#?}"
+        );
+    }
+
     /// A read in a 64-bit equality raises as the read as written, not as a
     /// typed word read at the equality's signedness (`load<int64>(..)`),
     /// which lowers to a different read: `left()`'s result equals the
@@ -5812,6 +6335,20 @@ pass
             rows.iter()
                 .all(|(outcome, raised)| *outcome == "same" && raised.contains("old(")),
             "{rows:#?}"
+        );
+    }
+
+    #[test]
+    fn a_returned_copy_names_the_by_value_input_field() {
+        let records = round_trip_records(
+            "struct_union_by_value_copy.md",
+            include_str!("../../../mdtests/struct_union_by_value_copy.md"),
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[0] == "same" && row[6].contains("old(value.tag)") && row[7].contains("old(")
+            }),
+            "{records:#?}"
         );
     }
 

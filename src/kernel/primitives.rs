@@ -232,7 +232,9 @@ pub use load::{Load, LoadCell, ReadPoint};
 pub(crate) use load::{
     LoadInternerState, capture_load_interner, clear_load_interner, restore_load_interner,
 };
-pub(crate) use load::{pointer_word_read, read_operands};
+pub(crate) use load::{
+    existing_read_operands, exported_read_operands, pointer_word_read, read_operands,
+};
 pub(crate) mod program_point;
 pub use program_point::ProgramPoint;
 mod statement_clone;
@@ -366,7 +368,9 @@ pub(crate) use memory_state::RecordedInteger;
 pub(crate) use memory_state::StepResults;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::placing_kept_range;
-pub(crate) use memory_state::{held_read_fingerprint, held_term_fingerprint};
+pub(crate) use memory_state::{
+    held_read_fingerprint, held_term_fingerprint, held_term_read_identity,
+};
 mod statement_sequence;
 pub(in crate::kernel) use memory_state::CallKeptOwnership;
 pub use memory_state::CallKeptRanges;
@@ -4219,28 +4223,37 @@ pub enum ProgramExpression {
     },
 }
 
-/// Optional source origin attached to a typed load. Two expressions that
+/// Optional source origin attached to a typed place. Two expressions that
 /// differ only in this metadata remain equal in kernel collections and caches.
-#[derive(Clone, Debug)]
-pub struct ExpressionLoadSource(Option<Arc<LoadSourceId>>);
+#[derive(Clone, Debug, Default)]
+pub struct ExpressionLoadSource {
+    load: Option<Arc<LoadSourceId>>,
+    pub(crate) member_cast: Option<Arc<MemberCastSpelling>>,
+}
+
+/// The record layout selected by a written member base cast through bytes.
+/// This supplies a field name to raising and proves no access authority.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct MemberCastSpelling {
+    pub(crate) tag: Arc<str>,
+    pub(crate) size: Option<u32>,
+    pub(crate) character_view: ProgramType,
+}
 
 impl ExpressionLoadSource {
     pub(crate) fn none() -> Self {
-        Self(None)
+        Self::default()
     }
 
     pub(crate) fn new(source: LoadSourceId) -> Self {
-        Self(Some(Arc::new(source)))
+        Self {
+            load: Some(Arc::new(source)),
+            member_cast: None,
+        }
     }
 
     pub(crate) fn as_ref(&self) -> Option<&LoadSourceId> {
-        self.0.as_deref()
-    }
-}
-
-impl Default for ExpressionLoadSource {
-    fn default() -> Self {
-        Self::none()
+        self.load.as_deref()
     }
 }
 
@@ -10304,7 +10317,7 @@ impl AllocationSize {
             AllocationSizeKind::UInt64 => T::UInt64,
         };
         let root = if let Some((_, read)) = self.bytes.exact_written_read() {
-            KernelTerm::from_owned_machine_read(source, read.clone())
+            KernelTerm::from_owned_machine_read(source, read.into_owned())
         } else {
             KernelTerm::written_machine_operand_view(source, self.byte_operand())
         };

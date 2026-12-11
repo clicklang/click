@@ -3942,10 +3942,6 @@ fn surface_parameter_binding(binding: &crate::kernel::BindingName) -> crate::ker
     }
 }
 
-/// How many recorded points whose memory held a value's fingerprint the
-/// raiser tries.
-const CELL_POINTS_OFFERED: usize = 4;
-
 /// How many recorded points holding a pointer's block the raiser tries.
 const POINTER_POINTS_OFFERED: usize = 4;
 
@@ -4204,13 +4200,19 @@ struct RecordedStates {
     /// finds the locals it changed.
     last_locals: Option<crate::kernel::LocalEnvironment>,
     /// The recorded points at which a memory cell came to hold each integer
-    /// value, keyed by the value's held-term fingerprint and then newest
-    /// first (by the count of entries made before, subtracted from the
-    /// largest count): a value no nearer state names is spelled in such a
-    /// point's state, as the field or element it is there. Filled from the
-    /// cells each insert's memory changed; whether the point's state spells
-    /// the value is the reader's check.
-    cell_points: crate::persistent::PersistentMap<(u64, usize), ProgramPointSelector>,
+    /// value, keyed by the value's held-term fingerprint, then its read
+    /// identity when it is a read (the fingerprint keys every read alike;
+    /// the kernel's `held_read_key_hash`), then newest first (by the
+    /// count of entries made before, subtracted from the largest count): a
+    /// value no nearer state names is spelled in such a point's state, as
+    /// the field or element it is there. Filled from the cells each
+    /// insert's memory changed, with the cell that held it, in ascending
+    /// address order; whether the point's state spells the value is the
+    /// reader's check.
+    cell_points: crate::persistent::PersistentMap<
+        (u64, Option<u64>, usize),
+        (ProgramPointSelector, crate::kernel::Address),
+    >,
     /// The memory of the state inserted last, against which the next insert
     /// finds the cells it changed.
     last_memory: Option<crate::kernel::SymbolicMemory>,
@@ -6699,14 +6701,16 @@ impl RecordedStates {
             }
         }
         self.last_locals = Some(state.locals().clone());
-        for fingerprint in state
+        for (fingerprint, read, cell) in state
             .memory()
-            .changed_cell_integer_fingerprints(self.last_memory.as_ref())
+            .changed_cell_integer_holdings(self.last_memory.as_ref())
         {
             crate::instrumentation::record_deterministic_work(1);
             let newest_first = usize::MAX - self.cell_points.len();
-            self.cell_points
-                .insert((fingerprint, newest_first), selector.clone());
+            self.cell_points.insert(
+                (fingerprint, read, newest_first),
+                (selector.clone(), cell.clone()),
+            );
         }
         self.last_memory = Some(state.memory().clone());
     }
@@ -6851,34 +6855,31 @@ impl RecordedStates {
         .take(POINTER_POINTS_OFFERED)
     }
 
-    /// The recorded points at which a memory cell held an integer term of
-    /// `term`'s fingerprint, newest first, with their states: at most
-    /// [`CELL_POINTS_OFFERED`]. The caller spells the term in each state.
-    fn points_holding_cell_integer(
+    /// The newest recorded point at which a memory cell held an integer term
+    /// of `term`'s fingerprint and, for a read, its read identity, with
+    /// that cell and the point's state: one
+    /// keyed lookup, the first entry of the fingerprint's bucket (keys run
+    /// newest first).
+    fn newest_point_holding_cell_integer(
         &self,
         term: &crate::kernel::OldMachineTerm,
-    ) -> impl Iterator<Item = (&ProgramPointSelector, &ExecutionState)> {
+    ) -> Option<(
+        &ProgramPointSelector,
+        &crate::kernel::Address,
+        &ExecutionState,
+    )> {
         let fingerprint = crate::kernel::held_term_fingerprint(term);
-        let mut key = (fingerprint, 0);
-        let mut first = true;
-        std::iter::from_fn(move || {
-            let found = if std::mem::take(&mut first) {
-                self.cell_points
-                    .get_key_value(&key)
-                    .or_else(|| self.cell_points.get_greater_than(&key))
-            } else {
-                self.cell_points.get_greater_than(&key)
-            };
-            let (found_key, selector) = found?;
-            if found_key.0 != fingerprint {
-                return None;
-            }
-            key = *found_key;
-            crate::instrumentation::record_deterministic_work(1);
-            Some(selector)
-        })
-        .filter_map(|selector| Some((selector, self.get_exact(selector)?)))
-        .take(CELL_POINTS_OFFERED)
+        let read = crate::kernel::held_term_read_identity(term);
+        let key = (fingerprint, read, 0);
+        let (found_key, (selector, cell)) = self
+            .cell_points
+            .get_key_value(&key)
+            .or_else(|| self.cell_points.get_greater_than(&key))?;
+        if (found_key.0, found_key.1) != (fingerprint, read) {
+            return None;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        Some((selector, cell, self.get_exact(selector)?))
     }
 
     fn contains_key<K: RecordedStateKey + ?Sized>(&self, key: &K) -> bool {

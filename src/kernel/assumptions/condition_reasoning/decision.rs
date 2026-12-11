@@ -742,13 +742,21 @@ impl PureFactContext {
         }
         // The remaining rules still need native operands. Read them only
         // after the retained rules have had a chance to decide the predicate.
-        let written = operands.map(MachineOperandView::written_predicate_operand);
-        let [left, right] = written.each_ref().map(|operand| operand.as_ref());
-        if let Some(value) =
-            self.known_machine_comparison_value(view, format, relation, [left, right])
-        {
+        let held = operands.map(held_predicate_operand);
+        if let Some(value) = self.known_machine_comparison_value(
+            view,
+            format,
+            relation,
+            predicate_operand_views(operands, &held),
+        ) {
             return Some(value);
         }
+        let written = std::array::from_fn::<_, 2, _>(|index| {
+            held[index]
+                .clone()
+                .unwrap_or_else(|| operands[index].written_predicate_operand())
+        });
+        let [left, right] = written.each_ref().map(|operand| operand.as_ref());
         if let Some(value) = self.decide_exact_signed_constant_order(view) {
             return Some(value);
         }
@@ -758,9 +766,9 @@ impl PureFactContext {
         if relation == CompareRelation::Equal {
             match format {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                    if let Some(value) =
-                        self.decide_byte_equality_from_constant_class([left, right])
-                    {
+                    if let Some(value) = self.decide_byte_equality_from_constant_class(
+                        predicate_operand_views(operands, &held),
+                    ) {
                         return Some(value);
                     }
                     if self.int32_values_known_equal(left, right)
@@ -1379,22 +1387,24 @@ impl PureFactContext {
     /// is one memoized class lookup, not a walk over the facts.
     fn decide_byte_equality_from_constant_class(
         &self,
-        [left, right]: [&OldMachineTerm; 2],
+        [left, right]: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        let (term, constant) = match (
-            signed_bitvector_constant(left),
-            signed_bitvector_constant(right),
-        ) {
+        let signed = |operand: MachineOperandView<'_>| {
+            operand
+                .word32_constant()
+                .map(|value| i64::from(value as i32))
+        };
+        let (term, constant) = match (signed(left), signed(right)) {
             (None, Some(constant)) => (left, constant),
             (Some(constant), None) => (right, constant),
             _ => return None,
         };
         let byte = term.signed_byte_operand().unwrap_or(term);
-        let read = crate::kernel::eval::viewed_as_written_read(byte)?;
+        let read = crate::kernel::eval::written_read_operand(byte)?;
         if read.borrowed_identity().1 != LoadKind::UInt8 {
             return None;
         }
-        self.signed_constant_after_equality_normalization(term)
+        self.signed_constant_after_equality_normalization_view(term)
             .map(|known| known == constant)
     }
 
@@ -1525,12 +1535,12 @@ impl PureFactContext {
                         self.known_machine_comparison_graph_value(view, format, relation, operands)
                     });
             }
-            let written = operands.map(MachineOperandView::written_predicate_operand);
+            let held = operands.map(held_predicate_operand);
             return self.known_machine_comparison_value(
                 view,
                 format,
                 relation,
-                written.each_ref().map(|operand| operand.as_ref()),
+                predicate_operand_views(operands, &held),
             );
         }
         // Float predicates have exact fact keys. Neither the machine observation
@@ -1570,22 +1580,10 @@ impl PureFactContext {
         view: BooleanOperandView<'_>,
         format: MachineIntegerType,
         relation: CompareRelation,
-        operands: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        self.exact_machine_comparison_value(
-            view,
-            format,
-            relation,
-            operands.map(MachineOperandView::Old),
-        )
-        .or_else(|| {
-            self.known_machine_comparison_graph_value(
-                view,
-                format,
-                relation,
-                operands.map(MachineOperandView::Old),
-            )
-        })
+        self.exact_machine_comparison_value(view, format, relation, operands)
+            .or_else(|| self.known_machine_comparison_graph_value(view, format, relation, operands))
     }
 
     fn known_machine_comparison_graph_value(
@@ -2944,6 +2942,25 @@ impl PureFactContext {
             });
         }
         result
+    }
+
+    /// The memoized normalization for a written operand; a typed operand
+    /// resolves through the same class lookup.
+    fn signed_constant_after_equality_normalization_view(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> Option<i64> {
+        match term {
+            MachineOperandView::Old(term) => {
+                self.signed_constant_after_equality_normalization(term)
+            }
+            MachineOperandView::Shared(_) => {
+                match self.constant_class_resolution_view(term, &mut BTreeSet::new()) {
+                    SignedConstantResolution::Known(value) => Some(value),
+                    SignedConstantResolution::Unknown | SignedConstantResolution::Ambiguous => None,
+                }
+            }
+        }
     }
 
     fn signed_constant_after_equality_normalization_unmemoized(
@@ -5197,6 +5214,218 @@ mod recovered_word_cast_tests {
         use super::*;
         include!(
             "../../../scaling_tests/kernel/assumptions/condition_reasoning/decision/recovered_word_cast_tests.rs"
+        );
+    }
+}
+
+/// The written word of a predicate operand, except for a typed promotion
+/// root, which comparison lookups read as itself.
+fn held_predicate_operand(
+    operand: MachineOperandView<'_>,
+) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
+    match operand {
+        MachineOperandView::Shared(root)
+            if crate::kernel::machine_integer::comparison::is_promotion_atom(root) =>
+        {
+            None
+        }
+        _ => Some(operand.written_predicate_operand()),
+    }
+}
+
+fn predicate_operand_views<'a>(
+    operands: [MachineOperandView<'a>; 2],
+    held: &'a [Option<std::borrow::Cow<'a, OldMachineTerm>>; 2],
+) -> [MachineOperandView<'a>; 2] {
+    std::array::from_fn(|index| {
+        held[index]
+            .as_deref()
+            .map_or(operands[index], MachineOperandView::Old)
+    })
+}
+
+#[cfg(test)]
+mod promotion_lookup_tests {
+    use super::*;
+    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineOperandView as V};
+
+    /// A typed promotion root decides every retained comparison lookup as its
+    /// written cast word does, recording the same premises, without export.
+    #[test]
+    fn a_typed_promotion_decides_retained_lookups_as_its_written_word() {
+        use MachineIntegerType as Ty;
+        let _session = crate::kernel::VerificationSession::enter();
+        let relations = [
+            CompareRelation::LessThan,
+            CompareRelation::LessEqual,
+            CompareRelation::Equal,
+            CompareRelation::GreaterThan,
+            CompareRelation::GreaterEqual,
+        ];
+        let mut decided = 0;
+        for (index, (source, destination)) in [
+            (Ty::Int32, Ty::UInt32),
+            (Ty::UInt32, Ty::Int32),
+            (Ty::Int8, Ty::Int32),
+            (Ty::UInt16, Ty::UInt32),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let variable = Variable(1_042_000 + index as u64);
+            let root = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                source,
+                destination,
+                KernelTerm::variable(KernelType::Program(source.program_type()), variable),
+            );
+            let word = V::Shared(&root).written_predicate_operand().into_owned();
+            let condition = |relation, term: V<'_>, bound: u32| {
+                condition_for_operand_views(
+                    destination,
+                    relation,
+                    [term, V::Old(&OldMachineTerm::constant(bound))],
+                )
+            };
+            for fact_relation in relations {
+                for truth in [true, false] {
+                    let context = PureFactContext::new()
+                        .assume_condition_field(condition(fact_relation, V::Old(&word), 7), truth);
+                    for relation in relations {
+                        for bound in [7, 8] {
+                            let native = condition(relation, V::Old(&word), bound);
+                            let constant = OldMachineTerm::constant(bound);
+                            let lookup = |operand| {
+                                collect_consulted_premises(|| {
+                                    capture_implicit_consulted_premises(|| {
+                                        context.known_machine_comparison_value(
+                                            native.producer_view(),
+                                            destination,
+                                            relation,
+                                            [operand, V::Old(&constant)],
+                                        )
+                                    })
+                                })
+                            };
+                            let expected = lookup(V::Old(&word));
+                            let exports = KernelTermExport::machine_export_count();
+                            let typed = lookup(V::Shared(&root));
+                            assert_eq!(
+                                KernelTermExport::machine_export_count(),
+                                exports,
+                                "{source:?} to {destination:?} {relation:?} {bound}"
+                            );
+                            assert_eq!(
+                                typed, expected,
+                                "{source:?} to {destination:?}: {fact_relation:?} is {truth}, \
+                                 query {relation:?} {bound}"
+                            );
+                            decided += usize::from(expected.0.is_some());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(decided > 0);
+    }
+}
+
+#[cfg(test)]
+mod byte_equality_view_tests {
+    use super::*;
+    use crate::kernel::{
+        Address, KernelTerm, KernelTermExport, KernelTermImport, KernelType, LoadKind,
+        MachineOperandView as V, ProgramType, StoredConditionTerm, SymbolicMemory,
+    };
+
+    /// A typed byte, plain or `int8`-cast, read or load variable, decides an
+    /// `int32` byte equality from its constant class as its written word
+    /// does, recording the same premises, without export. The facts are
+    /// `int32` equalities of the byte's load variable, which settle its class.
+    #[test]
+    fn a_typed_byte_read_decides_byte_equality_as_its_written_word() {
+        use MachineIntegerType as Ty;
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let read = OldMachineTerm::memory_read(
+            memory,
+            Address::symbolic(Variable(1_043_000)),
+            LoadKind::UInt8,
+        );
+        let (name, _) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
+        let format = Ty::Int32;
+        let queries = [7u32, 8, 200, (-56i32) as u32];
+        let mut decided = Vec::new();
+        for byte in [read, OldMachineTerm::var(name)] {
+            let typed_byte = match &byte {
+                OldMachineTerm::RetainedVariable(var) => {
+                    KernelTerm::variable(KernelType::Program(ProgramType::UInt8), *var.variable())
+                }
+                read => KernelTermImport::default().machine(Ty::UInt8, read),
+            };
+            let signed = OldMachineTerm::signed_byte(byte.clone());
+            let typed_signed = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                Ty::UInt8,
+                Ty::Int8,
+                typed_byte.clone(),
+            );
+            let words = [(byte, typed_byte), (signed, typed_signed)];
+            for fact_value in queries {
+                for truth in [true, false] {
+                    {
+                        let fact = StoredConditionTerm::machine_compare(
+                            format,
+                            CompareRelation::Equal,
+                            OldMachineTerm::var(name),
+                            OldMachineTerm::constant(fact_value),
+                        );
+                        let context = PureFactContext::new().assume_condition_field(fact, truth);
+                        for (index, (word, root)) in words.iter().enumerate() {
+                            let root = root.with_machine_observation_type(format);
+                            let mut count = 0;
+                            for value in queries {
+                                let constant = OldMachineTerm::constant(value);
+                                let typed_constant =
+                                    KernelTermImport::default().machine(format, &constant);
+                                let decide = |operands: [V<'_>; 2]| {
+                                    collect_consulted_premises(|| {
+                                        capture_implicit_consulted_premises(|| {
+                                            context
+                                                .decide_byte_equality_from_constant_class(operands)
+                                        })
+                                    })
+                                };
+                                let expected = decide([V::Old(word), V::Old(&constant)]);
+                                let exports = KernelTermExport::machine_export_count();
+                                for typed in [
+                                    [V::Shared(&root), V::Old(&constant)],
+                                    [V::Old(&constant), V::Shared(&root)],
+                                    [V::Shared(&root), V::Shared(&typed_constant)],
+                                ] {
+                                    assert_eq!(
+                                        decide(typed),
+                                        expected,
+                                        "word {word:?}: fact == {fact_value} is {truth}, \
+                                         query {value}"
+                                    );
+                                }
+                                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                                count += usize::from(expected.0.is_some());
+                            }
+                            decided.push((index, count));
+                        }
+                    }
+                }
+            }
+        }
+        // The unsigned byte decides; its `int8` cast agrees in both forms.
+        assert!(
+            decided
+                .iter()
+                .any(|&(index, count)| index == 0 && count > 0),
+            "{decided:?}"
         );
     }
 }

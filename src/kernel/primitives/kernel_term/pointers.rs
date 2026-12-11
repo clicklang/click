@@ -37,6 +37,7 @@ impl KernelSubobjectBounds {
 pub(crate) struct KernelPointerQualifiers {
     pub(crate) object_class: Option<crate::kernel::effective_type::CAccessClass>,
     pub(crate) object_type_evidence: Option<ObjectTypeEvidence>,
+    pub(crate) member_cast: Option<Arc<MemberCastSpelling>>,
 }
 /// A pointer's array object; [`ArrayObject`] is its written view.
 #[derive(Clone, Debug)]
@@ -271,7 +272,14 @@ impl SharedPointer {
             }
             _ => false,
         };
-        a.object_class == b.object_class && evidence_matches
+        a.object_class == b.object_class && evidence_matches && a.member_cast == b.member_cast
+    }
+
+    pub(in crate::kernel) fn with_member_cast(&self, source: &Arc<MemberCastSpelling>) -> Self {
+        let mut value = self.node().clone();
+        let qualifiers = Arc::make_mut(value.qualifiers.get_or_insert_with(Default::default));
+        qualifiers.member_cast = Some(source.clone());
+        Self::new(value)
     }
     /// A wide pointer's element count (`s.len()`), read from the value
     /// itself: no fact, state or class is consulted. `None` when thin.

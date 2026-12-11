@@ -565,6 +565,10 @@ impl Pointer {
         Arc::make_mut(value.qualifiers.get_or_insert_with(Default::default))
     }
 
+    pub(in crate::kernel) fn with_member_cast(self, source: &Arc<MemberCastSpelling>) -> Self {
+        Self(self.0.with_member_cast(source))
+    }
+
     /// An unchanged array object keeps this handle; so do the address and
     /// provenance setters below. A setter that changes nothing yields the
     /// same term, not a content-equal copy.
