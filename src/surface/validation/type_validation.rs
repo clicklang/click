@@ -3463,6 +3463,7 @@ fn validate_pure_theorem_tactics(
                 validate_pure_theorem_proof(theorem_name, &proof_have.proof)?;
             }
             ProofTactic::Branch(_)
+            | ProofTactic::SwitchBranch(_)
             | ProofTactic::CallOutcomes(_)
             | ProofTactic::Loop(_)
             | ProofTactic::Open(_)
@@ -3528,7 +3529,7 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::If(_) => "if",
         ProofTactic::Cases(_) => "cases",
         ProofTactic::Both(_) | ProofTactic::All(_) => "all",
-        ProofTactic::Branch(_) => "branch",
+        ProofTactic::Branch(_) | ProofTactic::SwitchBranch(_) => "branch",
         ProofTactic::Finish => "finish",
         ProofTactic::CallOutcomes(_) => "outcomes",
         ProofTactic::Loop(_) => "loop",

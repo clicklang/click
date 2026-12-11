@@ -1119,6 +1119,7 @@ pub(in crate::surface::proof) fn internal_proof_first_index(
         | InternalProofNode::If { index, .. }
         | InternalProofNode::Cases { index, .. }
         | InternalProofNode::Branch { index, .. }
+        | InternalProofNode::SwitchBranch { index, .. }
         | InternalProofNode::CallOutcomes { index, .. } => Some(*index),
     }
 }
@@ -1156,7 +1157,8 @@ fn check_execution_region_depth(mut node: &InternalProofNode, depth: usize) -> R
     loop {
         node = match node {
             InternalProofNode::Done => return Ok(()),
-            InternalProofNode::Linear { continuation, .. } => continuation,
+            InternalProofNode::Linear { continuation, .. }
+            | InternalProofNode::SwitchBranch { continuation, .. } => continuation,
             InternalProofNode::Open {
                 body, continuation, ..
             } => {
@@ -1259,6 +1261,15 @@ fn note_dropped_execution_region(
                     }
                     pending.push(continuation);
                 }
+                InternalProofNode::SwitchBranch {
+                    source_index,
+                    branch,
+                    continuation,
+                    ..
+                } => {
+                    mark(*source_index, switch_branch_width(branch));
+                    pending.push(continuation);
+                }
                 InternalProofNode::Match {
                     source_index,
                     arms,
@@ -1343,6 +1354,20 @@ fn checked_execution_region_contains_source_at(
     loop {
         node = match node {
             InternalProofNode::Done => return false,
+            InternalProofNode::SwitchBranch {
+                source_index: own,
+                branch,
+                continuation,
+                ..
+            } => {
+                if source_index
+                    .checked_sub(*own)
+                    .is_some_and(|offset| offset < switch_branch_width(branch))
+                {
+                    return true;
+                }
+                continuation
+            }
             InternalProofNode::Match {
                 source_index: own,
                 arms,
@@ -1772,7 +1797,9 @@ fn deferred_region_with_bindings(
                 )?);
                 continuation
             }
-            InternalProofNode::Branch { .. } => return Err(Decline::Shape),
+            InternalProofNode::Branch { .. } | InternalProofNode::SwitchBranch { .. } => {
+                return Err(Decline::Shape);
+            }
         };
     }
 }
@@ -2428,30 +2455,48 @@ fn try_advance_refuted_case_split<'a>(
     depth: usize,
 ) -> Driven<Option<Proof<'a>>> {
     for (index, arm) in branches.iter().enumerate() {
-        let Some((bridge, last)) = refuting_arm_prefix(arm) else {
-            continue;
+        let written = refuting_arm_prefix(arm);
+        let switch_group = match arm {
+            InternalProofNode::If { source_index, .. } => *source_index == SWITCH_DISPATCH_SITE,
+            InternalProofNode::Linear { tactics, .. } => tactics
+                .first()
+                .is_some_and(|step| step.source_index == SWITCH_DISPATCH_SITE),
+            _ => false,
         };
+        if written.is_none() && !switch_group {
+            continue;
+        }
         let scoped = split.focus_execution_if_arm(record, index == 0)?;
+        if written.is_none() && !scoped.facts().holds_false() {
+            continue;
+        }
         let mut staged = expansion_capture.as_deref().cloned();
-        let refuted = driven!(advance_refuting_bridge(
-            scoped,
-            bridge,
-            staged.as_mut(),
-            proof_site,
-            owning_source_index,
-        ));
+        let (refuted, source_index) = if let Some((bridge, last)) = written {
+            let refuted = driven!(advance_refuting_bridge(
+                scoped,
+                bridge,
+                staged.as_mut(),
+                proof_site,
+                owning_source_index,
+            ));
+            (refuted, last.source_index)
+        } else {
+            note_dropped_execution_region(staged.as_mut(), proof_site, arm);
+            (scoped, SWITCH_DISPATCH_SITE)
+        };
         if !refuted.facts().holds_false() || refuted.is_at_function_exit() {
             continue;
         }
-        let closed = close_refuted_arm(&refuted, last.source_index)?;
-        if last.source_index != owning_source_index
+        let closed = close_refuted_arm(&refuted, source_index)?;
+        if source_index != SWITCH_DISPATCH_SITE
+            && source_index != owning_source_index
             && let Some(site) = proof_site
-            && capture_selects_source(staged.as_ref(), site, last.source_index)
+            && capture_selects_source(staged.as_ref(), site, source_index)
         {
             record_proof_site_tactic_expansion(
                 staged.as_mut(),
                 site,
-                last.source_index,
+                source_index,
                 &[ProofTactic::CloseUnreachable],
             );
         }
@@ -2570,7 +2615,9 @@ fn every_path_finishes(arm: &InternalProofNode) -> bool {
             } => {
                 return ends_after_split(continuation) && arms.iter().all(every_path_finishes);
             }
-            InternalProofNode::Done | InternalProofNode::CallOutcomes { .. } => return false,
+            InternalProofNode::Done
+            | InternalProofNode::CallOutcomes { .. }
+            | InternalProofNode::SwitchBranch { .. } => return false,
         };
     }
 }
@@ -3156,6 +3203,28 @@ fn try_check_structural_function_proof_inner<'a>(
                 } else {
                     continuation
                 };
+            }
+            InternalProofNode::SwitchBranch {
+                index,
+                source_index,
+                branch,
+                continuation,
+            } => {
+                let (advanced, consumed) = driven!(advance_switch_branch(
+                    proof,
+                    branch,
+                    *index,
+                    *source_index,
+                    continuation,
+                    None,
+                    staged_expansion_capture.as_mut(),
+                    proof_site.as_ref(),
+                    owning_source_index,
+                    0,
+                ));
+                proof = advanced;
+                saw_structure = true;
+                current = if consumed { &DONE_PROOF } else { continuation };
             }
             InternalProofNode::CallOutcomes {
                 index,
@@ -4827,6 +4896,36 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                     )
                 }
             }
+            InternalProofNode::SwitchBranch {
+                index,
+                source_index,
+                branch,
+                continuation,
+            } => {
+                let (advanced, consumed) = advance_switch_branch(
+                    proof,
+                    branch,
+                    *index,
+                    *source_index,
+                    continuation,
+                    None,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    0,
+                )?
+                .map_err(|_| {
+                    ClickError::new("switch `branch` arms did not complete their loop proof")
+                })?;
+                proof = advanced;
+                if consumed {
+                    leaves.push(proof.clone());
+                    return Ok(proof);
+                }
+                node = continuation;
+                last_tactic = Some((*index, "branch"));
+                continue;
+            }
             InternalProofNode::Branch {
                 index,
                 source_index,
@@ -6239,6 +6338,32 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 proof = advanced;
                 region = continuation;
             }
+            InternalProofNode::SwitchBranch {
+                index,
+                source_index,
+                branch,
+                continuation,
+            } => {
+                let owner = proof.clone();
+                let (advanced, consumed) = driven!(advance_switch_branch(
+                    proof,
+                    branch,
+                    *index,
+                    *source_index,
+                    continuation,
+                    enclosing_record,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    depth,
+                ));
+                proof = advanced.restore_execution_tactic_attribution(&owner)?;
+                if consumed {
+                    return join_terminal_execution_cases(proof, &mut terminal_cases);
+                }
+                region = continuation;
+                branch_continuation = None;
+            }
             InternalProofNode::Branch {
                 index,
                 source_index,
@@ -6799,6 +6924,226 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
             }
         }
     }
+}
+
+// Leaves and internal splits synthesized for a switch are not source sites.
+const SWITCH_DISPATCH_SITE: usize = usize::MAX - 1;
+
+/// Resolve the labels at the checked C frontier. The generated proof split
+/// supplies the dispatch conditions and each leaf runs the ordinary checked
+/// switch dispatch once, before any tactic written in that arm.
+fn switch_branch_region(
+    proof: &Proof<'_>,
+    branch: &ProofSwitchBranch,
+    index: usize,
+    source_index: usize,
+) -> Result<InternalProofNode, ClickError> {
+    let wrong_point = || {
+        proof.step_error(
+            "integer and `default` branch arms require a C `switch` at the execution frontier",
+        )
+    };
+    let ProofContext::Execution(context) = proof.context.as_ref() else {
+        return Err(wrong_point());
+    };
+    let execution = proof.execution().ok_or_else(wrong_point)?;
+    if !proof.execution_frontier_is_switch()? {
+        return Err(wrong_point());
+    }
+    let (_, state, statement, _) = next_top_level_statement_from_frontier_position(
+        execution.view(),
+        &execution.core.state,
+        context.function,
+        context.arguments,
+        context.claim_label.printed(),
+        index,
+        "branch",
+    )?;
+    let ProgramStatement::Switch { expression, cases } = statement else {
+        return Err(wrong_point());
+    };
+    let mut source_labels = cases
+        .iter()
+        .filter_map(|case| case.value)
+        .collect::<BTreeSet<_>>();
+    let point = ProgramPointRef {
+        region: CodeRegionRef::Region(execution.core.frontier.next_statement_index),
+        kind: ProgramPointKind::Entry,
+    };
+    let selector = if crate::kernel::program_expression_has_bool_type(&state, &expression) {
+        crate::kernel::program_expression::cast(expression, ProgramType::Int32)
+    } else {
+        expression
+    };
+    let mut next_source = source_index + 1;
+    let mut alternatives = Vec::with_capacity(branch.arms.len());
+    let mut default = None;
+    for arm in &branch.arms {
+        let body = build_internal_proof_at(&arm.tactics, index + 1, next_source)?;
+        next_source += source_tactic_count(&arm.tactics);
+        let body = InternalProofNode::Linear {
+            tactics: vec![IndexedTactic {
+                index,
+                source_index: SWITCH_DISPATCH_SITE,
+                tactic: ProofTactic::Step,
+            }],
+            continuation: Box::new(body),
+        };
+        let Some(label) = arm.label else {
+            default = Some(body);
+            continue;
+        };
+        if !source_labels.remove(&(label as u32)) {
+            return Err(proof.step_error(format!("switch has no case labeled `{label}`")));
+        }
+        let condition = ProgramExpression::Equal(
+            Box::new(selector.clone()),
+            Box::new(crate::kernel::program_expression::int32_literal(
+                label as u32,
+            )),
+        );
+        let condition = surface_program_condition(
+            &condition,
+            &state,
+            Some(&execution.presentation.recorded_states),
+        )?;
+        alternatives.push((Some(surface_at_program_point(&condition, &point)?), body));
+    }
+    if let Some(label) = source_labels.first() {
+        return Err(proof.step_error(format!(
+            "switch `branch` is missing case `{}`",
+            *label as i32
+        )));
+    }
+    let default =
+        default.ok_or_else(|| proof.step_error("switch `branch` needs a `default` arm"))?;
+    if alternatives.is_empty() {
+        return Ok(InternalProofNode::If {
+            index,
+            source_index: SWITCH_DISPATCH_SITE,
+            condition: crate::surface::bool_truth(crate::surface::bool_literal(true)),
+            ensuring: branch.ensuring.clone(),
+            then_branch: Box::new(default),
+            else_branch: Box::new(InternalProofNode::Linear {
+                tactics: vec![IndexedTactic {
+                    index,
+                    source_index: SWITCH_DISPATCH_SITE,
+                    tactic: ProofTactic::Close,
+                }],
+                continuation: Box::new(InternalProofNode::Done),
+            }),
+            continuation: Box::new(InternalProofNode::Done),
+        });
+    }
+    alternatives.push((None, default));
+    Ok(switch_branch_tree(
+        alternatives,
+        branch.ensuring.as_deref(),
+        index,
+    ))
+}
+
+/// A balanced tree keeps wide switches within the proof region depth bound.
+/// The default leaf is last and takes the complement of the written cases.
+fn switch_branch_tree(
+    mut arms: Vec<(Option<SyntaxProposition>, InternalProofNode)>,
+    ensuring: Option<&[ProofAssertion]>,
+    index: usize,
+) -> InternalProofNode {
+    if arms.len() == 1 {
+        return arms.pop().expect("one switch arm").1;
+    }
+    let right = arms.split_off(arms.len() / 2);
+    let condition = arms
+        .iter()
+        .map(|(condition, _)| {
+            condition
+                .as_ref()
+                .expect("default is in the right group")
+                .clone()
+        })
+        .reduce(|left, right| SyntaxProposition::Or(Box::new(left), Box::new(right)))
+        .expect("nonempty left switch group");
+    InternalProofNode::If {
+        index,
+        source_index: SWITCH_DISPATCH_SITE,
+        condition,
+        ensuring: ensuring.map(<[_]>::to_vec),
+        then_branch: Box::new(switch_branch_tree(arms, ensuring, index)),
+        else_branch: Box::new(switch_branch_tree(right, ensuring, index)),
+        continuation: Box::new(InternalProofNode::Done),
+    }
+}
+
+fn switch_branch_width(branch: &ProofSwitchBranch) -> usize {
+    1 + branch
+        .arms
+        .iter()
+        .map(|arm| source_tactic_count(&arm.tactics))
+        .sum::<usize>()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn advance_switch_branch<'a>(
+    proof: Proof<'a>,
+    branch: &ProofSwitchBranch,
+    index: usize,
+    source_index: usize,
+    continuation: &InternalProofNode,
+    enclosing_record: Option<&ExecutionSplit<'a>>,
+    expansion_capture: Option<&mut ExpansionCapture>,
+    proof_site: Option<&ProofSite>,
+    owning_source_index: usize,
+    depth: usize,
+) -> Driven<(Proof<'a>, bool)> {
+    let proof = proof
+        .at_source_tactic(source_index)
+        .with_execution_tactic_index(index)?;
+    let region = switch_branch_region(&proof, branch, index, source_index)?;
+    let InternalProofNode::If {
+        condition,
+        ensuring,
+        then_branch,
+        else_branch,
+        ..
+    } = &region
+    else {
+        let advanced = driven!(advance_focused_execution_region(
+            proof,
+            enclosing_record,
+            &region,
+            expansion_capture,
+            proof_site,
+            owning_source_index,
+            depth + 1,
+        ));
+        let advanced = if !advanced.is_at_function_exit()
+            && let Some(assertions) = &branch.ensuring
+        {
+            advanced.check_sole_arm_interface(assertions)?
+        } else {
+            advanced
+        };
+        return Ok(Ok((advanced, false)));
+    };
+    let (split, record) = proof
+        .prepare_entry_interface()?
+        .split_focused_execution_if(condition.clone())?;
+    advance_case_split_arms(
+        split,
+        &record,
+        ensuring.as_deref(),
+        then_branch,
+        else_branch,
+        false,
+        Some(continuation),
+        false,
+        enclosing_record,
+        expansion_capture,
+        proof_site,
+        owning_source_index,
+        depth,
+    )
 }
 
 /// Applies one supported two-arm execution branch entirely through the typed
@@ -7888,6 +8233,40 @@ fn advance_checked_open_scope<'a>(
             proof_site,
             owning_source_index,
         ));
+        return advance_checked_open_scope(
+            scope,
+            continuation,
+            expansion_capture,
+            proof_site,
+            owning_source_index,
+        );
+    }
+    if let InternalProofNode::SwitchBranch {
+        index,
+        source_index,
+        branch,
+        continuation,
+    } = body
+    {
+        let scope = driven!(scope.try_execution_case_join(false, |proof| {
+            let owner = proof.clone();
+            let (advanced, consumed) = driven!(advance_switch_branch(
+                proof,
+                branch,
+                *index,
+                *source_index,
+                &DONE_PROOF,
+                None,
+                expansion_capture.as_deref_mut(),
+                proof_site,
+                owning_source_index,
+                0,
+            ));
+            if consumed && !ends_after_split(continuation) {
+                return Err(owner.no_split_continuation("branch"));
+            }
+            Ok(Ok(advanced.restore_execution_tactic_attribution(&owner)?))
+        }));
         return advance_checked_open_scope(
             scope,
             continuation,

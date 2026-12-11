@@ -1331,6 +1331,25 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
             }
             line(output, &prefix, "}");
         }
+        ProofTactic::SwitchBranch(branch) => {
+            if let Some(assertions) = &branch.ensuring {
+                line(output, &prefix, "branch ensuring {");
+                write_join_interface(output, assertions, indent + 1);
+                line(output, &prefix, "} {");
+            } else {
+                line(output, &prefix, "branch {");
+            }
+            let arm_prefix = "    ".repeat(indent + 1);
+            for arm in &branch.arms {
+                let label = arm
+                    .label
+                    .map_or_else(|| "default".to_string(), |value| value.to_string());
+                line(output, &arm_prefix, &format!("{label} => {{"));
+                write_tactics(output, &arm.tactics, indent + 2);
+                line(output, &arm_prefix, "}");
+            }
+            line(output, &prefix, "}");
+        }
         ProofTactic::Branch(proof_branch) => {
             if let Some(assertions) = &proof_branch.ensuring {
                 line(output, &prefix, "branch ensuring {");

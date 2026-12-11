@@ -5973,6 +5973,21 @@ fn collect_tactic_block_spans<'t>(
                     spans,
                 )?;
             }
+            ProofTactic::SwitchBranch(branch) => {
+                let blocks: Vec<_> = tokens
+                    .child_blocks(&token_range)
+                    .into_iter()
+                    .filter(|&(open, _)| tokens[open - 1].text == "=>")
+                    .collect();
+                if blocks.len() != branch.arms.len() {
+                    return Err(ClickError::new(
+                        "source switch arms do not match the parsed proof",
+                    ));
+                }
+                for ((open, close), arm) in blocks.into_iter().zip(&branch.arms) {
+                    collect_tactic_block_spans(tokens, open, close, &arm.tactics, spans)?;
+                }
+            }
             ProofTactic::Branch(proof_branch) => {
                 let [(then_open, then_close), (else_open, else_close)] =
                     tokens.labeled_arms(&token_range, ["true", "false"])?;

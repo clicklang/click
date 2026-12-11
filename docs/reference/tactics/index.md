@@ -837,6 +837,28 @@ through local pointers keep their declared element types.
 
 **Checked examples:** [`frontier_branch.md`](https://github.com/clicklang/click/blob/master/mdtests/frontier_branch.md), [`branch_interface_mixes_current_read_and_mark.md`](https://github.com/clicklang/click/blob/master/mdtests/branch_interface_mixes_current_read_and_mark.md), [`branch_interface_keeps_model_pointer_names.md`](https://github.com/clicklang/click/blob/master/mdtests/branch_interface_keeps_model_pointer_names.md), [`branch_interface_loaded_wide_pointer.md`](https://github.com/clicklang/click/blob/master/mdtests/branch_interface_loaded_wide_pointer.md)
 
+### Source switch branches
+
+**Form** `branch [ensuring { ... }] { 0 => { ... } 1 => { ... } default => { ... } }`
+
+At a C `switch` frontier, write an arm for each case value and one
+`default` arm. The labels are integer literals and can appear in any order.
+Click uses the same promoted case values as the C dispatch, so `65` can
+label a C `case 'A'` and a label written as a constant expression uses its
+evaluated value here.
+
+Each arm starts after dispatch at its selected case. `default` selects the C
+default label, or the point immediately after the switch when C has no
+default label. A later `step()` follows the ordinary C case body, including
+fallthrough and `break`. To join, advance the continuing arms to the same
+program point. The join keeps their common facts and checks any written
+`ensuring` interface. A switch with several cases can still fail to join
+when a returning arm and a continuing arm share an internal proof split.
+Expansion writes checked proof splits and explicit dispatch steps.
+
+See [fallthrough and a shared continuation](https://github.com/clicklang/click/blob/master/mdtests/branch_switch_dispatch_and_rejoin.md)
+and [an unsigned label with no C default](https://github.com/clicklang/click/blob/master/mdtests/branch_switch_no_default.md).
+
 ### Loop transitions
 
 **Form:** `loop [name] [diverges] [ensuring { ... }] { ... }`

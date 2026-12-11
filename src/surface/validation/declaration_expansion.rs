@@ -1696,6 +1696,7 @@ fn expand_declared_resource_tactic(
         | ProofTactic::Match(_)
         | ProofTactic::Cases(_)
         | ProofTactic::Branch(_)
+        | ProofTactic::SwitchBranch(_)
         | ProofTactic::CallOutcomes(_)
         | ProofTactic::Loop(_)) => {
             expand_declared_resource_tactic_with_nested_proofs(tactic, resource_definitions)
@@ -2193,6 +2194,22 @@ fn expand_declared_resource_tactic_with_nested_proofs(
                 ensuring,
                 arms,
             })))
+        }
+        ProofTactic::SwitchBranch(branch) => {
+            let mut branch = std::sync::Arc::unwrap_or_clone(branch);
+            branch.ensuring =
+                expand_declared_join_interface(branch.ensuring, resource_definitions)?;
+            let alternatives = resource_definitions.begin_alternatives();
+            for arm in &mut branch.arms {
+                arm.tactics = resource_definitions.arm(&alternatives, || {
+                    expand_declared_resource_script(
+                        std::mem::take(&mut arm.tactics),
+                        resource_definitions,
+                    )
+                })?;
+            }
+            resource_definitions.finish_alternatives(alternatives);
+            Ok(ProofTactic::SwitchBranch(std::sync::Arc::new(branch)))
         }
         ProofTactic::Branch(proof_branch) => {
             let ensuring =
