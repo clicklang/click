@@ -3067,9 +3067,11 @@ impl LocalEnvironment {
 
     /// The local aggregate whose field or element `cell` is, with the field
     /// and the element's index in it. `cell`'s block is placed by one lookup
-    /// of the slot at or before it, and its field by a binary search of that
-    /// one layout's fields by offset; no other local is visited. Only `int32`
-    /// and `uint8` fields, and arrays of them, are elements here.
+    /// of the slot at or before it, and its field by a walk of that one
+    /// layout's fields in their listed order, which is not by offset (a
+    /// nested struct's fields are listed flattened, by name); no other local
+    /// is visited. Only `int32` and `uint8` fields, and arrays of them, are
+    /// elements here.
     pub(crate) fn aggregate_element_at(
         &self,
         cell: &Address,
@@ -3099,25 +3101,23 @@ impl LocalEnvironment {
             return None;
         }
         let offset = u32::try_from(cell_offset.checked_sub(slot_offset)?).ok()?;
-        let fields = layout.fields();
-        let field = fields.get(
-            fields
-                .partition_point(|field| field.offset_bytes() <= offset)
-                .checked_sub(1)?,
-        )?;
-        let (element_type, count) = match field.program_type() {
-            ProgramType::Int32 => (ProgramType::Int32, 1),
-            ProgramType::UInt8 => (ProgramType::UInt8, 1),
-            ProgramType::Int32Array(length) => (ProgramType::Int32, length),
-            ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
-            _ => return None,
-        };
-        let within = offset - field.offset_bytes();
-        let width = element_type.byte_width();
-        if within % width != 0 || within / width >= count {
-            return None;
-        }
-        Some((name, field, within / width))
+        // A layout lists its fields in its own order (not by offset), so the
+        // aggregate's fields are walked in that order, as the type declares
+        // them: the walk is bounded by this one type's layout, never by the
+        // locals or the memory.
+        layout.fields().iter().find_map(|field| {
+            crate::instrumentation::record_deterministic_work(1);
+            let (element_type, count) = match field.program_type() {
+                ProgramType::Int32 => (ProgramType::Int32, 1),
+                ProgramType::UInt8 => (ProgramType::UInt8, 1),
+                ProgramType::Int32Array(length) => (ProgramType::Int32, length),
+                ProgramType::UInt8Array(length) => (ProgramType::UInt8, length),
+                _ => return None,
+            };
+            let within = offset.checked_sub(field.offset_bytes())?;
+            let width = element_type.byte_width();
+            (within % width == 0 && within / width < count).then_some((name, field, within / width))
+        })
     }
 
     /// Pointer-valued locals in name order whose held pointers have `block`.
@@ -14666,9 +14666,11 @@ mod aggregate_element_tests {
         let layout = AggregateLayout::new(
             16,
             4,
+            // Listed by name, as a layout lists a nested struct's fields,
+            // not by offset.
             vec![
-                AggregateField::new("count", 0, ProgramType::Int32),
-                AggregateField::new("values", 4, ProgramType::Int32Array(3)),
+                AggregateField::new("inner.leaf", 4, ProgramType::Int32Array(3)),
+                AggregateField::new("tag", 0, ProgramType::Int32),
             ],
         );
         let state = ExecutionState::new()
@@ -14682,11 +14684,11 @@ mod aggregate_element_tests {
         };
         assert_eq!(
             place(at("second", 0)),
-            Some(("second".into(), "count".into(), 0))
+            Some(("second".into(), "tag".into(), 0))
         );
         assert_eq!(
             place(at("first", 12)),
-            Some(("first".into(), "values".into(), 2))
+            Some(("first".into(), "inner.leaf".into(), 2))
         );
         assert_eq!(place(at("first", 6)), None);
         assert_eq!(place(at("first", 16)), None);

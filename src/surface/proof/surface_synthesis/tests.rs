@@ -5015,7 +5015,7 @@ fn recorded_cells_name_a_value_at_the_newest_point_that_held_it() {
     let selected = |term: &OldMachineTerm| {
         recorded_states
             .newest_point_holding_cell_integer(term)
-            .map(|(selector, _, _)| selector.clone())
+            .map(|(selector, _)| selector.clone())
     };
     assert_eq!(selected(&value), Some(point(3)));
     assert_eq!(selected(&OldMachineTerm::var(Variable(940_002))), None);
