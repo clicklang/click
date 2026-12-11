@@ -10404,6 +10404,14 @@ fn synthesize_member_array_element_address(
     let OffsetView::Add(base, offset) = address.offset.view() else {
         return None;
     };
+    // A later constant movement follows the indexed member address. Keep
+    // that step separate so it lowers to the same nested offset.
+    let (base, offset, trailing_bytes) = match (base.view(), offset.view()) {
+        (OffsetView::Add(member, index), OffsetView::Constant(bytes)) => {
+            (member, index, Some(bytes))
+        }
+        _ => (base, offset, None),
+    };
     let (index, width) = match offset.view() {
         OffsetView::Int32Scaled { index, byte_width }
         | OffsetView::Int64Scaled {
@@ -10430,7 +10438,7 @@ fn synthesize_member_array_element_address(
             operand: Box::new(first),
             op: CUnaryOp::AddressOf { member: None },
         };
-        return Some(SyntaxTerm::Add(
+        let element = SyntaxTerm::Add(
             Box::new(first),
             Box::new(pointer_indices::raise(
                 index.operand_view(),
@@ -10438,7 +10446,21 @@ fn synthesize_member_array_element_address(
                 state,
                 bound_variables,
             )?),
-        ));
+        );
+        return Some(if let Some(bytes) = trailing_bytes {
+            if bytes % width != 0 {
+                return None;
+            }
+            let elements = i32::try_from(bytes / width).ok()?;
+            SyntaxTerm::Add(
+                Box::new(element),
+                Box::new(program_operand(ProgramExpression::value(int32(
+                    elements.cast_unsigned(),
+                )))),
+            )
+        } else {
+            element
+        });
     }
     None
 }
