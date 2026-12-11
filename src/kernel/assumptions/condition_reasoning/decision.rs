@@ -742,13 +742,21 @@ impl PureFactContext {
         }
         // The remaining rules still need native operands. Read them only
         // after the retained rules have had a chance to decide the predicate.
-        let written = operands.map(MachineOperandView::written_predicate_operand);
-        let [left, right] = written.each_ref().map(|operand| operand.as_ref());
-        if let Some(value) =
-            self.known_machine_comparison_value(view, format, relation, [left, right])
-        {
+        let held = operands.map(held_predicate_operand);
+        if let Some(value) = self.known_machine_comparison_value(
+            view,
+            format,
+            relation,
+            predicate_operand_views(operands, &held),
+        ) {
             return Some(value);
         }
+        let written = std::array::from_fn::<_, 2, _>(|index| {
+            held[index]
+                .clone()
+                .unwrap_or_else(|| operands[index].written_predicate_operand())
+        });
+        let [left, right] = written.each_ref().map(|operand| operand.as_ref());
         if let Some(value) = self.decide_exact_signed_constant_order(view) {
             return Some(value);
         }
@@ -1525,12 +1533,12 @@ impl PureFactContext {
                         self.known_machine_comparison_graph_value(view, format, relation, operands)
                     });
             }
-            let written = operands.map(MachineOperandView::written_predicate_operand);
+            let held = operands.map(held_predicate_operand);
             return self.known_machine_comparison_value(
                 view,
                 format,
                 relation,
-                written.each_ref().map(|operand| operand.as_ref()),
+                predicate_operand_views(operands, &held),
             );
         }
         // Float predicates have exact fact keys. Neither the machine observation
@@ -1570,22 +1578,10 @@ impl PureFactContext {
         view: BooleanOperandView<'_>,
         format: MachineIntegerType,
         relation: CompareRelation,
-        operands: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        self.exact_machine_comparison_value(
-            view,
-            format,
-            relation,
-            operands.map(MachineOperandView::Old),
-        )
-        .or_else(|| {
-            self.known_machine_comparison_graph_value(
-                view,
-                format,
-                relation,
-                operands.map(MachineOperandView::Old),
-            )
-        })
+        self.exact_machine_comparison_value(view, format, relation, operands)
+            .or_else(|| self.known_machine_comparison_graph_value(view, format, relation, operands))
     }
 
     fn known_machine_comparison_graph_value(
@@ -5199,4 +5195,30 @@ mod recovered_word_cast_tests {
             "../../../scaling_tests/kernel/assumptions/condition_reasoning/decision/recovered_word_cast_tests.rs"
         );
     }
+}
+
+/// The written word of a predicate operand, except for a typed promotion
+/// root, which comparison lookups read as itself.
+fn held_predicate_operand(
+    operand: MachineOperandView<'_>,
+) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
+    match operand {
+        MachineOperandView::Shared(root)
+            if crate::kernel::machine_integer::comparison::is_promotion_atom(root) =>
+        {
+            None
+        }
+        _ => Some(operand.written_predicate_operand()),
+    }
+}
+
+fn predicate_operand_views<'a>(
+    operands: [MachineOperandView<'a>; 2],
+    held: &'a [Option<std::borrow::Cow<'a, OldMachineTerm>>; 2],
+) -> [MachineOperandView<'a>; 2] {
+    std::array::from_fn(|index| {
+        held[index]
+            .as_deref()
+            .map_or(operands[index], MachineOperandView::Old)
+    })
 }
