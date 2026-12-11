@@ -2962,6 +2962,19 @@ void inspect(struct node* p) {
     }
 
     #[test]
+    fn a_member_range_raises_through_its_own_pointer() {
+        let records = round_trip_records(
+            "folding_a_member_pointer_inside_its_subobject.md",
+            include_str!("../../../mdtests/folding_a_member_pointer_inside_its_subobject.md"),
+        );
+        let contains = records
+            .iter()
+            .find(|row| row[2] == "ResourceContains" && row[4] == "unfold");
+        let contains = contains.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(contains[0], "same", "{contains:#?}");
+    }
+
+    #[test]
     fn a_viewable_range_uses_the_link_read_that_supplied_its_base() {
         let c = r#"
 struct node { int value; struct node *next; };

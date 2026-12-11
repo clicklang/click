@@ -9193,6 +9193,9 @@ pub(super) fn synthesize_surface_resource_subject(
         base
     } else if let Some(object) = synthesize_resource_local_address(range.base(), state) {
         object
+    } else if let Some(pointer) = synthesize_named_member_range_base(range, state) {
+        base_names_object = false;
+        pointer
     } else {
         let Some(base) = synthesize_surface_pointer_expression(
             range.base(),
@@ -9379,6 +9382,36 @@ pub(super) fn synthesize_surface_resource_subject(
             },
         },
     }))
+}
+
+/// A local whose complete pointer names the member range's carrier.
+fn synthesize_named_member_range_base(
+    range: &crate::kernel::MemoryRange,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    if range.has_wide_bounds() {
+        return None;
+    }
+    range.member_carrier_within()?;
+    let (start, end) = range.bound_terms();
+    state
+        .locals()
+        .pointer_objects_at(range.base())
+        .find_map(|(name, pointer)| {
+            if !has_surface_iterator_binding(name)
+                || name.local_id().is_some_and(|id| id.is_temporary())
+            {
+                return None;
+            }
+            let named = crate::kernel::MemoryRange::from_pointer_value(
+                pointer,
+                start.clone(),
+                end.clone(),
+                range.element_width(),
+            );
+            (&named == range)
+                .then(|| program_operand(ProgramExpression::Variable(surface_local_name(name))))
+        })
 }
 
 /// A range over a scalar array member of a struct the call names, `p->data[a..b]`
