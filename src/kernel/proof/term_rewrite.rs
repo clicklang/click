@@ -10,6 +10,7 @@ use crate::kernel::execution_value::storage_keys::{
 use crate::kernel::primitives::{ApplicationSlot, WrittenCompoundPart, WrittenWordSlot};
 use crate::kernel::reasoning::variable_collection::{ConversionLeaf, conversion_leaf};
 
+use crate::kernel::IntegerReadForm;
 use crate::kernel::*;
 use crate::kernel::{
     AlgebraicBitvectorMatchArm, AlgebraicResultMatchArm, AlgebraicTerm, AlgebraicTermNode,
@@ -73,9 +74,41 @@ fn collect_machine_carriers(machine: &SharedMachineIntegerTerm, variables: &mut 
         }
         return;
     }
+    if let Some(root) = machine.shared_operand()
+        && let Some(read) = root.integer_read_form()
+    {
+        // A repeated shared root is walked once, as by the operand walk.
+        if variables.shared_machine_operands.insert(root.id()) {
+            collect_read_form_carriers(read, variables);
+        }
+        return;
+    }
     // Integer and Boolean conversion roots are walked as stored, like the
     // same conversions below a shared root.
     collect_machine_operand_carriers(machine.operand_view_preserving_casts(), variables);
+}
+
+/// An integer read carries its point, its address and its kind, as its
+/// compatibility load word would.
+fn collect_read_form_carriers(read: IntegerReadForm<'_>, variables: &mut CarrierVariables) {
+    if !variables.visit() {
+        return;
+    }
+    match read {
+        IntegerReadForm::Slot(read, _) => {
+            let (point, pointer, kind) = read.written_read_parts();
+            variables.record_read(point, pointer, kind);
+            collect_pointer_carriers(pointer, variables);
+        }
+        IntegerReadForm::Descriptor {
+            point,
+            address,
+            kind,
+        } => {
+            variables.record_shared_read(point, address, kind);
+            collect_shared_address_carriers(address, variables);
+        }
+    }
 }
 
 /// The captured Click call an observation leaf reads, when it holds one.
@@ -140,6 +173,9 @@ fn collect_machine_operand_carriers(
                 }
                 node if let Some((_, slots)) = node.written_word_slots() => {
                     collect_written_call_carriers(slots, variables);
+                }
+                _ if let Some(read) = leaf.integer_read_form() => {
+                    collect_read_form_carriers(read, variables);
                 }
                 _ if let Some(application) = observed_machine_application(leaf) => {
                     if variables.visit() {
@@ -359,8 +395,17 @@ impl CarrierVariables {
     }
 
     fn record_read(&mut self, point: &ProgramPoint, address: &Address, kind: LoadKind) {
+        self.record_shared_read(point, address.shared(), kind);
+    }
+
+    fn record_shared_read(
+        &mut self,
+        point: &ProgramPoint,
+        address: &SharedAddress,
+        kind: LoadKind,
+    ) {
         if let Some(terms) = &mut self.read_terms {
-            let source = (KernelMemoryRead::at(point.clone(), address), kind);
+            let source = (KernelMemoryRead::new(point.clone(), address.clone()), kind);
             if terms.seen.insert(source.clone()) {
                 terms.ordered.push(source);
             }
@@ -13211,6 +13256,95 @@ mod tests {
         assert_eq!(inner.program_values, expected.program_values);
         assert_eq!(inner.integer, expected.integer);
         assert_eq!(inner.algebraic, expected.algebraic);
+    }
+
+    #[test]
+    fn written_reads_walk_their_parts_without_a_load_word() {
+        use crate::kernel::{KernelType, LoadKind, MachineBinaryOp, WrittenMachineRead};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let [offset, other] = [1_007_480, 1_007_481].map(Variable);
+        let address = Address::new("written_read_cell".into(), AddressOffset::variable(offset));
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let read =
+            WrittenMachineRead::named(point.clone(), Box::new(address.clone()), LoadKind::Int32);
+        let leaf = KernelTerm::from_owned_machine_read(format, read.clone());
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [
+                leaf.clone(),
+                KernelTerm::variable(KernelType::Program(ProgramType::Int32), other),
+            ],
+        );
+        let output_is_empty = || {
+            let Some(IntegerReadForm::Slot(_, output)) = leaf.integer_read_form() else {
+                panic!("written read slot");
+            };
+            output.get().is_none()
+        };
+        let [root, sum] = [leaf.clone(), sum]
+            .map(|term| SharedMachineIntegerTerm::from_shared(format, term).unwrap());
+        let walk = |machine: &SharedMachineIntegerTerm, pointer_terms: Option<Vec<Address>>| {
+            let mut carriers = CarrierVariables::for_rewrite(false);
+            carriers.pointer_terms = pointer_terms;
+            carriers.read_terms = Some(CollectedReads::default());
+            collect_machine_carriers(machine, &mut carriers);
+            carriers
+        };
+        let walked = [None, Some(Vec::new())].map(|pointer_terms| walk(&root, pointer_terms));
+        let inner = walk(&sum, None);
+        assert!(output_is_empty());
+        let word = read.into_word();
+        for carriers in walked {
+            let mut expected = CarrierVariables::for_rewrite(false);
+            expected.pointer_terms = carriers.pointer_terms.as_ref().map(|_| Vec::new());
+            expected.read_terms = Some(CollectedReads::default());
+            collect_bitvector_carriers(&word, &mut expected);
+            assert!(carriers.program_values.contains(&offset));
+            assert_eq!(carriers.read_terms.as_ref().unwrap().ordered.len(), 1);
+            assert_eq!(carriers.program_values, expected.program_values);
+            assert_eq!(carriers.integer, expected.integer);
+            assert_eq!(carriers.algebraic, expected.algebraic);
+            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+            assert_eq!(carriers.read_terms, expected.read_terms);
+        }
+        let mut expected = CarrierVariables::for_rewrite(false);
+        expected.read_terms = Some(CollectedReads::default());
+        collect_bitvector_carriers(&word, &mut expected);
+        expected.program_values.insert(other);
+        assert_eq!(inner.program_values, expected.program_values);
+        assert_eq!(inner.integer, expected.integer);
+        assert_eq!(inner.read_terms, expected.read_terms);
+
+        // A typed read descriptor walks its stored point and address alike.
+        let descriptor = KernelTerm::shared_scalar_read_descriptor(
+            format,
+            &point,
+            address.shared(),
+            LoadKind::Int32,
+        );
+        assert!(matches!(
+            descriptor.integer_read_form(),
+            Some(IntegerReadForm::Descriptor { .. })
+        ));
+        let machine = SharedMachineIntegerTerm::from_shared(format, descriptor.clone()).unwrap();
+        let walked = [None, Some(Vec::new())].map(|pointer_terms| walk(&machine, pointer_terms));
+        assert!(!descriptor.has_machine_leaf_output());
+        let word =
+            KernelMemoryRead::new(point, address.shared().clone()).written_scalar(LoadKind::Int32);
+        for carriers in walked {
+            let mut expected = CarrierVariables::for_rewrite(false);
+            expected.pointer_terms = carriers.pointer_terms.as_ref().map(|_| Vec::new());
+            expected.read_terms = Some(CollectedReads::default());
+            collect_bitvector_carriers(&word, &mut expected);
+            assert!(carriers.program_values.contains(&offset));
+            assert_eq!(carriers.program_values, expected.program_values);
+            assert_eq!(carriers.integer, expected.integer);
+            assert_eq!(carriers.algebraic, expected.algebraic);
+            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+            assert_eq!(carriers.read_terms, expected.read_terms);
+        }
     }
 
     #[test]
