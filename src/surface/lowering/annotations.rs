@@ -2837,6 +2837,9 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     let mut context = context;
     context.at_exceptional_exit = declarations.at_exceptional_exit;
     context.resource_values = declarations.resource_values;
+    for (name, value) in declarations.local_values.iter() {
+        context.values.insert(name.clone(), value.clone());
+    }
     context.algebraic_values = algebraic_values;
     context.integer_values = integer_values.clone();
     // Reserve captured values referenced by this proposition, including native
@@ -4679,6 +4682,7 @@ fn elaborate_loop_invariants<'a>(
                     bindings,
                     &context.integer_values,
                     &Default::default(),
+                    &Default::default(),
                     false,
                     None,
                     None,
@@ -4743,6 +4747,7 @@ fn loop_resource_declarations(
                     parsed_function,
                     bindings,
                     &context.integer_values,
+                    &Default::default(),
                     &Default::default(),
                     false,
                     None,
@@ -9701,6 +9706,8 @@ pub(in crate::surface) struct FixedStateDeclarations {
     /// The resource each `Resource` parameter of a theorem an application
     /// instantiates is bound to: the resource its argument names.
     pub(in crate::surface) resource_values: PersistentBinderMap<crate::kernel::Resource>,
+    /// Proof-local machine values bound by name, shadowing the program's.
+    pub(in crate::surface) local_values: PersistentBinderMap<SpecExpression>,
 }
 
 /// The struct each struct-pointer parameter points to, by name: what the

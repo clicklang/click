@@ -166,6 +166,7 @@ impl<'a> Proof<'a> {
                     .with_click_parameter_types(&theorem.native_parameter_types),
                 &algebraic_values,
                 &integer_values,
+                &PersistentBinderMap::default(),
                 &theorem.point,
                 context.spec_definitions,
             )

@@ -3185,6 +3185,7 @@ pub(super) fn lower_pure_theorem_proposition_with_algebraic_and_integer_values(
         contract_environment,
         algebraic_values,
         integer_values,
+        &PersistentBinderMap::default(),
         at,
         spec_definitions,
     )
@@ -3202,6 +3203,7 @@ pub(super) fn lower_pure_theorem_proposition_recording_introductions(
     contract_environment: ContractEnvironment<'_>,
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     at: &crate::kernel::ProgramPoint,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
@@ -3212,6 +3214,7 @@ pub(super) fn lower_pure_theorem_proposition_recording_introductions(
         contract_environment,
         algebraic_values,
         integer_values,
+        local_values,
         at,
         spec_definitions,
         false,
@@ -3226,6 +3229,7 @@ pub(super) fn lower_pure_theorem_proposition_for_proof(
     contract_environment: ContractEnvironment<'_>,
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    local_values: &PersistentBinderMap<crate::kernel::SpecExpression>,
     at: &crate::kernel::ProgramPoint,
     spec_definitions: SpecDefinitions<'_>,
     is_conjunct_label: bool,
@@ -3241,6 +3245,7 @@ pub(super) fn lower_pure_theorem_proposition_for_proof(
             is_conjunct_label,
             algebraic_values: Some(algebraic_values),
             integer_values: Some(integer_values),
+            local_values: Some(local_values),
             obligation_assumptions: Some(assumptions),
             ..Default::default()
         },
