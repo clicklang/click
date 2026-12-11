@@ -1769,11 +1769,15 @@ fn collect_algebraic_carriers_seen(
             point: memory,
             pointer,
         } => {
-            let read =
-                AlgebraicTermNode::written_memory_read(memory, pointer, &term.algebraic_type);
-            // Retain the field and value checkpoints of the original walk.
-            if variables.visit() && variables.visit() {
-                collect_bitvector_carriers(&read.into_word(), variables);
+            // Retain the field, value and load checkpoints of the original
+            // walk, which built the load word only to read these parts.
+            if variables.visit() && variables.visit() && variables.visit() {
+                variables.record_read(
+                    memory,
+                    pointer,
+                    LoadKind::of_algebraic(&term.algebraic_type),
+                );
+                collect_pointer_carriers(pointer, variables);
             }
         }
         AlgebraicTermNode::Constructor { fields, .. } => {
@@ -13465,6 +13469,46 @@ mod tests {
             assert_eq!(carriers.algebraic, expected.algebraic);
             assert_eq!(carriers.pointer_terms, expected.pointer_terms);
             assert_eq!(carriers.read_terms, expected.read_terms);
+        }
+    }
+
+    #[test]
+    fn algebraic_reads_walk_their_parts_like_their_load_words() {
+        let _session = VerificationSession::enter();
+        let [base, index] = [1_007_490, 1_007_491].map(Variable);
+        let pointer = Address::new(
+            AddressBase::Symbolic(base),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(index), 4),
+        );
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let algebraic_type =
+            crate::kernel::TypeParameterName::intern("AlgebraicReadCarrierT").algebraic_type();
+        let read = AlgebraicTerm {
+            algebraic_type: algebraic_type.clone(),
+            node: AlgebraicTermNode::MemoryLoad {
+                point: point.clone(),
+                pointer: Box::new(pointer.clone()),
+            },
+        };
+        let word = AlgebraicTermNode::memory_load_carrier(&point, &pointer, &algebraic_type);
+        for pointer_terms in [None, Some(Vec::new())] {
+            let mut carriers = CarrierVariables::for_rewrite(false);
+            carriers.pointer_terms = pointer_terms.clone();
+            carriers.read_terms = Some(CollectedReads::default());
+            collect_algebraic_carriers(&read, &mut carriers);
+            let mut expected = CarrierVariables::for_rewrite(false);
+            expected.pointer_terms = pointer_terms;
+            expected.read_terms = Some(CollectedReads::default());
+            collect_bitvector_carriers(&word, &mut expected);
+            assert!(carriers.program_values.contains(&index));
+            assert_eq!(carriers.read_terms.as_ref().unwrap().ordered.len(), 1);
+            assert_eq!(carriers.program_values, expected.program_values);
+            assert_eq!(carriers.integer, expected.integer);
+            assert_eq!(carriers.algebraic, expected.algebraic);
+            assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+            assert_eq!(carriers.read_terms, expected.read_terms);
+            // The term, field and value checkpoints come before the word's own.
+            assert_eq!(carriers.nodes, expected.nodes + 3);
         }
     }
 
