@@ -14611,6 +14611,8 @@ impl Parser {
                         value_type:
                             ProgramType::Int32Array(_)
                             | ProgramType::UInt8Array(_)
+                            | ProgramType::Float32Array(_)
+                            | ProgramType::Float64Array(_)
                             | ProgramType::Int8Array(_)
                             | ProgramType::Int16Array(_)
                             | ProgramType::UInt16Array(_)
@@ -15290,6 +15292,8 @@ impl Parser {
             | InterfaceType::UInt8Array(length) => Some((length, 1, ProgramType::UInt8)),
             InterfaceType::CharArray(crate::languages::c::syntax::PlainChar::Signed, length)
             | InterfaceType::Int8Array(length) => Some((length, 1, ProgramType::Int8)),
+            InterfaceType::Float32Array(length) => Some((length, 4, ProgramType::Float32)),
+            InterfaceType::Float64Array(length) => Some((length, 8, ProgramType::Float64)),
             _ => None,
         };
         if let Some((length, element_width, element_type)) = array {
@@ -16117,9 +16121,13 @@ impl Parser {
                 | InterfaceType::Int64Array(_, _)
                 | InterfaceType::UInt128Array(_)
                 | InterfaceType::UInt64Array(_, _)
+                | InterfaceType::Float32Array(_)
+                | InterfaceType::Float64Array(_)
         ) {
             let width = match field.interface_type {
-                InterfaceType::Int64Array(_, _) | InterfaceType::UInt64Array(_, _) => 8,
+                InterfaceType::Int64Array(_, _)
+                | InterfaceType::UInt64Array(_, _)
+                | InterfaceType::Float64Array(_) => 8,
                 InterfaceType::Int128Array(_) | InterfaceType::UInt128Array(_) => 16,
                 InterfaceType::Int32Array(_) => 4,
                 _ => 1,
@@ -20420,6 +20428,8 @@ fn field_has_direct_memory_place(field: &ResolvedField) -> bool {
             | InterfaceType::UInt64Array(_, _)
             | InterfaceType::CharArray(_, _)
             | InterfaceType::UInt8Array(_)
+            | InterfaceType::Float32Array(_)
+            | InterfaceType::Float64Array(_)
     )
 }
 
@@ -20459,6 +20469,8 @@ fn scalar_array_field_element(field: &ResolvedField) -> Option<(u32, ProgramType
         InterfaceType::UInt128Array(_) => Some((16, ProgramType::UInt128)),
         InterfaceType::CharArray(plain, _) => Some((1, plain.byte_type().to_kernel_type())),
         InterfaceType::UInt8Array(_) => Some((1, ProgramType::UInt8)),
+        InterfaceType::Float32Array(_) => Some((4, ProgramType::Float32)),
+        InterfaceType::Float64Array(_) => Some((8, ProgramType::Float64)),
         _ => None,
     }
 }
