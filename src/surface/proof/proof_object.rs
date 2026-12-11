@@ -3477,7 +3477,13 @@ impl<'a> Proof<'a> {
         witness_refinement: bool,
     ) -> OpenBranch {
         let outcome = self.refinement_outcome();
-        let surface = surface.or_else(|| self.spelled_goal(&kernel));
+        let surface = if witness_refinement && kernel.literal_condition() == Some((false, true)) {
+            Some(SyntaxProposition::Value(crate::surface::bool_literal(
+                false,
+            )))
+        } else {
+            surface.or_else(|| self.spelled_goal(&kernel))
+        };
         let presentation =
             self.refinement_presentation(surface, witness_refinement.then(|| kernel.clone()));
         let obligation = match outcome {

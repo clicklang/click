@@ -2057,6 +2057,46 @@ void caller(struct node* child, int32* slot) {
         round_trip_field(name, text, 7)
     }
 
+    #[test]
+    fn an_out_of_domain_witness_raises_as_a_false_obligation() {
+        for (name, source) in [
+            (
+                "native_witness_conversion_rejects_an_out_of_range_witness.md",
+                include_str!(
+                    "../../../mdtests/native_witness_conversion_rejects_an_out_of_range_witness.md"
+                ),
+            ),
+            (
+                "quantifier_definedness_negated_universal_undefined_counterexample.md",
+                include_str!(
+                    "../../../mdtests/quantifier_definedness_negated_universal_undefined_counterexample.md"
+                ),
+            ),
+        ] {
+            let records = round_trip_records(name, source);
+            assert!(
+                records.iter().any(|fields| fields[4] == "witness"
+                    && fields[0] == "same"
+                    && fields[7] == "false"),
+                "{records:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_counterexample_with_written_domain_guards_round_trips() {
+        let records = round_trip_records(
+            "quantifier_definedness_nested_counterexample.md",
+            include_str!("../../../mdtests/quantifier_definedness_nested_counterexample.md"),
+        );
+        assert!(
+            records.iter().any(|fields| fields[4] == "intro()"
+                && fields[0] == "same"
+                && fields[7].starts_with("exists (k: int32)")),
+            "{records:#?}"
+        );
+    }
+
     fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
         round_trip_records(name, text)
             .into_iter()
