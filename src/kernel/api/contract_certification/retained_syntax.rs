@@ -298,7 +298,7 @@ impl Comparison {
             }
             let registered_read = |operand: Operand<'_>| {
                 matches!(operand, Operand::Shared(root)
-                    if matches!(root.node().written_word_slot(), Some(WrittenWordSlot::Read(..))))
+                    if matches!(root.integer_read_form(), Some(crate::kernel::IntegerReadForm::Slot(..))))
             };
             if registered_read(left) || registered_read(right) {
                 let (Some(a), Some(b)) = (left.written_read_point(), right.written_read_point())
@@ -1051,11 +1051,11 @@ mod tests {
                 );
             }
             assert!(
-                matches!(right.operand_root().node().written_word_slot(), Some(WrittenWordSlot::Read(_, output)) if output.get().is_none())
+                matches!(right.operand_root().integer_read_form(), Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none())
             );
         }
         assert!(
-            matches!(left.operand_root().node().written_word_slot(), Some(WrittenWordSlot::Read(_, output)) if output.get().is_none())
+            matches!(left.operand_root().integer_read_form(), Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none())
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

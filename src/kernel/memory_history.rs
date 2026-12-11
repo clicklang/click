@@ -3902,7 +3902,7 @@ fn matches_stored_narrow_read(
     bytes: u32,
     expected: crate::kernel::MachineOperandView<'_>,
 ) -> bool {
-    use crate::kernel::{MachineOperandView, WrittenWordSlot};
+    use crate::kernel::MachineOperandView;
 
     if !matches!(
         kind,
@@ -3936,7 +3936,8 @@ fn matches_stored_narrow_read(
         MachineOperandView::Shared(root)
             if root.ty() == &KernelType::Program(stored.program_type()) =>
         {
-            let Some(WrittenWordSlot::Read(expected, _)) = root.node().written_word_slot() else {
+            let Some(crate::kernel::IntegerReadForm::Slot(expected, _)) = root.integer_read_form()
+            else {
                 return false;
             };
             let (expected_load, expected_kind) = expected.identity();
@@ -5206,8 +5207,8 @@ fn exact_stored_slice_count(stored: &StoredMemoryValue) -> Option<WrittenMachine
                 };
                 read.clone()
             }
-            node => {
-                let Some(crate::kernel::WrittenWordSlot::Read(read, _)) = node.written_word_slot()
+            _ => {
+                let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form()
                 else {
                     return None;
                 };
@@ -6850,7 +6851,7 @@ pub(super) fn store_machine_equation_at(
     let operands = [MachineOperandView::Old(&read), stored_bits];
     let condition = if format == MachineIntegerType::Int64
         && let MachineOperandView::Shared(root) = stored_bits
-        && let Some(WrittenWordSlot::Read(held, _)) = root.node().written_word_slot()
+        && let Some(crate::kernel::IntegerReadForm::Slot(held, _)) = root.integer_read_form()
         && let OldMachineTerm::MemoryLoad(_, cell, written_kind) = &read
     {
         // For two registered reads the load and kind decide reflexivity.

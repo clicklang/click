@@ -298,7 +298,7 @@ pub(crate) use kernel_term::{
     KernelFoldIndex, KernelMatch, KernelTermExport, KernelTermImport,
 };
 pub(in crate::kernel) use kernel_term::{
-    PredicateWord, WrittenCompoundPart, WrittenWordSlot, wrap_exact_machine_value,
+    IntegerReadForm, PredicateWord, WrittenCompoundPart, WrittenWordSlot, wrap_exact_machine_value,
 };
 // Prepared rewrite interface for the following scoped consumers.
 pub use kernel_term::{

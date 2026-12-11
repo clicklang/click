@@ -39,6 +39,7 @@ pub(crate) use matches::KernelMatchArm;
 pub(crate) use matches::{KernelConstructor, KernelMatch};
 mod pointer_observations;
 mod reads;
+pub(crate) use reads::IntegerReadForm;
 pub use reads::KernelMemoryRead;
 // Pointer descriptors retain address, offset, and producer syntax.
 mod addresses;
@@ -3391,8 +3392,8 @@ mod tests {
             keys.push(key);
             assert!(!application.has_written_scalar_argument_output(0));
             assert!(matches!(
-                prepared.node().written_word_slot(),
-                Some(WrittenWordSlot::Read(_, word)) if word.get().is_none()
+                prepared.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Slot(_, word)) if word.get().is_none()
             ));
             assert_eq!(prepared.ty(), &KernelType::Program(format.program_type()));
         }

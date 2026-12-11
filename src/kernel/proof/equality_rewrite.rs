@@ -1410,8 +1410,7 @@ fn rewrite_shared_pointer_reads(
         |word| Some(rewrite_word(word)),
         rebuild_transported_machine_node,
         |root| {
-            let (KernelTermNode::WrittenMachine(_), Some(WrittenWordSlot::Read(read, _))) =
-                (root.node(), root.node().written_word_slot())
+            let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form()
             else {
                 return None;
             };
@@ -3420,8 +3419,8 @@ mod tests {
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(matches!(
-            root.node().written_word_slot(),
-            Some(WrittenWordSlot::Read(_, word)) if word.get().is_none()
+            root.integer_read_form(),
+            Some(crate::kernel::IntegerReadForm::Slot(_, word)) if word.get().is_none()
         ));
         assert!(!root.has_cached_machine_leaf());
 

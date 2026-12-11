@@ -603,7 +603,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
     }
 
     fn held_read(root: &KernelTerm) -> &WrittenMachineRead {
-        let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() else {
+        let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() else {
             unreachable!("an admitted read owns its registered word slot");
         };
         read
@@ -1005,7 +1005,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
                 ExactWrittenKey::BooleanCast(format, guard),
             )));
         }
-        if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
+        if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() {
             let (point, _, kind) = read.written_read_parts();
             return if Self::accepts_read(point, kind) && read.is_registered() {
                 Ok(Self(WideWordProducer::Read(root)))
@@ -1081,8 +1081,10 @@ impl RetainedUInt64 {
                         };
                         read.clone()
                     }
-                    node => {
-                        let WrittenWordSlot::Read(read, _) = node.written_word_slot()? else {
+                    _ => {
+                        let crate::kernel::IntegerReadForm::Slot(read, _) =
+                            root.integer_read_form()?
+                        else {
                             return None;
                         };
                         read.clone()
@@ -1433,7 +1435,7 @@ impl StoredMachineTerm {
             read
         } else {
             let root = self.root()?;
-            let WrittenWordSlot::Read(read, _) = root.node().written_word_slot()? else {
+            let crate::kernel::IntegerReadForm::Slot(read, _) = root.integer_read_form()? else {
                 return None;
             };
             (self.format(), read)
@@ -4889,8 +4891,8 @@ fn exact_written_read_borrows_only_a_held_registration() {
         assert!(!stored.has_written_output());
     }
     assert!(matches!(
-        root.node().written_word_slot(),
-        Some(WrittenWordSlot::Read(_, output)) if output.get().is_none()
+        root.integer_read_form(),
+        Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none()
     ));
     let stored = StoredMachineTerm::from_root(raw.clone()).unwrap();
     assert!(stored.exact_written_read().is_none());
@@ -4918,7 +4920,7 @@ fn retained_uint64_program_value_loans_the_same_read_to_modular_casts() {
         panic!("the public field lends its admitted read");
     };
     assert_eq!(carrier, MachineIntegerType::UInt64);
-    let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() else {
+    let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() else {
         panic!("expected the owned read slot");
     };
     let identity = read.identity();
@@ -4950,13 +4952,13 @@ fn retained_uint64_program_value_loans_the_same_read_to_modular_casts() {
         panic!("the signed-to-unsigned conversion supplies a written cast");
     };
     assert!(matches!(
-        operand.node().written_word_slot(),
-        Some(WrittenWordSlot::Read(held, output))
+        operand.integer_read_form(),
+        Some(crate::kernel::IntegerReadForm::Slot(held, output))
             if held.identity() == identity && output.get().is_none()
     ));
     assert!(matches!(
-        root.node().written_word_slot(),
-        Some(WrittenWordSlot::Read(held, output))
+        root.integer_read_form(),
+        Some(crate::kernel::IntegerReadForm::Slot(held, output))
             if held.identity() == identity && output.get().is_none()
     ));
     assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -5243,8 +5245,8 @@ mod checked_uint64_constructor_tests {
                 crate::kernel::eval::read_access_width(actual, actual_address, actual_kind),
                 Some(16)
             );
-            assert!(matches!(producer.operand_root().node().written_word_slot(),
-                Some(WrittenWordSlot::Read(_, output)) if output.get().is_none()));
+            assert!(matches!(producer.operand_root().integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none()));
             assert!(!producer.operand_root().has_cached_native_argument());
         }
         let cold = KernelTerm::scalar_read_descriptor(format, &indexed, &address, kind).unwrap();
@@ -5301,7 +5303,7 @@ mod checked_uint64_constructor_tests {
         assert!(RetainedUInt64::from_stored(&signed).is_none());
         assert!(!cold.has_cached_native_argument());
         assert!(
-            matches!(root.node().written_word_slot(), Some(WrittenWordSlot::Read(_, output)) if output.get().is_none())
+            matches!(root.integer_read_form(), Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none())
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

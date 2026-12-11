@@ -1498,7 +1498,8 @@ fn assignment_certifies_the_registered_signed_operand_without_exporting_it() {
     assert_eq!(right, &root);
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert!(!root.has_cached_native_argument());
-    let Some(WrittenWordSlot::Read(_, native_output)) = root.node().written_word_slot() else {
+    let Some(crate::kernel::IntegerReadForm::Slot(_, native_output)) = root.integer_read_form()
+    else {
         panic!("registered read root");
     };
     assert!(native_output.get().is_none());
@@ -7386,9 +7387,7 @@ fn check_registered_wide_call_refresh(ty: ProgramType) {
         ExecutionValue::Shared(root) if ty == ProgramType::Int64 => root,
         _ => panic!("retained local word"),
     };
-    let Some(crate::kernel::primitives::WrittenWordSlot::Read(read, cached)) =
-        root.node().written_word_slot()
-    else {
+    let Some(crate::kernel::IntegerReadForm::Slot(read, cached)) = root.integer_read_form() else {
         panic!("registered read producer");
     };
     let (point, address, actual_kind) = read.written_read_parts();

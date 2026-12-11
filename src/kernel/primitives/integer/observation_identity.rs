@@ -97,8 +97,8 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     }
                 });
                 let read = || {
-                    let crate::kernel::WrittenWordSlot::Read(read, _) =
-                        term.node().written_word_slot()?
+                    let crate::kernel::IntegerReadForm::Slot(read, _) =
+                        term.integer_read_form()?
                     else {
                         return None;
                     };

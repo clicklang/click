@@ -1345,7 +1345,7 @@ impl<'a> MachineOperandView<'a> {
                     .written_machine_read()
                     .map(|(_, read)| read.written_read_parts());
             }
-            if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
+            if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() {
                 return Some(read.written_read_parts());
             }
             if let Some(input) = root.written_machine_input() {
@@ -1363,7 +1363,9 @@ impl<'a> MachineOperandView<'a> {
                         .written_machine_read()
                         .map(|(_, read)| read.written_read_parts());
                 }
-                if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
+                if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) =
+                    root.integer_read_form()
+                {
                     return Some(read.written_read_parts());
                 }
                 root.borrowed_read_descriptor()

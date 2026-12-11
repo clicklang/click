@@ -730,7 +730,8 @@ mod tests {
                     expected,
                 );
             }
-            let Some(WrittenWordSlot::Read(_, output)) = root.node().written_word_slot() else {
+            let Some(crate::kernel::IntegerReadForm::Slot(_, output)) = root.integer_read_form()
+            else {
                 panic!("registered read");
             };
             assert!(output.get().is_none());

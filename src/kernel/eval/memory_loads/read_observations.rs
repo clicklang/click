@@ -539,9 +539,7 @@ mod tests {
         let ExpressionOutcome::Value(ExecutionValue::Shared(read)) = path.outcome else {
             panic!("expected the program's retained read");
         };
-        let Some(crate::kernel::primitives::WrittenWordSlot::Read(read, _)) =
-            read.node().written_word_slot()
-        else {
+        let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = read.integer_read_form() else {
             panic!("the program read must hold its selected load");
         };
         let (point, address, kind) = read.written_read_parts();

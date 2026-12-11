@@ -2,6 +2,50 @@
 //! memory version, follow an alias, or read a stored value.
 use super::*;
 
+/// One integer read held at the root of a term, in either retained form.
+///
+/// Staging for moving owned integer reads onto [`KernelTermNode::MemoryLoad`]:
+/// this is the one place a top-level integer read is recognized. `Slot` is
+/// not a compatibility path; it is removed once every width interns its owned
+/// reads as `MemoryLoad`.
+#[derive(Clone, Copy)]
+pub(crate) enum IntegerReadForm<'a> {
+    /// An owned read in a written machine word, with its compatibility word.
+    Slot(
+        &'a WrittenMachineRead,
+        // Unit tests check that the read's output cell is still empty.
+        #[cfg_attr(not(test), expect(dead_code))] &'a OnceLock<OldMachineTerm>,
+    ),
+    /// A typed read descriptor.
+    Descriptor {
+        point: &'a ProgramPoint,
+        address: &'a SharedAddress,
+        kind: LoadKind,
+    },
+}
+
+impl KernelTerm {
+    /// The integer read at this term's root, if it is one. One match on the node.
+    pub(crate) fn integer_read_form(&self) -> Option<IntegerReadForm<'_>> {
+        match self.node() {
+            KernelTermNode::MemoryLoad {
+                point,
+                address,
+                kind,
+                ..
+            } => Some(IntegerReadForm::Descriptor {
+                point,
+                address,
+                kind: *kind,
+            }),
+            node => match node.written_word_slot()? {
+                WrittenWordSlot::Read(read, output) => Some(IntegerReadForm::Slot(read, output)),
+                _ => None,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct KernelMemoryRead {
     point: ProgramPoint,
@@ -178,7 +222,7 @@ impl KernelTerm {
 
     /// Borrow a producer's registered read without creating a compatibility word.
     pub(in crate::kernel) fn held_written_machine_read(&self) -> Option<&WrittenMachineRead> {
-        if let Some(WrittenWordSlot::Read(read, _)) = self.node().written_word_slot() {
+        if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = self.integer_read_form() {
             Some(read)
         } else {
             self.written_machine_slot()?
@@ -190,12 +234,11 @@ impl KernelTerm {
     /// The selected read descriptor without populating its compatibility leaf.
     /// Compared reads can carry the producer's original spelling.
     pub(crate) fn written_read_descriptor(&self) -> Option<(&ProgramPoint, Address, LoadKind)> {
-        let KernelTermNode::MemoryLoad {
+        let IntegerReadForm::Descriptor {
             point,
             address,
             kind,
-            ..
-        } = self.node()
+        } = self.integer_read_form()?
         else {
             return None;
         };
@@ -204,17 +247,16 @@ impl KernelTerm {
         {
             return Some((point.point(), address.address().clone(), *kind));
         }
-        Some((point, address.export().ok()?, *kind))
+        Some((point, address.export().ok()?, kind))
     }
 
     /// Borrow a cached producer's address or the address stored directly in the read.
     pub(crate) fn borrowed_read_descriptor(&self) -> Option<(&ProgramPoint, &Address, LoadKind)> {
-        let KernelTermNode::MemoryLoad {
+        let IntegerReadForm::Descriptor {
             point,
             address,
             kind,
-            ..
-        } = self.node()
+        } = self.integer_read_form()?
         else {
             return None;
         };
@@ -223,7 +265,7 @@ impl KernelTerm {
         {
             return Some((point.point(), address.address(), *kind));
         }
-        Some((point, address.written().ok()?, *kind))
+        Some((point, address.written().ok()?, kind))
     }
 
     /// Own the selected UInt64 read before opening a compatibility word.
@@ -232,7 +274,7 @@ impl KernelTerm {
             return None;
         }
         let expected_kind = LoadKind::of_type(ProgramType::UInt64)?;
-        if let Some(WrittenWordSlot::Read(read, _)) = self.node().written_word_slot() {
+        if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = self.integer_read_form() {
             let (point, _, kind) = read.written_read_parts();
             return (kind == expected_kind && point.read_version_id().is_some())
                 .then(|| read.clone());
@@ -265,12 +307,11 @@ impl KernelTerm {
     /// Selected native read leaf for consumers still using the native atom
     /// interface. Never expands a surrounding shared arithmetic expression.
     pub(crate) fn machine_read_leaf(&self) -> Option<&OldMachineTerm> {
-        let KernelTermNode::MemoryLoad {
+        let IntegerReadForm::Descriptor {
             point,
             address,
             kind,
-            ..
-        } = self.node()
+        } = self.integer_read_form()?
         else {
             return None;
         };
@@ -278,7 +319,7 @@ impl KernelTerm {
             crate::kernel::OldMachineTerm::read_named(
                 point.clone(),
                 address.export().expect("retained read address"),
-                *kind,
+                kind,
             )
         }))
     }
@@ -487,8 +528,8 @@ mod tests {
             let term = KernelTermImport::default().machine(format, &native);
             if format.format().bits() == 128 {
                 assert!(matches!(
-                    term.node().written_word_slot(),
-                    Some(WrittenWordSlot::Read(..))
+                    term.integer_read_form(),
+                    Some(crate::kernel::IntegerReadForm::Slot(..))
                 ));
             } else {
                 assert!(matches!(term.node(), KernelTermNode::MemoryLoad { .. }));

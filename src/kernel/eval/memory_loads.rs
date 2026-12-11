@@ -4705,7 +4705,7 @@ pub(in crate::kernel) fn with_read_over_write_operand<'a, T>(
 ) -> Option<T> {
     let operand = operand.into();
     if let MachineOperandView::Shared(root) = operand
-        && let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot()
+        && let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form()
         && read.is_registered()
     {
         return with_selected_read_over_write(read, None, inspect);
@@ -4792,7 +4792,7 @@ fn with_selected_read_over_write<T>(
         )
         && stored.program_type() == format.program_type()
         && LoadKind::of_type(format.program_type()) == Some(kind)
-        && let Some(WrittenWordSlot::Read(held, _)) = root.node().written_word_slot()
+        && let Some(crate::kernel::IntegerReadForm::Slot(held, _)) = root.integer_read_form()
         && held.is_registered()
         && held.written_read_parts().2 == kind
     {
@@ -6284,7 +6284,7 @@ pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<Wr
         {
             return Some(read.clone());
         }
-        if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
+        if let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() {
             return Some(read.clone());
         }
     }
@@ -9490,7 +9490,8 @@ mod tests {
             let ExpressionOutcome::Value(ExecutionValue::Shared(root)) = path.outcome else {
                 panic!("retained signed entry read");
             };
-            let Some(WrittenWordSlot::Read(read, output)) = root.node().written_word_slot() else {
+            let Some(crate::kernel::IntegerReadForm::Slot(read, output)) = root.integer_read_form()
+            else {
                 panic!("held read producer");
             };
             assert_eq!(root.ty(), &KernelType::Program(ty));
@@ -13982,7 +13983,8 @@ mod structural_read_connective_tests {
             let read = WrittenMachineRead::named(point, Box::new(cell.clone()), LoadKind::Int32);
             assert!(read.is_registered_at_format(format));
             let root = KernelTerm::from_owned_machine_read(format, read.clone());
-            let Some(WrittenWordSlot::Read(_, legacy)) = root.node().written_word_slot() else {
+            let Some(crate::kernel::IntegerReadForm::Slot(_, legacy)) = root.integer_read_form()
+            else {
                 panic!("expected a held predicate read");
             };
             for operator in [

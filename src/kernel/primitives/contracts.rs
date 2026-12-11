@@ -5432,7 +5432,8 @@ mod guarded_quantified_cell_tests {
                     assert_eq!((address, actual_kind), (cell.clone(), kind));
                     assert!(!stored.end_bound.has_written_output());
                     assert!(!read.has_cached_machine_leaf());
-                    if let Some(WrittenWordSlot::Read(_, output)) = read.node().written_word_slot()
+                    if let Some(crate::kernel::IntegerReadForm::Slot(_, output)) =
+                        read.integer_read_form()
                     {
                         assert!(output.get().is_none());
                     }

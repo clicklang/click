@@ -920,7 +920,7 @@ impl StoredMemoryValue {
         if root.ty() != &KernelType::Program(ProgramType::Int64) {
             return None;
         }
-        let WrittenWordSlot::Read(read, _) = root.node().written_word_slot()? else {
+        let crate::kernel::IntegerReadForm::Slot(read, _) = root.integer_read_form()? else {
             return None;
         };
         let carrier = MachineIntegerType::Int64;
@@ -1006,7 +1006,8 @@ impl StoredMemoryValue {
                     let KernelType::Program(ty) = root.ty() else {
                         return None;
                     };
-                    let WrittenWordSlot::Read(read, _) = root.node().written_word_slot()? else {
+                    let crate::kernel::IntegerReadForm::Slot(read, _) = root.integer_read_form()?
+                    else {
                         return None;
                     };
                     Some((MachineIntegerType::from_program_type(*ty)?, read))
@@ -3283,8 +3284,8 @@ mod owned_integer_tests {
                 assert_eq!((cell, actual_kind), (&address, kind));
                 assert_eq!(exact_read.identity(), reads[index].identity());
                 assert!(matches!(
-                    word.operand_root().node().written_word_slot(),
-                    Some(WrittenWordSlot::Read(_, output)) if output.get().is_none()
+                    word.operand_root().integer_read_form(),
+                    Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none()
                 ));
                 let value = ProgramValue::UInt64(word.clone());
                 assert_eq!(&ProgramStorageKey::native(&value), owner.storage_key());
