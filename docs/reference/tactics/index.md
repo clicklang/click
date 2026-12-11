@@ -3809,8 +3809,9 @@ requires the guard or arm to be decided.
   contained clause: views of owned memory, so C may read but not write it,
   and a viewed child resource, which a further `observe` reads one layer
   down.
-- A containment fact about a private `let ... where` witness binds that
-  witness with `exists`.
+- Observing a composite by its application binds private `let ... where`
+  witnesses with `exists` in containment and declared body facts. Use
+  `obtain` on the existential to name a witness in a proof.
 - The resource stays held and folded; repeating `observe` is harmless.
 
 Write `observe(c)` for a named folded instance you own. Its own fields supply the

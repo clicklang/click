@@ -2727,60 +2727,22 @@ struct ObservedResourceBody {
     declared: ResourceContext,
     composition: ResourceContext,
     containment: Vec<Proposition>,
+    witnesses: crate::kernel::functions::PrivateResourceWitnesses,
 }
 
 fn observed_containment_facts(
     parent: &Resource,
     children: &[ResourceFact],
-    anonymous_witnesses: &[crate::kernel::functions::AnonymousResourceWitness],
+    witnesses: &crate::kernel::functions::PrivateResourceWitnesses,
 ) -> Vec<Proposition> {
-    let mut parent_variables = std::collections::BTreeSet::new();
-    if !anonymous_witnesses.is_empty() {
-        crate::kernel::reasoning::collect_resource_bitvector_variables(
-            parent,
-            &mut parent_variables,
-        );
-    }
-    let private_witnesses = anonymous_witnesses
-        .iter()
-        .enumerate()
-        .filter(|(_, witness)| !parent_variables.contains(&witness.variable))
-        .map(|(index, witness)| (witness.variable, (index, witness)))
-        .collect::<std::collections::BTreeMap<_, _>>();
     children
         .iter()
         .filter_map(ResourceFact::owned_resource)
         .map(|child| {
-            let mut containment = Proposition::ResourceContains {
+            witnesses.close(Proposition::ResourceContains {
                 parent: Box::new(parent.clone()),
                 child: Box::new(child.clone()),
-            };
-            if private_witnesses.is_empty() {
-                return containment;
-            }
-            let mut child_variables = std::collections::BTreeSet::new();
-            crate::kernel::reasoning::collect_resource_bitvector_variables(
-                child,
-                &mut child_variables,
-            );
-            let mut witnesses = child_variables
-                .iter()
-                .filter_map(|variable| private_witnesses.get(variable).copied())
-                .collect::<Vec<_>>();
-            witnesses.sort_unstable_by_key(|(index, _)| *index);
-            // The selected body's checked child supplies these witnesses.
-            // The view still uses the selected child itself.
-            for (_, witness) in witnesses.into_iter().rev() {
-                if let Some(closed) = crate::kernel::quantifiers::close_exists(
-                    witness.name.clone(),
-                    witness.variable,
-                    crate::kernel::Sort::ProgramPointer(witness.program_type),
-                    &containment,
-                ) {
-                    containment = closed;
-                }
-            }
-            containment
+            })
         })
         .collect()
 }
@@ -2797,6 +2759,14 @@ impl PreparedResourceObservation {
         self.body
             .as_ref()
             .map_or(&[], |body| body.containment.as_slice())
+    }
+
+    /// Keep witnesses scoped to the body that supplied a published fact.
+    pub(crate) fn close_body_fact(&self, fact: Proposition) -> Proposition {
+        match &self.body {
+            Some(body) => body.witnesses.close(fact),
+            None => fact,
+        }
     }
 
     pub(crate) fn finish(
@@ -3069,8 +3039,12 @@ impl CheckedResourceObservation {
             ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(children);
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         allowed.push(Proposition::ResourceComposition(child_context.clone()));
+        let witnesses = crate::kernel::functions::PrivateResourceWitnesses::new(
+            anonymous_witnesses,
+            [observed.resource()],
+        );
         let containment =
-            observed_containment_facts(observed.resource(), &raw_children, &anonymous_witnesses);
+            observed_containment_facts(observed.resource(), &raw_children, &witnesses);
         if projects_body
             && let Some(propositions) =
                 crate::kernel::functions::evaluate_composite_resource_loadable_propositions(
@@ -3092,7 +3066,12 @@ impl CheckedResourceObservation {
                     assumptions,
                 )
         {
-            allowed.extend(instantiated.propositions);
+            allowed.extend(
+                instantiated
+                    .propositions
+                    .into_iter()
+                    .map(|fact| witnesses.close(fact)),
+            );
         }
         load_equality_capture.finish();
         Ok(PreparedResourceObservation {
@@ -3108,6 +3087,7 @@ impl CheckedResourceObservation {
                     .unchecked_with_facts(raw_children),
                 composition: child_context,
                 containment,
+                witnesses,
             }),
         })
     }

@@ -2629,6 +2629,60 @@ struct node* list_next(struct node* node) {
     }
 
     #[test]
+    fn a_returned_witness_stays_bound_when_the_resource_is_observed() {
+        let records = round_trip_records(
+            "returned_resource_witness.md",
+            r#"
+```c filename=client.c
+struct node { unsigned long word; };
+void pass(struct node *p) { return; }
+void inspect(struct node *p) { pass(p); }
+```
+```click
+verifying "client.c";
+resource chain(p: struct node*) {
+    if p != 0 {
+        owns *p;
+        let next: struct node* where aligned(next, 8)
+            and p->word == address(next) + (p->word & 1u64)
+            and ((p->word & ~1u64) as (struct node*)) == next;
+        owns chain(next);
+    }
+}
+void pass(struct node* p) {
+    requires p != 0;
+    owns chain(p);
+}
+void inspect(struct node* p) {
+    requires p != 0;
+    owns chain(p);
+} by {
+    step();
+    have exists (tail: struct node*) { contains(chain(p), chain(tail)) } by {
+        let child = obtain(exists (next: struct node*) { contains(chain(p), chain(next)) });
+        witness(child);
+        close();
+    }
+    observe(chain(p));
+}
+```
+```expect
+pass
+```
+"#,
+        );
+        assert!(
+            records.iter().any(|row| {
+                row[4] == "step"
+                    && row[2] == "exists/ResourceContains"
+                    && row[7].contains("contains(chain(p), chain(next))")
+            }),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn a_bare_unfold_names_its_selected_witness() {
         let c = "struct node { unsigned long word; };\nvoid inspect(struct node *p) { return; }";
         let source = r#"verifying "inspect.c";

@@ -5363,14 +5363,12 @@ fn execute_verified_function_applications_with_suspension(
                         .filter(|fact| matches!(fact.resource(), Resource::Composite { .. }))
                         .cloned(),
                 );
-            let Some((_, body_facts)) =
-                expand_all_composite_resource_facts_and_propositions_at_state(
-                    &composite_outputs,
-                    interface.composite_resource_definitions(),
-                    &returned_body_state,
-                    &body_assumptions,
-                )
-            else {
+            let Some(body_facts) = returned_composite_body_propositions_at_state(
+                &composite_outputs,
+                interface.composite_resource_definitions(),
+                &returned_body_state,
+                &body_assumptions,
+            ) else {
                 paths.push(resource_call_failure(
                     "could not instantiate the checked returned resource bodies",
                 ));
