@@ -1817,10 +1817,12 @@ fn written_pointer_index_domain(
             _ => return None,
         }
     } else if address.base == AddressBase::ExternalArgument {
-        let include_views = !matches!(result_use, PointerResultUse::IndexedWrite);
-        let range = state
-            .resources()
-            .unique_memory_member_with_base(&base, include_views)?;
+        let resources = state.resources();
+        let range = if matches!(result_use, PointerResultUse::IndexedWrite) {
+            resources.indexed_store_range(&base)?
+        } else {
+            resources.unique_memory_member_with_base(&base, true)?
+        };
         if range.element_width() != byte_width || inclusive && range.start_pointer() != base {
             return None;
         }
