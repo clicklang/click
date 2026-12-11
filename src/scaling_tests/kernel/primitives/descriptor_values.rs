@@ -345,3 +345,47 @@ fn rewritten_displacement_hash_uses_only_the_shared_offset_nodes() {
         assert!(!offset.has_cached_native_offset());
     }
 }
+
+/// An owned UInt64 read is its typed descriptor, and admitting that root as
+/// a retained word finds the load its read site interned: the work is the
+/// same however many other reads the session holds.
+#[test]
+fn an_owned_uint64_read_is_admitted_from_its_descriptor_in_flat_work() {
+    use crate::kernel::{AddressBase, AddressOffset, IntegerReadForm, KernelMemoryRead};
+    let mut samples = Vec::new();
+    for reads in [16i64, 256, 4096] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = crate::kernel::ExecutionState::new().begin_function_entry_memory();
+        let site = state.program_point();
+        let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+        let read = |index: i64| {
+            let address = Address::new(
+                AddressBase::Concrete("local:uint64-reads".into()),
+                AddressOffset::constant(8 * index),
+            );
+            let point = site
+                .point_for_read(&address, kind)
+                .unwrap_or_else(|| site.clone().for_exact_read());
+            KernelMemoryRead::at(point, &address).written_read(kind)
+        };
+        for index in 0..reads {
+            RetainedUInt64::from_read(read(index)).expect("a registered read");
+        }
+        let retained = RetainedUInt64::from_read(read(reads)).expect("a registered read");
+        let root = retained.operand_root().clone();
+        assert!(matches!(
+            root.integer_read_form(),
+            Some(IntegerReadForm::Descriptor { .. })
+        ));
+        let (admitted, work) = crate::instrumentation::measure_deterministic_work(|| {
+            RetainedUInt64::from_exact_root(&root)
+        });
+        let identity = |word: &RetainedUInt64| word.written_read().map(|read| read.identity());
+        assert_eq!(admitted.as_ref().and_then(identity), identity(&retained));
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work == samples[0]),
+        "{samples:?}"
+    );
+}

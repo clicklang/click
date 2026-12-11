@@ -4881,10 +4881,12 @@ fn exact_written_read_names_only_a_registered_load() {
         );
         assert!(!stored.has_written_output());
     }
-    assert!(matches!(
-        root.integer_read_form(),
-        Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none()
-    ));
+    assert!(
+        matches!(
+            root.integer_read_form(),
+            Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+        ) && !root.has_cached_machine_leaf()
+    );
     // A descriptor at the registered load names that same read.
     let stored = StoredMachineTerm::from_root(raw.clone()).unwrap();
     let (carrier, held) = stored.exact_written_read().expect("registered load");
@@ -4920,9 +4922,10 @@ fn retained_uint64_program_value_loans_the_same_read_to_modular_casts() {
         panic!("the public field lends its admitted read");
     };
     assert_eq!(carrier, MachineIntegerType::UInt64);
-    let Some(crate::kernel::IntegerReadForm::Slot(read, _)) = root.integer_read_form() else {
-        panic!("expected the owned read slot");
-    };
+    let read = root
+        .owned_integer_read()
+        .expect("expected the owned read")
+        .into_owned();
     let identity = read.identity();
     let root = root.clone();
     let value = ExecutionValue::Native(input);
@@ -4961,9 +4964,10 @@ fn retained_uint64_program_value_loans_the_same_read_to_modular_casts() {
     ));
     assert!(matches!(
         root.integer_read_form(),
-        Some(crate::kernel::IntegerReadForm::Slot(held, output))
-            if held.identity() == identity && output.get().is_none()
+        Some(crate::kernel::IntegerReadForm::Descriptor { .. })
     ));
+    assert!(root.owned_integer_read().unwrap().identity() == identity);
+    assert!(!root.has_cached_machine_leaf());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
@@ -5249,8 +5253,12 @@ mod checked_uint64_constructor_tests {
                 crate::kernel::eval::read_access_width(actual, actual_address, actual_kind),
                 Some(16)
             );
-            assert!(matches!(producer.operand_root().integer_read_form(),
-                Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none()));
+            assert!(
+                matches!(
+                    producer.operand_root().integer_read_form(),
+                    Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+                ) && !producer.operand_root().has_cached_machine_leaf()
+            );
             assert!(!producer.operand_root().has_cached_native_argument());
         }
         // A descriptor at the registered load is that read.
@@ -5331,7 +5339,10 @@ mod checked_uint64_constructor_tests {
         assert!(RetainedUInt64::from_stored(&signed).is_none());
         assert!(!cold.has_cached_native_argument());
         assert!(
-            matches!(root.integer_read_form(), Some(crate::kernel::IntegerReadForm::Slot(_, output)) if output.get().is_none())
+            matches!(
+                root.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+            ) && !root.has_cached_machine_leaf()
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

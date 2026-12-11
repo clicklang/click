@@ -7387,9 +7387,11 @@ fn check_registered_wide_call_refresh(ty: ProgramType) {
         ExecutionValue::Shared(root) if ty == ProgramType::Int64 => root,
         _ => panic!("retained local word"),
     };
-    let Some(crate::kernel::IntegerReadForm::Slot(read, cached)) = root.integer_read_form() else {
-        panic!("registered read producer");
-    };
+    // UInt64 is the typed descriptor; Int64 still carries its written slot.
+    let read = root
+        .owned_integer_read()
+        .expect("registered read producer")
+        .into_owned();
     let (point, address, actual_kind) = read.written_read_parts();
     assert!(point.written_read_key() == selected.written_read_key());
     assert_eq!((address, actual_kind), (&cell, kind));
@@ -7417,7 +7419,10 @@ fn check_registered_wide_call_refresh(ty: ProgramType) {
             [&name],
         );
     }
-    assert!(cached.get().is_none());
+    match root.integer_read_form() {
+        Some(crate::kernel::IntegerReadForm::Slot(_, cached)) => assert!(cached.get().is_none()),
+        _ => assert!(!root.has_cached_machine_leaf()),
+    }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 

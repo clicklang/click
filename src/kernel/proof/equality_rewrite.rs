@@ -3564,10 +3564,12 @@ mod tests {
             }
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(matches!(
-            root.integer_read_form(),
-            Some(crate::kernel::IntegerReadForm::Slot(_, word)) if word.get().is_none()
-        ));
+        assert!(
+            matches!(
+                root.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+            ) && !root.has_cached_machine_leaf()
+        );
         assert!(!root.has_cached_machine_leaf());
 
         // A different outer carrier keeps the established leaf rewrite.
