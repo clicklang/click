@@ -3334,30 +3334,34 @@ fn synthesize_named_range_loadable_segment(
                             .is_eq()
                     })
         })?;
-    let start = contract_expression_to_program_expression(&raise_written_word(
-        start,
-        parameter_binding,
-        state,
-        bound_variables,
-    )?)?;
-    let end = contract_expression_to_program_expression(&raise_written_word(
-        end,
-        parameter_binding,
-        state,
-        bound_variables,
-    )?)?;
+    let start = raise_written_word(start, parameter_binding, state, bound_variables)?;
+    let end = raise_written_word(end, parameter_binding, state, bound_variables)?;
+    let (Some(native_start), Some(native_end)) = (
+        contract_expression_to_program_expression(&start),
+        contract_expression_to_program_expression(&end),
+    ) else {
+        // A bound can name a saved value even when no current C expression
+        // evaluates to it. Keep that bound in the memory descriptor.
+        return Some(SyntaxProposition::ResourceViewable {
+            resource: ResourceSubject::SavedMemory {
+                base: named.surface,
+                start,
+                end: Some(end),
+            },
+        });
+    };
     Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
             element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: named.lowered,
-            start: start.clone(),
-            end: end.clone(),
+            start: native_start,
+            end: native_end,
             surface: ContractSegmentSurface::Range {
                 base: named.surface,
-                start: SyntaxTerm::ProgramExpression(start),
-                end: SyntaxTerm::ProgramExpression(end),
+                start,
+                end,
             },
         },
     })

@@ -2976,6 +2976,27 @@ void inspect(struct node* p) {
     }
 
     #[test]
+    fn a_named_viewable_range_keeps_its_saved_end() {
+        let records = round_trip_records(
+            "iterated_ownership_released_cells_feed_an_external_claim.md",
+            include_str!(
+                "../../../mdtests/iterated_ownership_released_cells_feed_an_external_claim.md"
+            ),
+        );
+        let ranges = records
+            .iter()
+            .filter(|row| row[2] == "MemoryLoadable" && row[6].contains("old(gap.next)"))
+            .collect::<Vec<_>>();
+        assert!(!ranges.is_empty(), "{records:#?}");
+        assert!(
+            ranges.iter().all(|row| {
+                row[0] == "same" && row[7].contains("memory(data[(a + 1)..gap.next])")
+            }),
+            "{ranges:#?}"
+        );
+    }
+
+    #[test]
     fn a_viewable_range_uses_the_link_read_that_supplied_its_base() {
         let c = r#"
 struct node { int value; struct node *next; };
