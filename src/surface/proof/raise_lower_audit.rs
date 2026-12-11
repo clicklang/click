@@ -2005,6 +2005,26 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn a_raised_function_address_keeps_its_declared_signature() {
+        let records = round_trip_records(
+            "a_contract_function_address_has_its_declared_type.md",
+            include_str!("../../../mdtests/a_contract_function_address_has_its_declared_type.md"),
+        );
+        let comparisons = records
+            .iter()
+            .filter(|row| {
+                row[2] == "condition:AddressEqual"
+                    && (row[7].contains("&compare") || row[7].contains("&subtract"))
+            })
+            .collect::<Vec<_>>();
+        assert!(!comparisons.is_empty(), "{records:#?}");
+        assert!(
+            comparisons.iter().all(|row| row[0] == "same"),
+            "{comparisons:#?}"
+        );
+    }
+
+    #[test]
     fn a_mark_names_the_original_mutex_acquisition() {
         let records = round_trip_records(
             "a_saved_mutex_guard_does_not_name_a_later_acquisition.md",
@@ -2937,6 +2957,41 @@ void inspect(struct node* p) {
             ranges
                 .iter()
                 .all(|row| row[0] == "same" && row[7].contains("memory(p[0..4])")),
+            "{ranges:#?}"
+        );
+    }
+
+    #[test]
+    fn a_member_range_raises_through_its_own_pointer() {
+        let records = round_trip_records(
+            "folding_a_member_pointer_inside_its_subobject.md",
+            include_str!("../../../mdtests/folding_a_member_pointer_inside_its_subobject.md"),
+        );
+        let contains = records
+            .iter()
+            .find(|row| row[2] == "ResourceContains" && row[4] == "unfold");
+        let contains = contains.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(contains[0], "same", "{contains:#?}");
+        assert_eq!(contains[7], "contains(one(q), memory(q[0..1]))");
+    }
+
+    #[test]
+    fn a_named_viewable_range_keeps_its_saved_end() {
+        let records = round_trip_records(
+            "iterated_ownership_released_cells_feed_an_external_claim.md",
+            include_str!(
+                "../../../mdtests/iterated_ownership_released_cells_feed_an_external_claim.md"
+            ),
+        );
+        let ranges = records
+            .iter()
+            .filter(|row| row[2] == "MemoryLoadable" && row[6].contains("old(gap.next)"))
+            .collect::<Vec<_>>();
+        assert!(!ranges.is_empty(), "{records:#?}");
+        assert!(
+            ranges.iter().all(|row| {
+                row[0] == "same" && row[7].contains("memory(data[(a + 1)..gap.next])")
+            }),
             "{ranges:#?}"
         );
     }

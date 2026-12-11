@@ -56,6 +56,7 @@ thread_local! {
     static STRUCTURAL_GOAL_SYNTHESIS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SYNTHESIS_QUALIFIED_SOURCES: std::cell::RefCell<Option<SurfacePropositionMap>> = const { std::cell::RefCell::new(None) };
     static SYNTHESIS_ENTRY_STATE: std::cell::RefCell<Option<ExecutionState>> = const { std::cell::RefCell::new(None) };
+    static SYNTHESIS_PROGRAM_FUNCTIONS: std::cell::RefCell<Option<ExecutionEnvironment>> = const { std::cell::RefCell::new(None) };
     /// A second reference state, named by its own recorded program point selector
     /// rather than by `old(...)`. A loop back edge needs this: the iteration
     /// entry is neither the function entry nor the current state, and the
@@ -784,6 +785,20 @@ fn named_range_bases(
         .collect::<Vec<_>>();
     bases.extend(field_pointer_bases(parameter_binding, full_state));
     bases
+}
+
+pub(super) struct ProgramFunctionSynthesisScope(Option<ExecutionEnvironment>);
+
+impl ProgramFunctionSynthesisScope {
+    pub(super) fn enter(environment: &ExecutionEnvironment) -> Self {
+        Self(SYNTHESIS_PROGRAM_FUNCTIONS.with(|slot| slot.replace(Some(environment.clone()))))
+    }
+}
+
+impl Drop for ProgramFunctionSynthesisScope {
+    fn drop(&mut self) {
+        SYNTHESIS_PROGRAM_FUNCTIONS.with(|slot| slot.replace(self.0.take()));
+    }
 }
 
 pub(super) struct QualifiedSynthesisScope(Option<SurfacePropositionMap>);
@@ -3319,30 +3334,34 @@ fn synthesize_named_range_loadable_segment(
                             .is_eq()
                     })
         })?;
-    let start = contract_expression_to_program_expression(&raise_written_word(
-        start,
-        parameter_binding,
-        state,
-        bound_variables,
-    )?)?;
-    let end = contract_expression_to_program_expression(&raise_written_word(
-        end,
-        parameter_binding,
-        state,
-        bound_variables,
-    )?)?;
+    let start = raise_written_word(start, parameter_binding, state, bound_variables)?;
+    let end = raise_written_word(end, parameter_binding, state, bound_variables)?;
+    let (Some(native_start), Some(native_end)) = (
+        contract_expression_to_program_expression(&start),
+        contract_expression_to_program_expression(&end),
+    ) else {
+        // A bound can name a saved value even when no current C expression
+        // evaluates to it. Keep that bound in the memory descriptor.
+        return Some(SyntaxProposition::ResourceViewable {
+            resource: ResourceSubject::SavedMemory {
+                base: named.surface,
+                start,
+                end: Some(end),
+            },
+        });
+    };
     Some(SyntaxProposition::Loadable {
         segment: ContractSegment {
             element_type: None,
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: named.lowered,
-            start: start.clone(),
-            end: end.clone(),
+            start: native_start,
+            end: native_end,
             surface: ContractSegmentSurface::Range {
                 base: named.surface,
-                start: SyntaxTerm::ProgramExpression(start),
-                end: SyntaxTerm::ProgramExpression(end),
+                start,
+                end,
             },
         },
     })
@@ -8671,6 +8690,12 @@ fn synthesize_resource_argument(
     {
         return Some(argument);
     }
+    if let Some(pointer) = retained.and_then(|value| value.value().pointer())
+        && !pointer.is_wide()
+        && let Some(binding) = exact_pointer_holder(pointer, state)
+    {
+        return Some(SyntaxTerm::ProgramExpression(binding));
+    }
     let written_argument = || {
         arguments.get(index).and_then(|argument| {
             synthesize_surface_resource_argument(
@@ -9167,6 +9192,7 @@ pub(super) fn synthesize_surface_resource_subject(
     if let Some(subject) = prepared_parameter_memory(range) {
         return Some(subject);
     }
+    let member_base = synthesize_named_member_range_base(range, state);
     let mut base_names_object = true;
     let surface_base = if let Some(object) = prepared_parameter_object(range.base()) {
         object
@@ -9178,6 +9204,9 @@ pub(super) fn synthesize_surface_resource_subject(
         base
     } else if let Some(object) = synthesize_resource_local_address(range.base(), state) {
         object
+    } else if let Some(pointer) = member_base.as_ref() {
+        base_names_object = false;
+        pointer.clone()
     } else {
         let Some(base) = synthesize_surface_pointer_expression(
             range.base(),
@@ -9230,6 +9259,9 @@ pub(super) fn synthesize_surface_resource_subject(
     let surface_base =
         if let Some(saved_result) = synthesize_saved_result_range_base(&surface_base, range) {
             saved_result
+        } else if member_base.as_ref() == Some(&surface_base) {
+            // The local already has the range's carrier and element type.
+            surface_base
         } else {
             // A range counts its retained element width, which need not be the
             // pointee width of the name (for example, a struct field's backing),
@@ -9364,6 +9396,41 @@ pub(super) fn synthesize_surface_resource_subject(
             },
         },
     }))
+}
+
+/// A local whose complete pointer names the member range's carrier.
+fn synthesize_named_member_range_base(
+    range: &crate::kernel::MemoryRange,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    if range.has_wide_bounds() {
+        return None;
+    }
+    range.member_carrier_within()?;
+    let (start, end) = range.bound_terms();
+    state
+        .locals()
+        .pointer_objects_at(range.base())
+        .find_map(|(name, pointer)| {
+            if !has_surface_iterator_binding(name)
+                || name.local_id().is_some_and(|id| id.is_temporary())
+                || pointer
+                    .program_type()
+                    .pointee_type()
+                    .map(ProgramType::byte_width)
+                    != Some(range.element_width())
+            {
+                return None;
+            }
+            let named = crate::kernel::MemoryRange::from_pointer_value(
+                pointer,
+                start.clone(),
+                end.clone(),
+                range.element_width(),
+            );
+            (&named == range)
+                .then(|| program_operand(ProgramExpression::Variable(surface_local_name(name))))
+        })
 }
 
 /// A range over a scalar array member of a struct the call names, `p->data[a..b]`
@@ -14334,6 +14401,26 @@ fn synthesize_surface_pointer_expression_routes(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    if let (AddressBase::Function(function), OffsetView::Constant(0)) =
+        (&pointer.base, pointer.offset.view())
+        && let Some(ProgramType::FunctionPointer(signature)) =
+            SYNTHESIS_PROGRAM_FUNCTIONS.with(|slot| {
+                Some(
+                    slot.borrow()
+                        .as_ref()?
+                        .get_function(function)?
+                        .function_pointer_type(),
+                )
+            })
+    {
+        return Some(SyntaxTerm::CUnary {
+            operand: Box::new(SyntaxTerm::Binding(function.clone())),
+            op: CUnaryOp::FunctionAddress {
+                key: function.clone(),
+                signature,
+            },
+        });
+    }
     // One frame per pointer across both pointer routes: an offset that
     // asks for this pointer again, through either route, is refused.
     let _pointer_frame =
