@@ -1704,8 +1704,7 @@ fn synthesize_local_array_element(
     if element_type != value_type || !in_declared_scalar_array(pointer, element_type) {
         return None;
     }
-    let index =
-        pointer.shared_element_index_from_base_with_width(slot, element_type.byte_width())?;
+    let index = synthesis_element_index(pointer, slot, element_type.byte_width())?;
     Some(SyntaxTerm::Index(
         Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             surface_local_name(name),
@@ -15246,6 +15245,28 @@ fn synthesize_surface_pointer_expression_routes(
         // never the contract result: one named like a Click value is
         // `program::name`, as the load route above spells it.
         return Some(program_operand(pointer));
+    }
+    // A wide index can include a proof value or a recorded read, which
+    // requires the Surface sum even though the array itself is a program local.
+    if matches!(pointer.offset.view(), OffsetView::Int64Scaled { .. })
+        && let [(name, element_type, slot)] = state
+            .locals()
+            .array_objects_with_slot_in(&pointer.base)
+            .as_slice()
+        && in_declared_scalar_array(pointer, *element_type)
+        && let Some(index) = synthesis_element_index(pointer, slot, element_type.byte_width())
+        && let Some(index) = pointer_indices::raise(
+            index.operand_view(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    {
+        let base = ProgramExpression::Variable(surface_local_name(name));
+        return Some(SyntaxTerm::Add(
+            Box::new(program_operand(base)),
+            Box::new(index),
+        ));
     }
     // An element whose index only a recorded point names, `p + at(L, i)`,
     // has no program-expression spelling; it is the Surface sum.
