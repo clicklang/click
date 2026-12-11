@@ -6615,7 +6615,7 @@ impl RecordedStates {
         &crate::kernel::BindingName,
         &ExecutionState,
     )> {
-        self.point_naming_recorded(term.into())
+        self.point_naming_recorded(term.into(), |_, _| true)
     }
 
     /// The recorded point, and the scalar local, that introduced `variable`:
@@ -6627,13 +6627,14 @@ impl RecordedStates {
     ) -> Option<(&ProgramPointSelector, &crate::kernel::BindingName)> {
         let leaf = crate::kernel::WrittenMachineLeaf::Variable(variable);
         let (selector, name, _) =
-            self.point_naming_recorded(crate::kernel::RecordedInteger::Leaf(leaf))?;
+            self.point_naming_recorded(crate::kernel::RecordedInteger::Leaf(leaf), |_, _| true)?;
         Some((selector, name))
     }
 
     fn point_naming_recorded(
         &self,
         term: crate::kernel::RecordedInteger<'_>,
+        accepts: impl Fn(&crate::kernel::BindingName, &ExecutionState) -> bool,
     ) -> Option<(
         &ProgramPointSelector,
         &crate::kernel::BindingName,
@@ -6651,6 +6652,7 @@ impl RecordedStates {
             crate::instrumentation::record_deterministic_work(1);
             if let Some(state) = self.get_exact(selector)
                 && state.locals().holds_integer(name, term)
+                && accepts(name, state)
             {
                 return Some((selector, name, state));
             }

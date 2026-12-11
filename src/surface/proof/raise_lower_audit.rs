@@ -1022,6 +1022,34 @@ void inspect(struct cell *slot, struct cell *replacement) {
     }
 
     #[test]
+    fn a_read_through_a_packed_call_result_names_the_saved_word() {
+        let lines = raised_round_trips(
+            "a_cast_contract_crosses_a_call_with_an_explicit_postcondition.md",
+            include_str!(
+                "../../../mdtests/a_cast_contract_crosses_a_call_with_an_explicit_postcondition.md"
+            ),
+        );
+        let read = "load<int32>(at(statement(0).exit, ((copied & 18446744073709551614u64) as Pointer))) == p->value";
+        assert!(
+            lines.contains(&("same".to_string(), read.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn the_first_field_of_a_proof_binder_uses_its_member_address() {
+        let lines = raised_round_trips(
+            "egraph_resource_pointer_load_alias.md",
+            include_str!("../../../mdtests/egraph_resource_pointer_load_alias.md"),
+        );
+        let equality = "&(p->next) == &(id->next)";
+        assert!(
+            lines.contains(&("same".to_string(), equality.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
     fn a_call_reads_through_a_forward_declared_record_pointer() {
         let records = round_trip_records(
             "forward_declared_record_pointer.md",

@@ -1867,6 +1867,24 @@ fn proof_binder_name(variable: Variable) -> Option<SurfaceBinder> {
 }
 
 thread_local! {
+    static PROOF_BINDER_VALUES: std::cell::RefCell<PersistentBinderMap<SyntaxTerm>> = Default::default();
+}
+
+pub(super) struct ProofBinderValuesScope(PersistentBinderMap<SyntaxTerm>);
+
+impl ProofBinderValuesScope {
+    pub(super) fn enter(values: PersistentBinderMap<SyntaxTerm>) -> Self {
+        Self(PROOF_BINDER_VALUES.with(|slot| slot.replace(values)))
+    }
+}
+
+impl Drop for ProofBinderValuesScope {
+    fn drop(&mut self) {
+        PROOF_BINDER_VALUES.with(|slot| slot.replace(std::mem::take(&mut self.0)));
+    }
+}
+
+thread_local! {
     static PROOF_LOCAL_VALUE_NAMES: std::cell::RefCell<Vec<pointer_names::NamedValue>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -10428,12 +10446,16 @@ fn synthesize_cell_place(
     let address =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)
             .or_else(|| {
-            // A callback postcondition can read through its return pointer
-            // from a view recorded before the result had a local name.
-            function_result_pointer_name(|result| {
-                result.address().shared().syntax_equal(pointer.shared())
+                // A callback postcondition can read through its return pointer
+                // from a view recorded before the result had a local name.
+                function_result_pointer_name(|result| {
+                    result.address().shared().syntax_equal(pointer.shared())
+                })
             })
-        })?;
+            .or_else(|| {
+                let word = pointer.shared().integer_address_operand()?;
+                raise_integer_address_pointer(word, parameter_binding, state, bound_variables)
+            })?;
     // A pointer load no place names spells at Click's untyped `Pointer`,
     // whatever type the kernel decoded it at (`design/loads.md`, "Raising").
     let load_type = if untyped {
@@ -11303,22 +11325,81 @@ fn raise_integer_address_pointer(
     let (MachineIntegerType::UInt64, word) = word.old_form().written_integer_operand()? else {
         return None;
     };
-    // Keep a literal mask and its pointer cast at the recorded word read.
-    let mask_on_left = match word.binary() {
+    let masked = match word.binary() {
         Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
-            if left.written_literal_bits().is_some() && right.written_read_point().is_some() =>
+            if left.written_literal_bits().is_some() =>
         {
-            Some(true)
+            Some((right, true))
         }
         Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
-            if right.written_literal_bits().is_some() && left.written_read_point().is_some() =>
+            if right.written_literal_bits().is_some() =>
         {
-            Some(false)
+            Some((left, false))
         }
         _ => None,
     };
-    let word = raise_written_word(word, parameter_binding, state, bound_variables)?;
-    synthesize_integer_pointer_cast(word, ProgramType::Pointer, None, mask_on_left, None, false)
+    let expression = raise_written_word(word, parameter_binding, state, bound_variables)?;
+    if let Some((operand, mask_on_left)) = masked
+        && let SyntaxTerm::BitwiseAnd(left, right) = &expression
+    {
+        let (source, mask) = if mask_on_left {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        if matches!(source.as_ref(), SyntaxTerm::RegionResult(_)) {
+            // A cast needs a C operand. A local assigned the call result
+            // names the same word at the point where the local holds it.
+            let key = match operand {
+                MachineOperandView::Old(term) => crate::kernel::RecordedInteger::from(term),
+                MachineOperandView::Shared(_) => {
+                    crate::kernel::RecordedInteger::Leaf(operand.written_leaf()?)
+                }
+            };
+            let (selector, local) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                let slot = slot.borrow();
+                let (selector, name, _) =
+                    slot.as_ref()?.point_naming_recorded(key, |name, state| {
+                        !name
+                            .local_id()
+                            .is_some_and(crate::kernel::LocalBindingId::is_temporary)
+                            && has_surface_iterator_binding(name)
+                            && state
+                                .locals()
+                                .get(name)
+                                .is_some_and(|held| held.program_type() == ProgramType::UInt64)
+                    })?;
+                Some((
+                    selector.clone(),
+                    program_operand(ProgramExpression::Variable(surface_local_name(name))),
+                ))
+            })?;
+            let local = Box::new(local);
+            let (left, right) = if mask_on_left {
+                (mask.clone(), local)
+            } else {
+                (local, mask.clone())
+            };
+            return Some(SyntaxTerm::At {
+                selector,
+                expression: Box::new(synthesize_observation_operand(
+                    SyntaxTerm::BitwiseAnd(left, right),
+                    ProgramType::Pointer,
+                )?),
+            });
+        }
+    }
+    // Keep a literal mask and its pointer cast at the recorded word read.
+    let mask_on_left =
+        masked.and_then(|(operand, left)| operand.written_read_point().map(|_| left));
+    synthesize_integer_pointer_cast(
+        expression,
+        ProgramType::Pointer,
+        None,
+        mask_on_left,
+        None,
+        false,
+    )
 }
 
 /// The retiring native-word raise. The `omt-census` build counts each call
@@ -14022,7 +14103,10 @@ fn synthesize_pointer_equality_operand(
     }
     let binder_addressed = binder_addressed_pointer(value, bound_variables);
     match binder_addressed {
-        Some(BinderAddressed::Own(binder)) => return Some(SyntaxTerm::ProgramExpression(binder)),
+        Some(BinderAddressed::Own(binder)) => {
+            return synthesize_binder_member_address(value, &binder)
+                .or(Some(SyntaxTerm::ProgramExpression(binder)));
+        }
         // A C local can hold exactly this value, such as the read a
         // binder's address was recovered for.
         Some(BinderAddressed::Foreign | BinderAddressed::UnnamedOwn) => {
@@ -14359,12 +14443,64 @@ fn synthesize_member_subobject_address(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
+    synthesize_member_address_in(pointer, width, program_type, || {
+        range_struct_owners(parameter_binding, state)
+    })
+}
+
+/// A binder's initial member shares the binder's address. The complete
+/// subobject pointer names the field through that binder's declared layout.
+fn synthesize_binder_member_address(
+    value: &crate::kernel::Pointer,
+    binder: &ProgramExpression,
+) -> Option<SyntaxTerm> {
+    let ProgramExpression::Variable(name) = binder else {
+        return None;
+    };
+    let bounds = value.shared().node().array.bounds()?;
+    if bounds.start != value.shared().node().address {
+        return None;
+    }
+    let width = bounds.written_width().word32_constant()?;
+    let held = PROOF_BINDER_VALUES.with(|slot| {
+        let slot = slot.borrow();
+        let SyntaxTerm::ProgramExpression(expression) = slot.get(name.source_spelling()?)? else {
+            return None;
+        };
+        Some(expression.pointer_literal()?.clone())
+    })?;
+    if held.address() != value.address()
+        || held.provenance() != value.provenance()
+        || held.program_type() == value.program_type()
+    {
+        return None;
+    }
+    let crate::kernel::effective_type::CAccessClass::Struct(record) = held.object_class()? else {
+        return None;
+    };
+    let layout = SYNTHESIS_STRUCT_OWNERS
+        .with(|slot| slot.borrow().as_ref()?.structs.get(record.tag()).cloned())?;
+    synthesize_member_address_in(value.address(), width, value.program_type(), || {
+        [StructOwner {
+            base: binder.clone(),
+            pointer: held,
+            layout,
+        }]
+    })
+}
+
+fn synthesize_member_address_in<Owners: IntoIterator<Item = StructOwner>>(
+    pointer: &Address,
+    width: u32,
+    program_type: ProgramType,
+    owners: impl FnOnce() -> Owners,
+) -> Option<SyntaxTerm> {
     let pointee = program_type.pointee_type();
     let void_view = program_type == ProgramType::VoidPointer;
     if !void_view && pointee.is_none_or(|ty| ty.byte_width() != width) {
         return None;
     }
-    for owner in range_struct_owners(parameter_binding, state) {
+    for owner in owners() {
         let Some(offset) = pointer
             .shared_element_index_from_base_with_width(&owner.pointer, 1)
             .and_then(|index| index.operand_view().word32_constant())
