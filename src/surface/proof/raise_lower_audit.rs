@@ -2717,6 +2717,26 @@ void inspect(struct node* p) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: audits a complete tree traversal proof"]
+    fn a_constructor_pointer_cast_can_name_a_saved_word_address() {
+        let records = round_trip_records(
+            "rb_next_rejects_a_dropped_context.md",
+            include_str!("../../../mdtests/rb_next_rejects_a_dropped_context.md"),
+        );
+        let casts = records
+            .iter()
+            .filter(|row| {
+                row[2] == "equal:algebraic"
+                    && row[7].contains("RbTree::Node(")
+                    && row[7].contains("let saved_pointer: Pointer")
+            })
+            .collect::<Vec<_>>();
+        assert!(!casts.is_empty(), "{records:#?}");
+        assert!(casts.iter().all(|row| row[0] == "same"), "{casts:#?}");
+    }
+
+    #[test]
     fn a_refold_binds_the_closed_bodys_private_witness() {
         let records = round_trip_records(
             "named_witness_only_resource_refolds.md",
