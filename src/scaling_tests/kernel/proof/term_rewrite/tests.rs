@@ -33,11 +33,17 @@ fn complete_word_cast_rewrite_uses_the_selected_cell_at_every_memory_size() {
             &cell,
         );
         let mut rewrite = TermRewrite::for_bits(&from, &to);
-        let (output, units) = crate::instrumentation::measure_deterministic_work(|| {
-            rewrite.rewrite_pointer_operands(cast.clone(), null.clone())
-        });
-        assert_eq!(output, [cast, null.clone()]);
-        assert!(!rewrite.replaced_anything());
+        let ([rewritten, untouched_null], units) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                rewrite.rewrite_pointer_operands(cast.clone(), null.clone())
+            });
+        assert_eq!(
+            rewritten.address(),
+            &Address::from_integer_address(to.clone()).unwrap()
+        );
+        assert!(rewritten.same_provenance_as(&cast));
+        assert_eq!(untouched_null, null);
+        assert!(rewrite.replaced_anything());
         work.push(units);
     }
     assert!(work[2] <= work[0] + 8, "{work:?}");

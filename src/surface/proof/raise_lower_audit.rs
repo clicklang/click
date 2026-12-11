@@ -2155,22 +2155,25 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
-    fn a_numeric_word_rewrite_keeps_the_complete_cast_read() {
-        let records = round_trip_records(
-            "model_pointer_numeric_address_does_not_preserve_view.md",
-            include_str!(
-                "../../../mdtests/model_pointer_numeric_address_does_not_preserve_view.md"
-            ),
-        );
-        let equalities = records
-            .iter()
-            .filter(|row| row[2] == "condition:PointerEqual")
-            .collect::<Vec<_>>();
-        assert!(!equalities.is_empty(), "{records:#?}");
-        assert!(
-            equalities.iter().all(|row| row[0] == "same"),
-            "{equalities:#?}"
-        );
+    fn a_packed_parent_word_rewrite_can_read_another_cell() {
+        let c = "struct node { unsigned long word; };\n\
+                 void check(struct node *source, struct node *copy, struct node *parent) {}";
+        let proof = r#"
+verifying "packed.c";
+void check(struct node* source, struct node* copy, struct node* parent) {
+    views source->word;
+    views copy->word;
+    requires source == copy;
+    requires source->word == copy->word;
+    requires ((copy->word & ~3u64) as (struct node *)) == parent;
+    ensures ((source->word & ~3u64) as (struct node *)) == parent;
+} by {
+    step_until(function.exit);
+    rewrite(source->word, copy->word);
+    close();
+}
+"#;
+        crate::surface::verify_c_sources(proof, &[("packed.c", c)]).unwrap();
     }
 
     /// Each fact's outcome and the text it raised to.
