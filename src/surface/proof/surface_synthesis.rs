@@ -6888,6 +6888,40 @@ fn raise_predicate_pointer_argument(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    // A byte argument can retain a scalar member's own bounds. The
+    // untyped pointer cast keeps that view when selecting the byte type.
+    if pointer.program_type().is_character_pointer()
+        && pointer.shared().node().array.owner().is_none()
+        && let Some(bounds) = pointer.bounds()
+        && bounds.start() == pointer.address()
+        && let Some(width) = bounds.constant_width()
+        && let Some(binding) = state
+            .locals()
+            .name_for_slot(&pointer.address().with_offset(AddressOffset::constant(0)))
+        && binding.source_spelling().is_some()
+        && let Some(owner) = state.locals().aggregate_object_pointer(binding)
+        && let Some(layout) = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+            slot.borrow()
+                .as_ref()?
+                .structs
+                .get(binding.struct_name()?)
+                .cloned()
+        })
+        && pointer.provenance() == owner
+        && let Some(member) =
+            synthesize_member_address_in(pointer.address(), width, ProgramType::VoidPointer, || {
+                [StructOwner {
+                    base: ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable(
+                        surface_local_name(binding),
+                    ))),
+                    pointer: crate::kernel::Pointer::new(owner.clone(), ProgramType::Int32Pointer),
+                    layout,
+                }]
+            })
+    {
+        let member = synthesize_observation_operand(member, ProgramType::Pointer)?;
+        return synthesize_observation_operand(member, pointer.program_type());
+    }
     // A predicate over an aggregate local needs its declared pointee view.
     // The exact slot names the aggregate before the generic address routes
     // spell its byte storage.
@@ -10295,6 +10329,41 @@ fn in_four_byte_units(base: ProgramExpression) -> ProgramExpression {
     }
 }
 
+/// Retag the base of an already displaced pointer before applying its index.
+fn four_byte_pointer_base(base: ProgramExpression) -> ProgramExpression {
+    match base {
+        ProgramExpression::Add(base, index) => {
+            ProgramExpression::Add(Box::new(four_byte_pointer_base(*base)), index)
+        }
+        base => as_four_byte_carrier(base),
+    }
+}
+
+/// Keep a program binding distinguishable from a proof value of the same
+/// name when the index came through a native arithmetic expression.
+fn qualify_program_index(index: &ProgramExpression) -> Option<SyntaxTerm> {
+    let (left, right, operator): (_, _, fn(Box<SyntaxTerm>, Box<SyntaxTerm>) -> SyntaxTerm) =
+        match index {
+            ProgramExpression::Variable(name)
+                if crate::surface::is_click_value_name(name.clone()) =>
+            {
+                return Some(SyntaxTerm::ProgramBinding(name.to_string()));
+            }
+            ProgramExpression::Add(left, right) => (left, right, SyntaxTerm::Add),
+            ProgramExpression::Subtract(left, right) => (left, right, SyntaxTerm::Subtract),
+            ProgramExpression::Multiply(left, right) => (left, right, SyntaxTerm::Multiply),
+            _ => return None,
+        };
+    let (raised_left, raised_right) = (qualify_program_index(left), qualify_program_index(right));
+    if raised_left.is_none() && raised_right.is_none() {
+        return None;
+    }
+    Some(operator(
+        Box::new(raised_left.unwrap_or_else(|| program_operand(left.as_ref().clone()))),
+        Box::new(raised_right.unwrap_or_else(|| program_operand(right.as_ref().clone()))),
+    ))
+}
+
 /// The pointer `byte_offset` bytes, a multiple of four, past `base`. Off a
 /// C name declared to point to a struct, the struct's layout decides: the
 /// declared scalar field at that offset is spelled `&base->field`, and any
@@ -10462,6 +10531,12 @@ pub(super) fn synthesize_surface_pointer_offset(
                     state,
                     bound_variables,
                 )?)?;
+                if let Some(index) = qualify_program_index(&index) {
+                    return Some(SyntaxTerm::Add(
+                        Box::new(program_operand(four_byte_pointer_base(base))),
+                        Box::new(index),
+                    ));
+                }
                 Some(SyntaxTerm::ProgramExpression(ProgramExpression::Add(
                     Box::new(in_four_byte_units(base)),
                     Box::new(index),
@@ -15672,18 +15747,23 @@ fn synthesize_surface_pointer_expression_routes(
             expression: Box::new(expression),
         });
     }
-    if let Some(pointer) =
+    if let Some(raised) =
         synthesize_surface_pointer_in_frame(pointer, parameter_binding, state, bound_variables)
     {
-        if let ProgramExpression::Variable(name) = &pointer
+        if let ProgramExpression::Variable(name) = &raised
             && let Some(result) = synthesize_call_capture(state, name)
         {
             return Some(result);
         }
+        if pointer.base == AddressBase::ExternalArgument
+            && let Some(qualified) = qualify_program_index(&raised)
+        {
+            return Some(qualified);
+        }
         // `synthesize_surface_pointer` names a program parameter or local,
         // never the contract result: one named like a Click value is
         // `program::name`, as the load route above spells it.
-        return Some(program_operand(pointer));
+        return Some(program_operand(raised));
     }
     // A wide index can include a proof value or a recorded read, which
     // requires the Surface sum even though the array itself is a program local.
