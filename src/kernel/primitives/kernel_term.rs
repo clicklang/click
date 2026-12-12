@@ -2538,7 +2538,7 @@ impl KernelTerm {
     }
 
     /// The formats whose owned reads are interned as typed descriptors, not
-    /// written slots (P3: UInt64 in step 1, Int64 in step 3, the 32-bit formats in step 4).
+    /// written slots (P3: UInt64 in step 1, Int64 in step 3, the 32-bit formats in step 4, the 16- and 8-bit formats in step 5).
     pub(in crate::kernel) const fn owns_reads_as_descriptor(format: MachineIntegerType) -> bool {
         matches!(
             format,
@@ -2546,6 +2546,10 @@ impl KernelTerm {
                 | MachineIntegerType::Int64
                 | MachineIntegerType::Int32
                 | MachineIntegerType::UInt32
+                | MachineIntegerType::Int16
+                | MachineIntegerType::UInt16
+                | MachineIntegerType::Int8
+                | MachineIntegerType::UInt8
         )
     }
 
