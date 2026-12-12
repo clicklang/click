@@ -5323,7 +5323,7 @@ impl AlgebraicArgument {
         }
         let _conversion = crate::omt_census::enter("algebraic_argument");
         self.0.old_form.get_or_init(|| {
-            let root = self.0.root.as_ref().expect("algebraic argument source");
+            let root = self.root().expect("algebraic argument source");
             match crate::kernel::KernelTermExport::default().argument(root) {
                 Ok(PureFunctionArgument::Algebraic(argument)) => argument.into_old_form(),
                 _ => panic!("typed call argument"),

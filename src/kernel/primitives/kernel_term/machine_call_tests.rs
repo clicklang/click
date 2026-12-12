@@ -822,6 +822,7 @@ fn algebraic_call_arguments_keep_their_root_until_a_reader_asks() {
     let [PureFunctionArgument::Algebraic(argument)] = arguments.as_slice() else {
         panic!("an algebraic argument: {arguments:?}");
     };
+    assert_eq!(argument.root(), Some(&root));
     // A reader's export is the old form the eager export built, and the
     // argument is the same argument for equality, order and hashing.
     let eager = PureFunctionArgument::algebraic(written.clone());
