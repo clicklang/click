@@ -1164,8 +1164,8 @@ need scoped checks.
 **M1, reads, caches and history (coverage gap).** Fix the read or store while
 growing prior states, cached cells, compact runs and holes independently;
 measure cold misses and repeated reads, and grow overwritten pieces as a
-separate output-sized control. The open program-point migration work is in
-[the smart-tactics roadmap item](https://github.com/clicklang/click/blob/master/roadmap/smart-tactics.md).
+separate output-sized control. The [point-named read audit](https://github.com/clicklang/click/blob/master/design/point-named-reads.md#regression-coverage)
+checks naming consistency independently of these cost measurements.
 
 **J1, branches and loops (coverage gap).**
 `interface_abstraction_work_scales_with_unrelated_locals_and_memory` allows 3x

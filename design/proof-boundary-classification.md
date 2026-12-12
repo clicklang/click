@@ -222,8 +222,8 @@ aliases and access (L1), ownership candidates (R2), and call framing (C1). The
   closed; use its current closure checklist rather than reopening those groups.
   Representation costs can occur without any `ProofSearch` call; do not duplicate
   their fixes here.
-  Memory-history coverage M1 belongs with the program-point memory migration in `roadmap/smart-tactics.md`;
-  scaling lifecycle E1 and quantifier Q1 retain their existing deferred owners.
+  The [operation audit ledger](../docs/internals/verification-efficiency.md#operation-audit-ledger)
+  tracks memory-history coverage M1. Scaling lifecycle E1 and quantifier Q1 retain their existing deferred owners.
 
 The inventory contains 662 reference records, not 662 obligations to remove.
 The classified mixed records are no longer an unknown pile. What remains

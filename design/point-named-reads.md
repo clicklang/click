@@ -5,13 +5,40 @@ lose their memory snapshot in four steps. Step 4's design (the path-graph
 context) approved 2026-12-03. P0 is implemented, and logical
 integer reads ask `ProgramPoint::read_version`.
 
+## Regression coverage
+
+The nightly test `every_mdtest_reports_its_mixed_read_names` checks integer
+reads registered in the equality graph. For each memory state, address and
+read kind it fails if both point and memory names occur. It reports the
+producer of each memory-named read before failing. A verifier thread panic
+or an empty selection also fails the test.
+
+```sh
+cargo test --locked --lib every_mdtest_reports_its_mixed_read_names -- --ignored --nocapture
+```
+
+Set `CLICK_MIXED_READ_NAMES_ONLY` to a fixture stem for diagnosis. Unset it
+for the full run. The unfiltered run on the `a60fb8df65` corpus found zero
+mixed names across 6,742 fixtures. This result does not establish that every
+read has a point. The audit cannot detect a producer that only uses memory
+names or a read kind outside the integer registrations.
+
+When extending coverage, check the selected version and the raise/lower
+round trip through joins, calls, loop views and composite resource bodies.
+Keep the body's incoming point fixed as earlier clauses expose cells to
+later ones. Check uninitialized access separately from initialized ranges.
+Exercise typed reads, pointer provenance, symbolic offsets and reads
+assembled from bytes. For a read without a point ID, `synthesize_at_read_origin`
+still uses `synthesize_at_memory`. Identify its callers before removing that
+path. The [memory-history checks](../docs/internals/verification-efficiency.md#memory-history-checking-boundaries)
+cover the independent cost of selecting a version.
+
 ## Problem
 
-The program-point migration (`roadmap/smart-tactics.md`, "Program-point memory
-migration") moves reads from names keyed by a memory snapshot to names keyed
-by a program point, and then deletes the legacy snapshot walk
-(`resource_tracker::last_same_version_point`). Slices so far have each taken one
-narrow read shape. A general slice does not survive the test corpus.
+A read named by its program point and the same read named by a memory
+snapshot can become two terms that no proof rule relates. Migrate all
+producers of a given read shape together. The original attempt to migrate
+all shapes at once exposed dependencies on the old equality rules.
 
 The general slice tried on 2026-11-22: a read of a caller cell at a symbolic
 offset is named at the start of the recorded suffix in which every step left
