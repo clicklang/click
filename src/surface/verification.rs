@@ -3764,14 +3764,6 @@ fn program_assumptions_parsed(
     Ok(assumptions)
 }
 
-/// The allocator function `name` names, which the C front end models as an
-/// allocation rather than a call.
-fn c_allocator_function(name: &str) -> Option<&'static str> {
-    ["malloc", "calloc", "realloc", "free"]
-        .into_iter()
-        .find(|function| *function == name)
-}
-
 /// The functions the modeled-pthread runtime specifies instead of executing:
 /// assumed to terminate, since the trusted specification stands in for them.
 fn modeled_thread_runtime_names() -> impl Iterator<Item = String> {
@@ -4228,7 +4220,7 @@ fn c_statement_calls_recording(
                 if let Some(callee) = callee {
                     collect_function_addresses(&callee.pointer, &mut dependencies);
                 } else if !function_pointer_names.contains(function_name) {
-                    match c_allocator_function(function_name) {
+                    match syntax::allocator::named(function_name) {
                         Some(function) => {
                             operations.insert((ModelFamily::Allocator, function));
                         }
@@ -4283,11 +4275,15 @@ fn c_statement_calls_recording(
                     syntax::CStatement::HeapAllocate { zeroed, .. } => {
                         operations.insert((
                             ModelFamily::Allocator,
-                            if *zeroed { "calloc" } else { "malloc" },
+                            if *zeroed {
+                                syntax::allocator::CALLOC
+                            } else {
+                                syntax::allocator::MALLOC
+                            },
                         ));
                     }
                     syntax::CStatement::HeapFree { .. } => {
-                        operations.insert((ModelFamily::Allocator, "free"));
+                        operations.insert((ModelFamily::Allocator, syntax::allocator::FREE));
                     }
                     _ => {}
                 }

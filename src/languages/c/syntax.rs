@@ -7747,135 +7747,10 @@ impl CFunctionHeader {
     }
 }
 
-/// A type in the C prototype of a standard-library function Click specifies.
-/// Every target is LP64, so `size_t` is `unsigned long`, Click's `uint64`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum LibraryType {
-    Void,
-    Int,
-    IntPointer,
-    Float,
-    Double,
-    SizeT,
-    VoidPointer,
-    ConstVoidPointer,
-    ConstCharPointer,
-}
-
-impl LibraryType {
-    /// Whether a declared type is this one. Plain `char` is distinct from
-    /// `signed char` and `unsigned char`, and a pointee's qualifiers are part
-    /// of a pointer's type; a parameter's own top-level qualifiers are not
-    /// (C11 6.7.6.3p15).
-    fn matches(
-        self,
-        interface_type: InterfaceType,
-        pointee_constant: bool,
-        pointee_volatile: bool,
-        nominal: bool,
-    ) -> bool {
-        if nominal || pointee_volatile {
-            return false;
-        }
-        match self {
-            Self::Void => interface_type == InterfaceType::Void,
-            Self::Int => interface_type == InterfaceType::Int32,
-            Self::IntPointer => interface_type == InterfaceType::Int32Pointer && !pointee_constant,
-            Self::Float => interface_type == InterfaceType::Float32,
-            Self::Double => interface_type == InterfaceType::Float64,
-            // `size_t` is `unsigned long`, never `unsigned long long`.
-            Self::SizeT => interface_type == InterfaceType::UInt64(LongRank::Long),
-            Self::VoidPointer => interface_type == InterfaceType::VoidPointer && !pointee_constant,
-            Self::ConstVoidPointer => {
-                interface_type == InterfaceType::VoidPointer && pointee_constant
-            }
-            Self::ConstCharPointer => {
-                matches!(interface_type, InterfaceType::CharPointer(_)) && pointee_constant
-            }
-        }
-    }
-}
-
-/// The native prototype of each library function Click specifies. A call binds to Click's
-/// specification by the function's name, so a declaration of one of these
-/// names must have the library's type.
-const LIBRARY_PROTOTYPES: &[(&str, &str, LibraryType, &[LibraryType])] = {
-    use LibraryType::*;
-    &[
-        (
-            "memcpy",
-            "void *memcpy(void *dest, const void *src, size_t n)",
-            VoidPointer,
-            &[VoidPointer, ConstVoidPointer, SizeT],
-        ),
-        (
-            "memcmp",
-            "int memcmp(const void *s1, const void *s2, size_t n)",
-            Int,
-            &[ConstVoidPointer, ConstVoidPointer, SizeT],
-        ),
-        (
-            "memset",
-            "void *memset(void *s, int c, size_t n)",
-            VoidPointer,
-            &[VoidPointer, Int, SizeT],
-        ),
-        (
-            "strlen",
-            "size_t strlen(const char *s)",
-            SizeT,
-            &[ConstCharPointer],
-        ),
-        ("malloc", "void *malloc(size_t size)", VoidPointer, &[SizeT]),
-        (
-            "calloc",
-            "void *calloc(size_t count, size_t size)",
-            VoidPointer,
-            &[SizeT, SizeT],
-        ),
-        (
-            "realloc",
-            "void *realloc(void *pointer, size_t size)",
-            VoidPointer,
-            &[VoidPointer, SizeT],
-        ),
-        ("free", "void free(void *pointer)", Void, &[VoidPointer]),
-        ("__builtin_abort", "void __builtin_abort(void)", Void, &[]),
-        (
-            "__errno_location",
-            "int *__errno_location(void)",
-            IntPointer,
-            &[],
-        ),
-        ("fabs", "double fabs(double x)", Double, &[Double]),
-        ("fabsf", "float fabsf(float x)", Float, &[Float]),
-        (
-            "__builtin_isinf_sign",
-            "int __builtin_isinf_sign(double x)",
-            Int,
-            &[Double],
-        ),
-    ]
+mod standard_library;
+pub(crate) use standard_library::{
+    allocator, library_contract_module, library_contract_module_named,
 };
-
-/// The Click library module whose contract a C declaration of `header` brings.
-/// The allocator family is part of the kernel's allocation model and brings no module.
-pub(crate) fn library_contract_module(header: &CFunctionHeader) -> Option<&'static str> {
-    let (name, ..) = library_function_prototype(header)?;
-    library_contract_module_named(name)
-}
-
-/// The Click library module whose contract a call to the library function
-/// `name` uses; see [`library_contract_module`].
-pub(crate) fn library_contract_module_named(name: &str) -> Option<&'static str> {
-    match name {
-        "memcpy" | "memcmp" | "memset" | "strlen" => Some("library/c/string.interface.click"),
-        "__errno_location" => Some("library/c/errno.interface.click"),
-        "__builtin_abort" => Some("library/c/assert.interface.click"),
-        "fabs" | "fabsf" | "__builtin_isinf_sign" => Some("library/c/math.interface.click"),
-        _ => None,
-    }
-}
 
 /// The `extern` contract a C library declaration of `header` brings, read
 /// with the sidecar as a C++ library interface is: `fprintf`, declared as the
@@ -7937,51 +7812,6 @@ fn formatted_output_prototype(header: &CFunctionHeader) -> bool {
                     && matches!(format.interface_type, InterfaceType::CharPointer(_))
                     && format.pointee_constant
         )
-}
-
-/// The library function Click specifies that `header` declares with
-/// external linkage, by its C name or its linked symbol: the function's
-/// name, its standard prototype, and whether the declared type is
-/// compatible with that prototype.
-fn library_function_prototype(
-    header: &CFunctionHeader,
-) -> Option<(&'static str, &'static str, bool)> {
-    if header.internal_linkage {
-        return None;
-    }
-    let (name, prototype, return_type, parameters) =
-        LIBRARY_PROTOTYPES.iter().find(|(name, ..)| {
-            *name == header.linkage_name() || *name == header.source_name.as_str()
-        })?;
-    let compatible = !header.variadic
-        && !header.opaque_signature
-        && return_type.matches(
-            header.return_type,
-            header.return_pointee_constant,
-            false,
-            header.return_struct_name.is_some() || header.return_pointer_struct_name.is_some(),
-        )
-        // A declaration without a prototype is compatible with a prototype
-        // whose parameter types are unchanged by the default argument
-        // promotions, as each library prototype's are (C11 6.7.6.3p15).
-        && (header.empty_parameter_list
-            || header.parameters.len() == parameters.len()
-                && header
-                    .parameters
-            .iter()
-            .zip(parameters.iter())
-            .all(|(parameter, expected)| {
-                !parameter.reference
-                    && expected.matches(
-                        parameter.interface_type,
-                        parameter.pointee_constant,
-                        parameter.pointee_volatile,
-                        parameter.struct_name.is_some()
-                            || parameter.union_name.is_some()
-                            || parameter.function_pointer_signature.is_some(),
-                    )
-            }));
-    Some((*name, *prototype, compatible))
 }
 
 /// A `long long` scalar, pointer, or array type spelled in C: Click's
@@ -10482,24 +10312,20 @@ impl Parser {
         header: &CFunctionHeader,
         definition: bool,
     ) -> Result<(), CSyntaxError> {
-        if let Some((name, prototype, compatible)) = library_function_prototype(header) {
+        if let Some((library, function)) = standard_library::declared(header) {
+            let name = function.name;
+            let prototype = function.declaration;
             if definition {
                 return Err(self.error_at_position(header.name_position.clone(), format!(
                     "definition of the C library function `{name}` is not supported: the name is reserved for the library (C11 7.1.3), GCC and Clang compile a call to `{name}` as a call to the library's `{prototype}` and may evaluate it by the library's specification rather than this body unless the translation unit is built with `-ffreestanding` or `-fno-builtin`, which no Click target is, and Click checks each call against its specification of `{name}`; rename the function, or give it internal linkage with `static`"
                 )));
             }
-            if !compatible {
+            if !function.compatible(header) {
                 return Err(self.error_at_position(header.name_position.clone(), format!(
                     "declaration of `{}` has type `{}`, which is incompatible with the C library's `{prototype}` (C11 6.7.6.3p15); Clang diagnoses it as an incompatible redeclaration of the library function, GCC and Clang reject it when the library's header is included, and Click specifies `{name}` only with the library's type; include `<{library_header}>` instead of declaring `{name}`, or declare it exactly as `{prototype}`",
                     header.source_name,
                     describe_function_header_type(header),
-                    library_header = match name {
-                        "malloc" | "calloc" | "realloc" | "free" => "stdlib.h",
-                        "__errno_location" => "errno.h",
-                        "__builtin_abort" => "assert.h",
-                        "fabs" | "fabsf" | "__builtin_isinf_sign" => "math.h",
-                        _ => "string.h",
-                    },
+                    library_header = library.header,
                 )));
             }
         }
@@ -12819,9 +12645,9 @@ impl Parser {
                     })
                 }
                 Some(other) => {
-                    if other == "free" && self.peek_next() == Some(&Token::LParen) {
+                    if other == allocator::FREE && self.peek_next() == Some(&Token::LParen) {
                         self.position += 1;
-                        let arguments = self.parse_call_arguments(Some("free"))?;
+                        let arguments = self.parse_call_arguments(Some(allocator::FREE))?;
                         self.expect(Token::Semicolon)?;
                         let [pointer] = arguments.as_slice() else {
                             return Err(self.error_here(format!(
@@ -12835,7 +12661,7 @@ impl Parser {
                         })
                     } else if self.peek_next() == Some(&Token::LParen) {
                         let source_name = self.expect_ident("function name")?;
-                        if matches!(source_name.as_str(), "malloc" | "calloc" | "realloc") {
+                        if allocator::named(&source_name).is_some() {
                             return Err(
                                 self.error_here("the allocation result may not be discarded")
                             );
@@ -14531,7 +14357,7 @@ impl Parser {
         {
             return Err(self.error_here("cannot discard const qualification from a call result"));
         }
-        if function_name == "realloc" {
+        if function_name == allocator::REALLOC {
             if arguments.len() != 2 {
                 return Err(self.error_here(format!(
                     "`realloc` expects two arguments, got {}",
@@ -14574,7 +14400,10 @@ impl Parser {
                 ),
             ));
         }
-        if !matches!(function_name.as_str(), "malloc" | "calloc") {
+        if !matches!(
+            function_name.as_str(),
+            allocator::MALLOC | allocator::CALLOC
+        ) {
             if self.function_declaration_for_call(&function_name).is_some() {
                 let call = CExpression::Call {
                     function_name: function_name.clone(),
@@ -14638,7 +14467,7 @@ impl Parser {
                 site: CSite::NONE,
             });
         }
-        let zeroed = function_name == "calloc";
+        let zeroed = function_name == allocator::CALLOC;
         let bytes = if zeroed {
             let [count, element_size] = arguments.as_slice() else {
                 return Err(self.error_here(format!(
@@ -16946,10 +16775,7 @@ impl Parser {
                 arguments,
                 position,
             } => {
-                if matches!(
-                    function_name.as_str(),
-                    "malloc" | "calloc" | "realloc" | "free"
-                ) {
+                if allocator::named(&function_name).is_some() {
                     return Err(self.error_at_position(
                         position,
                         "allocation and deallocation builtins must be used in statement form",
@@ -17818,10 +17644,10 @@ impl Parser {
         let Some(header) = self.function_declarations.get(name) else {
             return;
         };
-        let Some((library, _, true)) = library_function_prototype(header) else {
+        let Some((library, function)) = standard_library::declared(header) else {
             return;
         };
-        if !matches!(library, "memcpy" | "memcmp" | "memset") {
+        if library.module.is_none() || !function.compatible(header) {
             return;
         }
         let Some(parameter) = header.parameters.get(index) else {
@@ -18045,7 +17871,9 @@ impl Parser {
             if known_scalar_parameter && self.expression_contains_aggregate(&expression) {
                 return Err(self.aggregate_expression_error());
             }
-            if function_name == Some("free") && self.expression_contains_aggregate(&expression) {
+            if function_name == Some(allocator::FREE)
+                && self.expression_contains_aggregate(&expression)
+            {
                 return Err(self.error_here("`free` requires a pointer, not an aggregate value"));
             }
             self.adapt_library_memory_argument(function_name, argument_index, &mut expression);

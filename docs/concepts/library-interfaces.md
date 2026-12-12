@@ -85,8 +85,8 @@ compare that value without taking a snapshot of the program's memory.
    resource if it owns memory. State observable effects only (principle 2).
 2. Map the call to it in the front end's name table:
    `src/languages/cpp/standard_library.rs` or
-   `src/languages/rust/standard_library.rs`, or the C front end's
-   `library_contract_module`. Add nothing else to the front end (principle 4).
+   `src/languages/rust/standard_library.rs`, or
+   `src/languages/c/syntax/standard_library.rs`. Add nothing else to the front end (principle 4).
 3. Add its inventory item and its entry in the
    [library reference](../reference/library/index.md), and name its file in
    its family's row of [trust](trust.md#library-interfaces).

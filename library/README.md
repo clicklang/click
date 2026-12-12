@@ -54,7 +54,7 @@ it with `integer::uint64_multiply_to_integer` for checked unsigned multiplicatio
 The implicit set is `IMPLICIT_LIBRARY_MODULES` in
 `src/surface/validation/declaration_expansion.rs`. The C front end records
 the modules a program's declarations and calls bring
-(`library_contract_module` in `src/languages/c/syntax.rs`). A module lists the earlier
+(`LIBRARIES` in `src/languages/c/syntax/standard_library.rs`). A module lists the earlier
 modules its declarations use with its own `import click::...;` lines.
 Built-in tactics apply library theorems whatever a file imports; a library
 theorem's verifier identity is its qualified name, `click::module::name`,
