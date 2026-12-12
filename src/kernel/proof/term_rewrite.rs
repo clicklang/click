@@ -5928,7 +5928,22 @@ impl<'a> TermRewrite<'a> {
                 ProgramValue::Parameter(Box::new(self.algebraic(term)))
             }
             ProgramValue::Void => ProgramValue::Void,
-            ProgramValue::Bool(v) => ProgramValue::from_written_bool(self.bits(v.old_form())),
+            ProgramValue::Bool(word) => {
+                let MachineOperandView::Shared(root) = word.operand_view() else {
+                    unreachable!("a retained Boolean word has a root")
+                };
+                match self.shared_machine_operand(root) {
+                    Some(rewritten) if rewritten != *root && self.refusal().is_none() => {
+                        ProgramValue::Bool(crate::kernel::RetainedBool::from_rewritten_root(
+                            rewritten,
+                        ))
+                    }
+                    _ => {
+                        let _ = self.refusal();
+                        v.clone()
+                    }
+                }
+            }
             value @ (ProgramValue::Int8(_)
             | ProgramValue::UInt8(_)
             | ProgramValue::Int16(_)
@@ -15817,6 +15832,45 @@ mod pointer_integer_rewrite_tests {
                 .and_then(|count| count.uint64_constant()),
             Some(5)
         );
+    }
+
+    #[test]
+    fn a_boolean_value_is_rewritten_at_its_retained_root() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let word =
+            |id| KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id));
+        let (source, replacement, other) = (word(1_007_650), word(1_007_651), word(1_007_652));
+        let zero = KernelTerm::written_machine_literal(format, 0);
+        let is_zero = |operand: &KernelTerm| {
+            ProgramValue::of_stored_bool(
+                StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                    format,
+                    CompareRelation::Equal,
+                    [operand.clone(), zero.clone()],
+                ))
+                .unwrap(),
+            )
+        };
+        let value = is_zero(&source);
+        let mut absent = TermRewrite::for_bits(
+            MachineOperandView::Shared(&other),
+            MachineOperandView::Shared(&replacement),
+        );
+        assert_eq!(absent.value(&value), value);
+        assert!(!absent.replaced_anything());
+        assert_eq!(absent.refusal(), None);
+
+        let mut rewrite = TermRewrite::for_bits(
+            MachineOperandView::Shared(&source),
+            MachineOperandView::Shared(&replacement),
+        );
+        let conversions = crate::omt_census::conversion_count();
+        let rewritten = rewrite.value(&value);
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+        assert!(rewrite.replaced_anything());
+        assert_eq!(rewrite.refusal(), None);
+        assert_eq!(rewritten, is_zero(&replacement));
     }
 
     #[test]
