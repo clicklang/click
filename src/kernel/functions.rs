@@ -22140,7 +22140,7 @@ fn evaluate_function_declared_resource_spec(
         // heap cell was materialized after the modular call. A cached cell,
         // when present, follows the ordinary evaluator instead.
         let value = if let Some(value) = selected_value {
-            value.clone().into_native()
+            value.clone().into_value()
         } else if let Some(element_count) = allocation_element_count {
             let count = match evaluate_loop_effect_segment_value(
                 argument_state,
@@ -22161,13 +22161,13 @@ fn evaluate_function_declared_resource_spec(
                     "resource `{name}` has an invalid allocation element count"
                 ))));
             };
-            int32(OldMachineTerm::multiply(
+            ExecutionValue::Native(int32(OldMachineTerm::multiply(
                 count,
                 OldMachineTerm::constant(ProgramType::Int32.byte_width()),
-            ))
+            )))
         } else {
             let mut diagnostic = None;
-            let mut evaluated = super::loops::evaluate_resource_argument_value(
+            let mut evaluated = super::loops::evaluate_resource_argument_value_retained(
                 argument_state,
                 argument,
                 assumptions,
@@ -22194,7 +22194,7 @@ fn evaluate_function_declared_resource_spec(
                     budget,
                 )?;
                 let mut entry_diagnostic = None;
-                let retried = super::loops::evaluate_resource_argument_value(
+                let retried = super::loops::evaluate_resource_argument_value_retained(
                     entry_state,
                     &at_entry,
                     assumptions,
@@ -22248,25 +22248,32 @@ fn evaluate_function_declared_resource_spec(
         };
         let accepts_allocation_pointer = name == ResourceFact::ALLOCATION_RESOURCE_NAME
             && index == 0
-            && matches!(&value, ProgramValue::Pointer(pointer) if pointer.program_type().pointee_type().is_some());
-        let value = if name == ResourceFact::ALLOCATION_RESOURCE_NAME
-            && index == 1
-            && matches!(value.numeric_value(), ProgramValue::UInt64(_))
-        {
-            match uint64_allocation_size_argument(value.numeric_value(), assumptions) {
-                Ok(value) => value,
-                Err(error) => return Ok(Err(error)),
-            }
+            && value
+                .pointer()
+                .is_some_and(|pointer| pointer.program_type().pointee_type().is_some());
+        // The `allocation` byte count is read as its written value.
+        let value = if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 1 {
+            let native = value.into_native();
+            ExecutionValue::Native(
+                if matches!(native.numeric_value(), ProgramValue::UInt64(_)) {
+                    match uint64_allocation_size_argument(native.numeric_value(), assumptions) {
+                        Ok(value) => value,
+                        Err(error) => return Ok(Err(error)),
+                    }
+                } else {
+                    native
+                },
+            )
         } else {
             value
         };
         // A 64-bit `allocation` byte count is a `uint64` size (D4).
         let accepts_allocation_size = name == ResourceFact::ALLOCATION_RESOURCE_NAME
             && index == 1
-            && matches!(&value, ProgramValue::UInt64(_));
+            && matches!(&value, ExecutionValue::Native(ProgramValue::UInt64(_)));
         if !accepts_allocation_pointer
             && !accepts_allocation_size
-            && !parameter_type.accepts(&value)
+            && !parameter_type.accepts_value(&value)
         {
             return Ok(Err(RuntimeError::FunctionContract(format!(
                 "resource `{name}` argument {index} has the wrong type"
@@ -22275,7 +22282,9 @@ fn evaluate_function_declared_resource_spec(
         // Logical resource indices observe numbers; they do not store C
         // representation records or carry those records through loop models.
         values.push(match value.resource_argument_at_type(*parameter_type) {
-            ProgramValue::PointerInteger(word) => *word.numeric,
+            ExecutionValue::Native(ProgramValue::PointerInteger(word)) => {
+                ExecutionValue::Native(*word.numeric)
+            }
             value => value,
         });
     }
@@ -22287,11 +22296,15 @@ fn evaluate_function_declared_resource_spec(
         }
         ResourceFamily::Composite => Resource::Composite {
             name: name.to_string(),
-            arguments: values.into_iter().map(AlgebraicValue::Program).collect(),
+            arguments: ResourceFieldValues::from_stored(
+                values.into_iter().map(StoredResourceField::from_program),
+            ),
         },
         ResourceFamily::Token => Resource::Token {
             name: name.to_string(),
-            arguments: values.into_iter().map(AlgebraicValue::Program).collect(),
+            arguments: ResourceFieldValues::from_stored(
+                values.into_iter().map(StoredResourceField::from_program),
+            ),
         },
         ResourceFamily::PopulationAuthority
         | ResourceFamily::Memory
