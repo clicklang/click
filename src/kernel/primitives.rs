@@ -4458,9 +4458,9 @@ pub enum SpecExpression {
     },
     /// `with_address(pointer, address)`: the value `pointer` evaluates to,
     /// keeping its provenance, bounds, qualifiers and type, at the `uint64`
-    /// word `address` ([`Address::from_word_address`]), the form a C
-    /// conversion `(T *)word` of a recorded pointer word takes. It reads no
-    /// facts and claims nothing about bounds or alignment.
+    /// word `address`. A direct observation supplies its existing address;
+    /// a recorded pointer word supplies the address of its C conversion.
+    /// It reads no facts and claims nothing about bounds or alignment.
     PointerWithAddress {
         pointer: Box<SpecExpression>,
         address: Box<SpecExpression>,
