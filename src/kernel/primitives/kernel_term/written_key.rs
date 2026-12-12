@@ -227,12 +227,12 @@ fn hash_call(call: &WrittenWordCall, state: &mut impl Hasher) {
     }
 }
 
-/// A mixed call's argument: a root, a retained scalar's written key, or the handles
-/// of an array reference. An algebraic argument's key root was imported when
-/// its call was built.
+/// A mixed call's argument: an algebraic argument's storage key, a retained
+/// scalar's written key, or the handles of an array reference. An algebraic
+/// argument's key was built when its call was built.
 #[derive(PartialEq, Eq, Hash)]
 enum ArgumentKey<'a> {
-    Root(&'a KernelTerm),
+    Algebraic(&'a crate::kernel::execution_value::storage_keys::AlgebraicStorageKey),
     Scalar(ScalarKey<'a>),
     Machine(&'a SharedMachineIntegerTerm),
     Integer(&'a SharedIntegerTerm),
@@ -264,7 +264,9 @@ impl<'a> ArgumentKey<'a> {
                 PureFunctionArgument::Value(value) => Self::Value(value),
                 PureFunctionArgument::SharedMachine(term) => Self::Machine(term),
                 PureFunctionArgument::Integer(term) => Self::Integer(term),
-                PureFunctionArgument::Algebraic(argument) => Self::Root(argument.key_root()),
+                PureFunctionArgument::Algebraic(argument) => {
+                    Self::Algebraic(argument.storage_key())
+                }
                 PureFunctionArgument::ArrayRef {
                     point,
                     pointer,

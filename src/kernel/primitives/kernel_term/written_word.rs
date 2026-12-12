@@ -243,12 +243,12 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             } => {
                 let slots: Box<[ApplicationSlot]> =
                     arguments.into_iter().map(ApplicationSlot::new).collect();
-                // Import each algebraic argument's key root now, so the
-                // leaf's key compares roots and never imports while hashed.
+                // Build each algebraic argument's key now, so the leaf's
+                // key compares keys and never builds one while hashed.
                 for slot in &slots {
                     if let ApplicationSlot::Input(PureFunctionArgument::Algebraic(argument)) = slot
                     {
-                        argument.key_root();
+                        argument.storage_key();
                     }
                 }
                 Self::MixedCall(WrittenMixedCall {

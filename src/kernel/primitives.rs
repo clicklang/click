@@ -5262,8 +5262,9 @@ pub enum PureFunctionArgument {
 }
 
 /// An algebraic call argument. It is immutable and shared by its clones, so
-/// the kernel root its storage key is built from is imported once per
-/// argument value rather than once per key.
+/// its storage key is built once per argument value rather than once per
+/// comparison. Equality, order and hashing read the key, except that two
+/// arguments formed from old forms compare those natively.
 ///
 /// The written old form is transitional: readers still borrow it through
 /// `Deref`, and it is removed once every reader uses the root. An argument
@@ -5276,7 +5277,7 @@ struct AlgebraicArgumentData {
     old_form: std::sync::OnceLock<AlgebraicTerm>,
     /// The kernel root a root-formed argument was formed from.
     root: Option<crate::kernel::KernelTerm>,
-    key_root: std::sync::OnceLock<crate::kernel::KernelTerm>,
+    key: std::sync::OnceLock<crate::kernel::execution_value::storage_keys::AlgebraicStorageKey>,
 }
 
 impl AlgebraicArgument {
@@ -5288,12 +5289,12 @@ impl AlgebraicArgument {
         Self(std::sync::Arc::new(AlgebraicArgumentData {
             old_form: std::sync::OnceLock::new(),
             root: Some(root),
-            key_root: std::sync::OnceLock::new(),
+            key: std::sync::OnceLock::new(),
         }))
     }
 
     /// The kernel root this argument was formed from, or `None` for one
-    /// formed from its old form (whose storage key reads [`Self::key_root`]).
+    /// formed from its old form.
     pub(in crate::kernel) fn root(&self) -> Option<&crate::kernel::KernelTerm> {
         self.0.root.as_ref()
     }
@@ -5340,18 +5341,25 @@ impl AlgebraicArgument {
         }
     }
 
-    /// The exact-field import of this argument, from which its storage key
-    /// is built: imported on first use and shared by every clone.
+    /// The structural storage key this argument compares and hashes by,
+    /// built once and shared by every clone: a root-formed argument's key
+    /// reads its root, so it never exports the old form.
     #[cfg_attr(feature = "omt-census", track_caller)]
-    pub(in crate::kernel) fn key_root(&self) -> &crate::kernel::KernelTerm {
-        if let Some(root) = self.0.key_root.get() {
-            return root;
+    pub(in crate::kernel) fn storage_key(
+        &self,
+    ) -> &crate::kernel::execution_value::storage_keys::AlgebraicStorageKey {
+        use crate::kernel::execution_value::storage_keys::{
+            AlgebraicStorageKey, algebraic_for_root,
+        };
+        if let Some(key) = self.0.key.get() {
+            return key;
         }
-        // Read outside the initializer so the census names this caller.
-        let old_form = self.old_form();
-        self.0.key_root.get_or_init(|| {
-            crate::kernel::KernelTermImport::for_exact_field_inputs().algebraic(old_form)
-        })
+        let key = match self.root() {
+            Some(root) => algebraic_for_root(root),
+            // Read outside the initializer so the census names this caller.
+            None => AlgebraicStorageKey::native(self.old_form()),
+        };
+        self.0.key.get_or_init(|| key)
     }
 }
 
@@ -5360,7 +5368,7 @@ impl From<AlgebraicTerm> for AlgebraicArgument {
         Self(std::sync::Arc::new(AlgebraicArgumentData {
             old_form: old_form.into(),
             root: None,
-            key_root: std::sync::OnceLock::new(),
+            key: std::sync::OnceLock::new(),
         }))
     }
 }
@@ -5383,7 +5391,15 @@ impl std::fmt::Debug for AlgebraicArgument {
 impl PartialEq for AlgebraicArgument {
     #[cfg_attr(feature = "omt-census", track_caller)]
     fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.old_form() == other.old_form()
+        if std::sync::Arc::ptr_eq(&self.0, &other.0) {
+            return true;
+        }
+        // Two old forms compare natively, building nothing; a root-formed
+        // argument compares by its key, the same equality.
+        match (self.root(), other.root()) {
+            (None, None) => self.old_form() == other.old_form(),
+            _ => self.storage_key() == other.storage_key(),
+        }
     }
 }
 
@@ -5392,7 +5408,7 @@ impl Eq for AlgebraicArgument {}
 impl std::hash::Hash for AlgebraicArgument {
     #[cfg_attr(feature = "omt-census", track_caller)]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.old_form().hash(state)
+        self.storage_key().hash(state)
     }
 }
 
@@ -5408,7 +5424,11 @@ impl Ord for AlgebraicArgument {
         if std::sync::Arc::ptr_eq(&self.0, &other.0) {
             return std::cmp::Ordering::Equal;
         }
-        self.old_form().cmp(other.old_form())
+        // The key orders as the old forms do.
+        match (self.root(), other.root()) {
+            (None, None) => self.old_form().cmp(other.old_form()),
+            _ => self.storage_key().cmp(other.storage_key()),
+        }
     }
 }
 
