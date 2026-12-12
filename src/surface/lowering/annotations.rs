@@ -3456,10 +3456,11 @@ pub(in crate::surface) fn resource_argument_lowerer<'a>(
     function: &'a crate::languages::interface::ImportedFunction,
     entry_state: impl Fn() -> &'a ExecutionState + 'a,
     spec_definitions: SpecDefinitions<'a>,
-) -> impl Fn(&SyntaxTerm, Option<ProgramType>) -> Result<SpecExpression, ClickError> + 'a {
+) -> impl Fn(&SyntaxTerm, Option<ProgramType>, Option<&str>) -> Result<SpecExpression, ClickError> + 'a
+{
     let entry = std::cell::OnceCell::new();
     let exit = std::cell::OnceCell::new();
-    move |expression, result_type| {
+    move |expression, result_type, binder| {
         let scope = if result_type.is_some() { &exit } else { &entry };
         let lowerer = scope.get_or_init(|| {
             let parameters = function.parameters().iter().collect::<Vec<_>>();
@@ -3473,12 +3474,20 @@ pub(in crate::surface) fn resource_argument_lowerer<'a>(
         });
         let mut context = SpecElaborationContext::for_function_contract();
         context.contract_result_in_scope = result_type.is_some();
-        lowerer
-            .borrow_mut()
-            .lower_written_native_term(expression, &context)
-            .map_err(|message| {
-                ClickError::new(message).with_kind(crate::surface::ClickErrorKind::Type)
-            })
+        let mut lowerer = lowerer.borrow_mut();
+        // Validation excludes shadowing. Keep this index local to the
+        // element without re-indexing the entire signature for every view.
+        if let Some(name) = binder {
+            Arc::make_mut(&mut lowerer.program_parameter_types)
+                .insert(name.to_owned(), ProgramType::Int32);
+        }
+        let term = lowerer.lower_written_native_term(expression, &context);
+        if let Some(name) = binder {
+            Arc::make_mut(&mut lowerer.program_parameter_types).remove(name);
+        }
+        term.map_err(|message| {
+            ClickError::new(message).with_kind(crate::surface::ClickErrorKind::Type)
+        })
     }
 }
 

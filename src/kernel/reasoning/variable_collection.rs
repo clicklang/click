@@ -2303,6 +2303,10 @@ pub(in crate::kernel) fn collect_resource_spec_bitvector_variables(
     resource: &ResourceSpec,
     variables: &mut BTreeSet<Variable>,
 ) {
+    if let Some((_, lo, hi)) = resource.view_iteration.as_deref() {
+        collect_program_expression_bitvector_variables(lo, variables);
+        collect_program_expression_bitvector_variables(hi, variables);
+    }
     match resource.term() {
         ResourceTerm::Instance { resource, .. } => {
             collect_resource_term_bitvector_variables(resource, variables)

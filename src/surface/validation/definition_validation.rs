@@ -422,6 +422,44 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             }
         }
 
+        let mut view_variables = None;
+        for view in &function.iterated_views {
+            for term in [&view.lower, &view.upper] {
+                let expression =
+                    crate::surface::lowering::resource_argument_to_program_expression(term)?;
+                if !matches!(
+                    expression,
+                    crate::kernel::ProgramExpression::Variable(_)
+                        | crate::kernel::ProgramExpression::Value(_)
+                ) || infer_program_expression_type(&expression, &requires_type_environment)
+                    != Some(InterfaceType::Int32)
+                {
+                    return Err(ClickError::new(
+                        "iterated view bounds must be int32 parameters or literals",
+                    )
+                    .with_kind(ClickErrorKind::Type));
+                }
+            }
+            let variables = view_variables.get_or_insert_with(|| requires_type_environment.clone());
+            if variables.contains_key(view.index.as_str()) || view.index == "result" {
+                return Err(ClickError::new(format!(
+                    "iterated view index `{}` shadows a parameter or result",
+                    view.index
+                ))
+                .with_kind(ClickErrorKind::Type));
+            }
+            variables.insert(view.index.clone(), InterfaceType::Int32);
+            validate_resource_clause(
+                &view.element,
+                resources,
+                &recursive_resources,
+                click_functions,
+                &click_function_types,
+                variables,
+                "iterated view",
+            )?;
+            variables.remove(&view.index);
+        }
         for requirement in function.requires() {
             if let Some(proposition) = requirement.proposition() {
                 let context = format!("requires clause in `{}`", function.signature().name());

@@ -184,8 +184,14 @@ fn range_bound(
 /// The `where` proposition's bounds as written: `(lo, hi)` for `lo <= k and
 /// k < hi` in any of the accepted spellings.
 fn written_range_bounds(clause: &IteratedResourceClause) -> Option<(SyntaxTerm, SyntaxTerm)> {
-    let index = &clause.binder;
-    let SyntaxProposition::And(first, second) = &clause.range else {
+    written_index_bounds(&clause.binder, &clause.range)
+}
+
+pub(in crate::surface) fn written_index_bounds(
+    index: &SurfaceBinder,
+    range: &SyntaxProposition,
+) -> Option<(SyntaxTerm, SyntaxTerm)> {
+    let SyntaxProposition::And(first, second) = range else {
         return None;
     };
     let bound = |proposition: &SyntaxProposition| {

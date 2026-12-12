@@ -5617,6 +5617,7 @@ impl Parser {
         let mut requirement_positions: Vec<Option<SourcePosition>> = Vec::new();
         let mut view_inputs = BTreeMap::new();
         let mut shared_object_view = None;
+        let mut iterated_views = Vec::new();
         let mut decreases = None;
         let mut constructs = Vec::new();
         let mut ensures = Vec::new();
@@ -6083,6 +6084,41 @@ impl Parser {
                         )
                         .map_err(|message| self.error(message))?,
                     );
+                }
+                Some("forall") => {
+                    if !external {
+                        return Err(
+                            self.error("iterated views currently require an external contract")
+                        );
+                    }
+                    self.position += 1;
+                    self.expect(Token::LParen)?;
+                    let index = self.expect_ident("iterated view index")?;
+                    self.expect(Token::Colon)?;
+                    if self.parse_click_type()?.0 != ClickType::Program(InterfaceType::Int32) {
+                        return Err(self.error("an iterated view index must have type int32"));
+                    }
+                    self.expect(Token::RParen)?;
+                    self.expect_ident_spelling("where")?;
+                    let range = self.parse_proposition()?;
+                    let (lower, upper) = crate::surface::lowering::written_index_bounds(
+                        &index.clone().into(),
+                        &range,
+                    )
+                    .ok_or_else(|| {
+                        self.error("an iterated view needs bounds lo <= i and i < hi")
+                    })?;
+                    self.expect(Token::LBrace)?;
+                    self.expect_ident_spelling("views")?;
+                    let element = self.parse_resource_target(ResourceAccessMode::View)?;
+                    self.expect(Token::Semicolon)?;
+                    self.expect(Token::RBrace)?;
+                    iterated_views.push(IteratedView {
+                        index,
+                        lower,
+                        upper,
+                        element,
+                    });
                 }
                 Some("views") => {
                     self.position += 1;
@@ -6666,6 +6702,7 @@ impl Parser {
                 (!calls.is_empty()).then(|| std::sync::Arc::new(calls))
             },
             requirement_source_clauses,
+            iterated_views,
             decreases,
             structural_clauses: StructuralClauses::default(),
             constructs,
