@@ -3796,97 +3796,6 @@ fn join_measure_components(components: impl Iterator<Item = String>) -> String {
     }
 }
 
-/// The function's loops in the order `check_loops` numbers them: a loop
-/// before the loops in its body, then the rest in source order. One walk,
-/// so looking up every verified loop rule costs the function once.
-#[cfg(test)]
-fn loops_in_order(statement: &ProgramStatement) -> Vec<&ProgramStatement> {
-    let mut loops = Vec::new();
-    collect_loops_in_order(statement, &mut loops);
-    loops
-}
-
-#[cfg(test)]
-fn collect_loops_in_order<'a>(
-    statement: &'a ProgramStatement,
-    loops: &mut Vec<&'a ProgramStatement>,
-) {
-    charge_termination_work(1);
-    match statement {
-        ProgramStatement::Loop {
-            test: loop_test,
-            update,
-            body,
-            ..
-        } => {
-            let test = loop_test.source_region();
-            loops.push(statement);
-            for region in program_loop_regions(body, update.as_deref(), test) {
-                collect_loops_in_order(region, loops);
-            }
-        }
-        ProgramStatement::Seq(statements) => {
-            charge_seq_spine(statements);
-            for statement in statements.iter() {
-                collect_loops_in_order(statement, loops);
-            }
-        }
-        ProgramStatement::If {
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            collect_loops_in_order(then_branch, loops);
-            collect_loops_in_order(else_branch, loops);
-        }
-        ProgramStatement::Switch { cases, .. } => {
-            for case in cases {
-                collect_loops_in_order(&case.body, loops);
-            }
-        }
-        ProgramStatement::TryCatchInt32 {
-            try_body, handler, ..
-        }
-        | ProgramStatement::UnwindCleanup {
-            body: try_body,
-            cleanup: handler,
-        } => {
-            collect_loops_in_order(try_body, loops);
-            collect_loops_in_order(handler, loops);
-        }
-
-        // Spelled out, as in `check_loops`: the two walks number the same
-        // loops only while they descend into the same statements, so a new
-        // statement kind must be placed in both.
-        ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::Skip
-        | ProgramStatement::EndAutomaticLifetimes { .. }
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::CopyAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::Update { .. } => {}
-    }
-}
-
 /// Compares two C statements while ignoring proof annotations. A verified
 /// frontier rule may carry nested invariant checks that the partial function
 /// used for contract certification intentionally omits; its executable shape
@@ -6542,7 +6451,8 @@ mod local_descent_tests {
         .expect("an unranked body checks");
         assert_eq!(unranked, [0, 1, 2]);
 
-        let loops = loops_in_order(&body);
+        let mut loops = Vec::new();
+        collect_loops(&body, &mut loops);
         for (index, condition) in [(0, 1), (1, 2), (2, 3)] {
             let found = *loops
                 .get(index)
