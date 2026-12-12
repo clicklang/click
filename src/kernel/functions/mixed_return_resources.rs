@@ -409,7 +409,7 @@ impl FreshAllocationReturn {
         creator: &CreationEvents,
         events: &CreationEvents,
     ) -> Option<Self> {
-        if fact.owned_quantity_term()?.as_const() != Some(1) {
+        if fact.owned_quantity_stored()?.as_const() != Some(1) {
             return None;
         }
         let base = fact

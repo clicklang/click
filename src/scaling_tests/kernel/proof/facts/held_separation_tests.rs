@@ -33,8 +33,9 @@ fn held_separation_uses_only_the_selected_members() {
 fn held_field_separation_does_not_visit_unrelated_owners() {
     let mut samples = Vec::new();
     for size in [4u64, 16, 64, 256] {
-        // Keep term-bridge imports cold at every sample size.
+        // Keep term-bridge imports and range-key memos cold at every sample size.
         crate::kernel::clear_machine_observation_memo();
+        crate::kernel::proof::fact_keys::clear_state_operand_keys();
         let state = ExecutionState::new().with_resource_context(
             ResourceContext::new().unchecked_with_facts(
                 (0..size).map(|index| ResourceFact::own(range(index, 0, 6, 4))),

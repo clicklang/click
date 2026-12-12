@@ -13351,10 +13351,18 @@ fn memory_resource_fact_range(fact: &ResourceFact) -> Option<&MemoryRange> {
 /// rediscover this refusal before composing selected adjacent pieces.
 fn memory_range_definitely_shorter(available: &MemoryRange, required: &MemoryRange) -> bool {
     let bytes = |range: &MemoryRange| -> Option<u64> {
-        let (start, end) = range.int32_bounds()?;
-        let count = OldMachineTerm::subtract(end.clone(), start.clone()).as_const()?;
+        if range.has_wide_bounds() {
+            return None;
+        }
+        let count = crate::kernel::assumptions::affine_bitvector_difference_constant_views(
+            range.end_operand(),
+            range.start_operand(),
+        )?;
         // Only use a representable nonnegative signed element count.
-        (count <= i32::MAX as u32).then_some(u64::from(count) * u64::from(range.element_width()))
+        let count = u32::try_from(count)
+            .ok()
+            .filter(|count| *count <= i32::MAX as u32)?;
+        Some(u64::from(count) * u64::from(range.element_width()))
     };
     matches!((bytes(available), bytes(required)), (Some(a), Some(r)) if a < r)
 }
@@ -13599,11 +13607,11 @@ fn native_wide_normalization_key(
         if matches!(last.view(), OffsetView::Int64Scaled { byte_width, unsigned: true, .. }
             if byte_width == i64::from(range.element_width())));
     if !shifted {
-        if let Some((start, end)) = range.wide_bounds() {
+        if let Some((start, end)) = range.wide_bound_operands() {
             return Some((
                 range.base().clone(),
-                wide_normalization_endpoint_key(MachineOperandView::Old(start)),
-                wide_normalization_endpoint_key(MachineOperandView::Old(end)),
+                wide_normalization_endpoint_key(start),
+                wide_normalization_endpoint_key(end),
             ));
         }
         let constant = |value: Option<u32>| {
