@@ -174,7 +174,7 @@ pub(crate) fn additive_mathematical(
 /// >= bound` when `lower`, else `exact <= bound`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct IntegerOperationRangeBound {
-    pub(crate) exact: IntegerTerm,
+    pub(crate) exact: crate::kernel::SharedIntegerTerm,
     pub(crate) bound: BigInt,
     pub(crate) lower: bool,
 }
@@ -184,20 +184,21 @@ impl IntegerOperationRangeBound {
     /// through `overflow_query`, retaining its exact source rather than
     /// manufacturing a boxed predicate as a lookup key.
     pub(crate) fn stating_facts(&self) -> Vec<Proposition> {
-        let bound = IntegerTerm::constant(self.bound.clone());
+        let bound: crate::kernel::SharedIntegerTerm =
+            IntegerTerm::constant(self.bound.clone()).into();
         let forms = if self.lower {
             [
                 crate::kernel::IntegerComparisonOperator::GreaterEqual
-                    .condition(self.exact.clone(), bound.clone()),
+                    .shared_condition(self.exact.clone(), bound.clone()),
                 crate::kernel::IntegerComparisonOperator::LessEqual
-                    .condition(bound, self.exact.clone()),
+                    .shared_condition(bound, self.exact.clone()),
             ]
         } else {
             [
                 crate::kernel::IntegerComparisonOperator::LessEqual
-                    .condition(self.exact.clone(), bound.clone()),
+                    .shared_condition(self.exact.clone(), bound.clone()),
                 crate::kernel::IntegerComparisonOperator::GreaterEqual
-                    .condition(bound, self.exact.clone()),
+                    .shared_condition(bound, self.exact.clone()),
             ]
         };
         let mut facts = forms
@@ -209,9 +210,12 @@ impl IntegerOperationRangeBound {
         // bound can certify subtraction without a difference-graph walk.
         if self.lower
             && self.bound == BigInt::from(0)
-            && let IntegerTerm::Subtract(left, right) = &self.exact
-            && let (IntegerTerm::Machine(left), IntegerTerm::Machine(right)) =
-                (left.as_ref(), right.as_ref())
+            && let crate::kernel::IntegerNode::Binary(
+                crate::kernel::KernelIntegerOperator::Subtract,
+                left,
+                right,
+            ) = self.exact.node()
+            && let (Some(left), Some(right)) = (left.machine(), right.machine())
             && left.ty() == right.ty()
         {
             use super::comparison::{ComparisonOperand, NativeComparisonView};
@@ -310,14 +314,14 @@ pub(crate) fn machine_operation_of_integer_value(
     let mut bounds = Vec::new();
     if low < minimum {
         bounds.push(IntegerOperationRangeBound {
-            exact: exact.clone(),
+            exact: exact.clone().into(),
             bound: minimum,
             lower: true,
         });
     }
     if high > maximum {
         bounds.push(IntegerOperationRangeBound {
-            exact: exact.clone(),
+            exact: exact.clone().into(),
             bound: maximum,
             lower: false,
         });
@@ -390,18 +394,16 @@ pub(crate) fn machine_operation_of_integer_value_shared(
     };
     let (minimum, maximum) = range::range(ty);
     let mut bounds = Vec::new();
-    // TODO((B) SharedIntegerTerm Deref removal): a bound keeps the native
-    // exact value until `IntegerOperationRangeBound` holds a shared one.
     if low < minimum {
         bounds.push(IntegerOperationRangeBound {
-            exact: exact.as_ref().clone(),
+            exact: exact.clone(),
             bound: minimum,
             lower: true,
         });
     }
     if high > maximum {
         bounds.push(IntegerOperationRangeBound {
-            exact: exact.as_ref().clone(),
+            exact: exact.clone(),
             bound: maximum,
             lower: false,
         });
@@ -516,14 +518,14 @@ fn boxed_machine_operation_of_integer_value(
     let mut bounds = Vec::new();
     if low < minimum {
         bounds.push(IntegerOperationRangeBound {
-            exact: exact.clone(),
+            exact: exact.clone().into(),
             bound: minimum,
             lower: true,
         });
     }
     if high > maximum {
         bounds.push(IntegerOperationRangeBound {
-            exact: exact.clone(),
+            exact: exact.clone().into(),
             bound: maximum,
             lower: false,
         });
@@ -652,10 +654,12 @@ fn shared_operation_bounds_keep_written_overflow_authority_without_export() {
     )
     .unwrap();
     let bound = IntegerOperationRangeBound {
-        exact: Operation::Add.exact(
-            IntegerTerm::Machine(operand.clone()),
-            IntegerTerm::constant(2.into()),
-        ),
+        exact: Operation::Add
+            .exact(
+                IntegerTerm::Machine(operand.clone()),
+                IntegerTerm::constant(2.into()),
+            )
+            .into(),
         bound: i32::MAX.into(),
         lower: false,
     };

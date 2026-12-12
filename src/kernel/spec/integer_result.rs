@@ -89,6 +89,8 @@ impl IntegerResult {
             .integer(&self.0)
             .expect("Integer result compatibility boundary")
     }
+    // The census attributes this native reading to its caller.
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(in crate::kernel) fn into_native_compat(self) -> IntegerTerm {
         self.old_form().as_ref().clone()
     }
