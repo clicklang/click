@@ -6391,11 +6391,12 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             result_type,
         )
     };
-    let lower_argument = crate::surface::lowering::resource_argument_lowerer(
+    let lower_term = crate::surface::lowering::resource_argument_lowerer(
         parsed_function,
         entry_state,
         spec_definitions,
     );
+    let lower_argument = |term: &SyntaxTerm, result_type| lower_term(term, result_type, None);
     for (index, requirement) in function_block.requires().iter().enumerate() {
         let Requirement::Resource(resource) = requirement else {
             continue;
@@ -6637,6 +6638,41 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                 parsed_function.name()
             )));
         }
+    }
+    for view in &function_block.iterated_views {
+        let ResourceClause::Declared {
+            access: crate::surface::ResourceAccessMode::View,
+            ..
+        } = &view.element
+        else {
+            return Err(
+                ClickError::new("iterated views require a declared resource")
+                    .with_kind(ClickErrorKind::Unsupported),
+            );
+        };
+        let lower =
+            |term: &SyntaxTerm, result_type| lower_term(term, result_type, Some(&view.index));
+        let mut spec = resource_clause_to_resource_spec_with_metadata(
+            &view.element,
+            parsed_function.parameters(),
+            None,
+            ResourceTransferRole::Borrow,
+            ResourceStateSource::Entry,
+            Some(&lower),
+        )?;
+        if !matches!(spec.term(), crate::kernel::ResourceTerm::Composite { .. }) {
+            return Err(
+                ClickError::new("iterated views require a composite resource")
+                    .with_kind(ClickErrorKind::Unsupported),
+            );
+        }
+        let bound = crate::surface::lowering::resource_argument_to_program_expression;
+        spec.view_iteration = Some(Box::new((
+            view.index.clone(),
+            bound(&view.lower)?,
+            bound(&view.upper)?,
+        )));
+        requires.push(spec);
     }
     Ok((requires, ensures))
 }

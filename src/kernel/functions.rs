@@ -19478,7 +19478,64 @@ fn evaluate_resource_clauses_in_section(
     let mut failures: Vec<Option<RuntimeError>> = vec![None; resources.len()];
     let mut dependencies: Vec<Vec<ResourceFact>> = vec![Vec::new(); resources.len()];
     let mut waiters = ResourceClauseWaiterIndex::default();
+    let mut members = Vec::new();
     for (index, resource) in resources.iter().enumerate() {
+        if let Some((binder, lower, upper)) = resource.view_iteration.as_deref() {
+            // A view grants no writes. Checking a covering interval is sufficient,
+            // including when two members denote the same borrowed resource.
+            let mut bounds = [0i32; 2];
+            for (side, expression) in [lower, upper].into_iter().enumerate() {
+                let bound = evaluate_loop_effect_segment_value(
+                    entry_state,
+                    expression,
+                    assumptions,
+                    "iterated view bound",
+                    budget,
+                )?;
+                let Ok(ProgramValue::Int32(word)) = bound else {
+                    return Ok(Err(RuntimeError::FunctionContract(
+                        "an iterated view requires int32 bounds".into(),
+                    )));
+                };
+                let Some(value) = assumptions.view_index_endpoint(
+                    MachineOperandView::Shared(word.operand_root()),
+                    side == 1,
+                ) else {
+                    return Ok(Err(RuntimeError::FunctionContract(
+                        "an iterated view needs a covering interval at the call; establish a constant lower and upper bound".into())));
+                };
+                bounds[side] = value;
+            }
+            let mut element = resource.clone();
+            element.view_iteration = None;
+            for i in bounds[0]..bounds[1] {
+                budget.consume_expression_step()?;
+                let scoped = entry_state
+                    .clone()
+                    .with_logical_local(binder.clone(), int32(i as u32));
+                let fact = match evaluate_function_resource_spec_with_entry(
+                    &scoped,
+                    &scoped,
+                    &element,
+                    assumptions,
+                    budget,
+                )? {
+                    Ok(fact) => fact,
+                    Err(error) => return Ok(Err(error)),
+                };
+                members.push(CheckedResourceFact {
+                    fact,
+                    role: resource.role(),
+                    state_source: resource.state_source(),
+                    clause_position: resource.clause_position(),
+                    section_index: Some(index),
+                    selected_mutex_source: None,
+                    mutex_storage: None,
+                });
+            }
+            active[index] = false;
+            continue;
+        }
         match resource_spec_guard_is_active(entry_state, state, resource, assumptions, budget)? {
             Ok(true) => {}
             Ok(false) => {
@@ -19655,6 +19712,7 @@ fn evaluate_resource_clauses_in_section(
                 mutex_storage: mutex_storage[index].take(),
             })
         })
+        .chain(members)
         .collect()))
 }
 
@@ -21253,6 +21311,11 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<ResourceFact, RuntimeError>> {
+    if resource.view_iteration.is_some() {
+        return Ok(Err(RuntimeError::FunctionContract(
+            "an iterated view must be checked as a whole section".into(),
+        )));
+    }
     if !resource.resource_arguments().is_empty()
         && !matches!(resource.term(), ResourceTerm::Instance { .. })
     {

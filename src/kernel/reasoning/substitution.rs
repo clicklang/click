@@ -2045,6 +2045,13 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
     )
     .expect("pointer substitution preserves resource validity")
     .with_resource_arguments(resource.resource_arguments().to_vec());
+    substituted.view_iteration = resource.view_iteration.as_deref().map(|(index, lo, hi)| {
+        Box::new((
+            index.clone(),
+            s.program_expression(lo),
+            s.program_expression(hi),
+        ))
+    });
     substituted.cell_layout = resource.cell_layout.clone();
     match resource.mutex_authority_binding() {
         Some((identity, binder)) => substituted
@@ -3791,6 +3798,10 @@ fn collect_resource_spec_bound_variables(
     resource: &ResourceSpec,
     variables: &mut BTreeSet<Variable>,
 ) {
+    if let Some((_, lo, hi)) = resource.view_iteration.as_deref() {
+        collect_program_expression_bound_variables(lo, variables);
+        collect_program_expression_bound_variables(hi, variables);
+    }
     match resource.term() {
         ResourceTerm::Instance { resource, .. } => {
             collect_resource_term_bound_variables(resource, variables)

@@ -573,6 +573,11 @@ impl<'a> Names<'a> {
                 ResourceQuantity::Count(quantity)
             }
         };
+        let mut iteration = resource.view_iteration.take();
+        if let Some((_, lo, hi)) = iteration.as_deref_mut() {
+            self.c(lo);
+            self.c(hi);
+        }
         *resource = ResourceSpec::new(
             term,
             resource.access(),
@@ -581,6 +586,7 @@ impl<'a> Names<'a> {
             resource.state_source(),
         )
         .expect("interface identity normalization preserves resource validity");
+        resource.view_iteration = iteration;
     }
 
     fn resource_term(&mut self, resource: &mut ResourceTerm) {

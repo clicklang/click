@@ -678,6 +678,7 @@ mod tests {
             ensures: Vec::new(),
             exceptional_ensures: Vec::new(),
             requirement_source_clauses: Vec::new(),
+            iterated_views: Vec::new(),
             ensure_source_clauses: Vec::new(),
             grouped_proof: None,
         }

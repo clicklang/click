@@ -1301,6 +1301,9 @@ fn expand_declared_resources_in_function_block(
             FunctionDecrease::Binder(name) => Ok(FunctionDecrease::Binder(name)),
         })
         .transpose()?;
+    for view in &mut function.iterated_views {
+        view.element = expand_declared_resource_clause(view.element.clone(), resource_definitions)?;
+    }
     function.requires = function
         .requires
         .drain(..)

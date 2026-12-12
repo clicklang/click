@@ -15140,6 +15140,7 @@ pub enum ResourceStateSource {
 
 #[derive(Clone, Debug)]
 pub struct ResourceSpec {
+    pub(crate) view_iteration: Option<Box<(String, ProgramExpression, ProgramExpression)>>,
     pub(crate) cell_layout: Option<Arc<ResourceCellLayout>>,
     /// Actual resource-reference binders, separate from C-valued arguments.
     /// Naming a binder here grants no ownership of its occurrence.
@@ -15308,6 +15309,7 @@ impl ResourceSpec {
             role,
             state_source,
             guard: None,
+            view_iteration: None,
             view_source: None,
             clause_position: None,
             source_arguments: None,
@@ -15992,6 +15994,7 @@ impl PartialEq for ResourceSpec {
             && self.role == other.role
             && self.state_source == other.state_source
             && self.guard == other.guard
+            && self.view_iteration == other.view_iteration
             && self.view_source == other.view_source
     }
 }
@@ -16010,6 +16013,7 @@ impl Hash for ResourceSpec {
         self.role.hash(state);
         self.state_source.hash(state);
         self.guard.hash(state);
+        self.view_iteration.hash(state);
         self.view_source.hash(state);
     }
 }
@@ -16027,6 +16031,7 @@ impl Ord for ResourceSpec {
             self.role,
             self.state_source,
             &self.guard,
+            &self.view_iteration,
             self.view_source,
         )
             .cmp(&(
@@ -16040,6 +16045,7 @@ impl Ord for ResourceSpec {
                 other.role,
                 other.state_source,
                 &other.guard,
+                &other.view_iteration,
                 other.view_source,
             ))
     }

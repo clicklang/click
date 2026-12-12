@@ -1881,6 +1881,8 @@ pub struct FunctionBlock {
     /// Empty when the block was built without a source (tests), in which
     /// case each requirement counts as its own clause.
     requirement_source_clauses: Vec<usize>,
+    /// Bounded read-only families, instantiated when the contract is called.
+    iterated_views: Vec<IteratedView>,
     decreases: Option<FunctionDecrease>,
     /// The other members of this function's recursive C component, supplied
     /// by the source frontend; empty outside a component of two or more.
@@ -2432,6 +2434,14 @@ pub enum ResourceClause {
     /// base[..]; } }` in a resource body: iterated guarded ownership. Only a
     /// resource body may contain one; see `lowering/iterated_lowering.rs`.
     Iterated(Box<IteratedResourceClause>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct IteratedView {
+    index: String,
+    lower: SyntaxTerm,
+    upper: SyntaxTerm,
+    element: ResourceClause,
 }
 
 /// A proof step on iterated guarded ownership.

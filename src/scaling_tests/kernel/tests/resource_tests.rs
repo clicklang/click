@@ -5137,3 +5137,50 @@ fn retiring_an_instance_and_reading_it_back_ignore_other_retired_instances() {
         }
     }
 }
+
+#[test]
+fn iterated_views_check_each_member_independently_of_ambient_resources() {
+    let measure = |count: u32, ambient: usize| {
+        let mut view = ResourceSpec::declared(
+            ResourceFamily::Composite,
+            ResourceAccessMode::View,
+            "cell".into(),
+            vec![crate::kernel::program_expression::variable("i")],
+            vec![ProgramType::Int32],
+            ResourceTransferRole::Borrow,
+            ResourceStateSource::Entry,
+        )
+        .unwrap();
+        view.view_iteration = Some(Box::new((
+            "i".into(),
+            ProgramExpression::value(int32(0u32)),
+            ProgramExpression::value(int32(count)),
+        )));
+        let state = ExecutionState::new().with_resource_context(
+            ResourceContext::new().unchecked_with_facts(
+                (0..ambient).map(|i| ResourceFact::own_token(format!("other{i}"), Vec::new())),
+            ),
+        );
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let (_, checked) =
+                crate::kernel::functions::evaluate_function_resource_context_with_metadata(
+                    &state,
+                    &[view],
+                    &[],
+                    &PureFactContext::new(),
+                    &mut ExecutionBudget::default(),
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(checked.len(), count as usize);
+        });
+        work
+    };
+    let related = [8, 16, 32, 64].map(|n| measure(n, 0));
+    assert!(
+        related[0] > 0 && related.windows(2).all(|pair| pair[1] <= pair[0] * 3 + 64),
+        "{related:?}"
+    );
+    let unrelated = [16, 64, 256].map(|n| measure(8, n));
+    assert!(unrelated[2] <= 2 * unrelated[0] + 64, "{unrelated:?}");
+}
