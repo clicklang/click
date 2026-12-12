@@ -7460,6 +7460,21 @@ impl PureFactContext {
         }
     }
 
+    pub(crate) fn has_nonmemory_separations(&self) -> bool {
+        !self.nonmemory_separation_facts.is_empty()
+    }
+
+    /// Both orientations are filed under the exact recorded footprint.
+    pub(crate) fn footprint_separations(
+        &self,
+        footprint: &Resource,
+    ) -> impl Iterator<Item = &Proposition> {
+        self.nonmemory_separations_by_side
+            .get(footprint)
+            .into_iter()
+            .flat_map(crate::persistent::PersistentSet::iter)
+    }
+
     /// Maintains the residual separation-fact list: `ResourceSeparate`
     /// facts with at least one non-memory side, which the block-pair index
     /// cannot serve but whose containment may entail memory separation.
