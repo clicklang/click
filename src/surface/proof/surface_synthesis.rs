@@ -15096,13 +15096,19 @@ fn synthesize_pointer_equality_operand(
             _ => (bits.written_read_point(), MachineIntegerType::UInt64, None),
         };
         let read_origin = value.complete_word_read_origin();
-        // A nominal cast can keep a proof binder's domain while its numeric
-        // word still names the entry read.
-        if pointee_struct.is_some()
-            && mask_on_left.is_none()
+        let computed_word = read.is_none()
+            && matches!(
+                bits.binary(),
+                Some((MachineIntegerType::UInt64, MachineBinaryOp::BitwiseAnd, _))
+            );
+        // A nominal cast can keep a proof binder's domain while its address
+        // comes from an entry read or a masked calculation.
+        let entry_word = mask_on_left.is_none()
             && read
                 .as_ref()
-                .is_some_and(|(numeric, _, _)| numeric.is_entry_read())
+                .is_some_and(|(numeric, _, _)| numeric.is_entry_read());
+        if pointee_struct.is_some()
+            && (entry_word || computed_word)
             && !value.bounds_are_known()
             && value.shared().node().array.owner() == Some(value.provenance().shared())
             && let Some(BinderAddressed::Own(pointer)) =
@@ -15205,11 +15211,6 @@ fn synthesize_pointer_equality_operand(
                 arguments: vec![source, word],
             });
         }
-        let computed_word = read.is_none()
-            && matches!(
-                bits.binary(),
-                Some((MachineIntegerType::UInt64, MachineBinaryOp::BitwiseAnd, _))
-            );
         let exact_nested_word = pointee_struct.is_none()
             && read.as_ref().is_some_and(|(numeric, cell, kind)| {
                 numeric.is_exact_read()
