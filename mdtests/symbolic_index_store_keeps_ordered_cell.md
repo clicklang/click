@@ -46,10 +46,10 @@ int32 set_then_read_end(int32* data, int32 index, int32 len, int32 cap) {
     }
     have separate(statement(0).footprint, memory(data[len])) by { deduce(); }
     have at(statement(0).exit, data[len]) == at(statement(0).entry, data[len]) by {
-        preserve(memory(data[len]), statement(0));
+        close();
     }
     have at(statement(1).exit, data[len]) == at(statement(1).entry, data[len]) by {
-        preserve(memory(data[len]), statement(1));
+        close();
     }
     have terminated_at(data, len) by {
         reveal(terminated_at(data, len));

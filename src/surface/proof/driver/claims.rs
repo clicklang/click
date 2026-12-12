@@ -4939,7 +4939,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                     | ProofTactic::Close
                                     | ProofTactic::Enumerate
                                     | ProofTactic::ArithmeticUsing(_)
-                                    | ProofTactic::Preserve(_)
                             ) | PostExecutionTactic::Both(_)
                                 // Solve closers clear the views themselves when
                                 // they transition the outcome.
@@ -5040,10 +5039,9 @@ pub(super) fn finish_ordered_proof<'a>(
                         }
                         let proposition_closer = match post_tactic {
                             PostExecutionTactic::Deduce(_) => Some("deduce"),
-                            PostExecutionTactic::Leaf(
-                                tactic @ (ProofTactic::ArithmeticUsing(_)
-                                | ProofTactic::Preserve(_)),
-                            ) => Some(tactic_name(tactic)),
+                            PostExecutionTactic::Leaf(tactic @ ProofTactic::ArithmeticUsing(_)) => {
+                                Some(tactic_name(tactic))
+                            }
                             PostExecutionTactic::Both(_) => Some("all"),
                             _ => None,
                         };
@@ -5629,8 +5627,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 ProofTactic::CloseByFact
                                 | ProofTactic::Close
                                 | ProofTactic::Enumerate
-                                | ProofTactic::ArithmeticUsing(_)
-                                | ProofTactic::Preserve(_),
+                                | ProofTactic::ArithmeticUsing(_),
                             )
                             | PostExecutionTactic::Both(_) => {
                                 // The written closers that apply one step to

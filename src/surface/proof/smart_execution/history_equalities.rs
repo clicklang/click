@@ -179,7 +179,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let candidate = separated
                 .driver()
-                .apply_step(have(equality, ProofStep::Preserve(separation)));
+                .apply_step(have(equality, ProofStep::CloseByFact));
             if let Some(preserved) = attempt::candidate_outcome(candidate)? {
                 if preserved.focused_discharged() {
                     return Ok(Some(preserved));
@@ -400,12 +400,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(proof) = have(&proof, &field_separation, ProofStep::CloseByFact)? else {
             return Ok(None);
         };
-        let Some(proof) = have(
-            &proof,
-            &pointer_equality,
-            ProofStep::Preserve(field_separation),
-        )?
-        else {
+        let Some(proof) = have(&proof, &pointer_equality, ProofStep::CloseByFact)? else {
             return Ok(None);
         };
         let cell_separation = separate(store, kept.clone());
@@ -433,7 +428,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             at(region, ProgramPointKind::Exit, fixed_read.clone()),
             start,
         );
-        let Some(next) = have(&proof, &edge, ProofStep::Preserve(cell_separation))? else {
+        let Some(next) = have(&proof, &edge, ProofStep::CloseByFact)? else {
             return Ok(None);
         };
         proof = next;
@@ -467,7 +462,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 at(following, ProgramPointKind::Exit, fixed_read.clone()),
                 at(following, ProgramPointKind::Entry, fixed_read.clone()),
             );
-            let Some(next) = have(&separated, &bridge, ProofStep::Preserve(separation))? else {
+            let Some(next) = have(&separated, &bridge, ProofStep::CloseByFact)? else {
                 return Ok(None);
             };
             proof = next;
@@ -859,7 +854,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             operator: ComparisonOperator::Equal,
             right: at(entry),
         };
-        let preserve = ProofCertificate::from_steps(vec![ProofStep::Preserve(separation)])
+        let preserve = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
             .expect("ordinary field preservation");
         attempt::candidate_outcome(proof.driver().apply_ordinary_transport_steps(
             goal,
@@ -1172,7 +1167,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 let steps = vec![
                     have(separation, ProofStep::CloseByFact),
                     have(footprint.clone(), ProofStep::CloseByFact),
-                    have(equality, ProofStep::Preserve(footprint.clone())),
+                    have(equality, ProofStep::CloseByFact),
                     ProofStep::CloseByFact,
                 ];
                 if let Some(proof) = attempt::candidate_outcome(

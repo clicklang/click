@@ -24,13 +24,13 @@ std::span<std::byte> probe(std::span<int> span) {
     }
     have at(region(3).exit, load<uint8*>(call(0).result)) ==
          at(region(3).entry, load<uint8*>(call(0).result)) by {
-        preserve(memory(at(call(0).exit, call(0).result)[0..8]), region(3));
+        close();
     }
     have separate(region(4).footprint, memory(at(call(0).exit, call(0).result)[0..8])) by {
         deduce(separate(memory(at(call(0).exit, call(0).result)[0..8]), memory(at(before_return, span)[0])));
     }
     have std_span_data(result) == at(region(4).entry, load<uint8*>(call(0).result)) by {
-        preserve(memory(at(call(0).exit, call(0).result)[0..8]), region(4));
+        close();
     }
     have std_span_data(result) == std_span_data(call(0).result) by {
         rewrite(std_span_data(result), at(region(4).entry, load<uint8*>(call(0).result)));
@@ -41,13 +41,13 @@ std::span<std::byte> probe(std::span<int> span) {
     }
     have at(region(3).exit, load<uint64>(byte_offset(call(0).result, 8))) ==
          at(region(3).entry, load<uint64>(byte_offset(call(0).result, 8))) by {
-        preserve(memory(at(call(0).exit, call(0).result)[8..16]), region(3));
+        close();
     }
     have separate(region(4).footprint, memory(at(call(0).exit, call(0).result)[8..16])) by {
         deduce(separate(memory(at(call(0).exit, call(0).result)[8..16]), memory(at(before_return, span)[0])));
     }
     have std_span_size(result) == at(region(4).entry, load<uint64>(byte_offset(call(0).result, 8))) by {
-        preserve(memory(at(call(0).exit, call(0).result)[8..16]), region(4));
+        close();
     }
     have std_span_size(result) == std_span_size(call(0).result) by {
         rewrite(std_span_size(result), at(region(4).entry, load<uint64>(byte_offset(call(0).result, 8))));

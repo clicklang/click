@@ -118,7 +118,7 @@ void release_run(int32* data, int32* occupied, int32 capacity, int32 start, int3
                                 deduce();
                             }
                             have at(loop(0).statement(0).exit, occupied[k]) == at(opened, occupied[k]) by {
-                                preserve(memory(occupied[k]), loop(0).statement(0));
+                                close();
                             }
                             have i != k by { deduce(i < k); }
                             have separate(memory(occupied[i]), memory(occupied[k])) by {
@@ -128,7 +128,7 @@ void release_run(int32* data, int32* occupied, int32 capacity, int32 start, int3
                                 deduce(separate(memory(occupied[i]), memory(occupied[k])));
                             }
                             have occupied[k] == at(loop(0).statement(1).entry, occupied[k]) by {
-                                preserve(memory(occupied[k]), loop(0).statement(1));
+                                close();
                             }
                             close();
                         } else {

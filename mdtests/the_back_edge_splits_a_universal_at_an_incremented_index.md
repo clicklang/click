@@ -63,11 +63,11 @@ int32 zero3(int32 p[3]) {
                                 deduce(at(iteration, separate(memory(p[j]), memory(p[k]))));
                             }
                             have at(loop(0).statement(0).exit, p[k]) == at(iteration, p[k]) by {
-                                preserve(memory(p[k]), loop(0).statement(0));
+                                close();
                             }
                             have separate(loop(0).statement(1).footprint, memory(p[k])) by { deduce(); }
                             have p[k] == at(loop(0).statement(1).entry, p[k]) by {
-                                preserve(memory(p[k]), loop(0).statement(1));
+                                close();
                             }
                             close();
                         } else {

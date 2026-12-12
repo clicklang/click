@@ -33,7 +33,7 @@ void dispose_beside(int32* data, int32 n, int32* r) {
         );
     }
     have r[0] == at(statement(0).entry, r[0]) by {
-        preserve(memory(r[0]), statement(0));
+        close();
     }
     step();
     close();

@@ -2,7 +2,7 @@
 
 The terminator store leaves the initialized prefix and its values unchanged.
 Value and definedness preservation use explicit separation and ordinary
-`preserve` steps.
+`close()` steps.
 
 ```c filename=fill.c
 #include <string.h>
@@ -28,12 +28,12 @@ void fill_t(uint8* dst) {
                 deduce(separate(memory(dst[4u64]), memory(dst[k])));
             }
             have at(statement(1).exit, dst[k]) == at(statement(1).entry, dst[k]) by {
-                preserve(memory(dst[k]), statement(1));
+                close();
             }
             instantiate(at(statement(1).entry,
                 (0u64..4u64).all(|j| { defined(dst[j]) and dst[j] == 7 })), k);
             have at(statement(1).exit, defined(dst[k])) by {
-                preserve(memory(dst[k]), statement(1));
+                close();
             }
             have defined(dst[k]) by { close(); }
             have dst[k] == 7u8 by { close(); }

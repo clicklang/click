@@ -68,14 +68,14 @@ void mark_all(struct arena* arena) {
                 loop(0).statement(0).footprint, memory((&arena->capacity)[0..1])
             ));
             have arena->capacity == at(loop(0).statement(0).entry, arena->capacity) by {
-                preserve(memory((&arena->capacity)[0..1]), loop(0).statement(0));
+                close();
             }
             step();
             have separate(loop(0).statement(1).footprint, memory((&arena->capacity)[0..1])) by {
                 close();
             }
             have arena->capacity == at(loop(0).statement(1).entry, arena->capacity) by {
-                preserve(memory((&arena->capacity)[0..1]), loop(0).statement(1));
+                close();
             }
             close();
         }

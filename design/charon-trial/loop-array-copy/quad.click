@@ -40,11 +40,11 @@ fn quad::walk(bytes: &[u8]) -> u32 {
                 have lanes.lanes[0] == at(before, chunk[0]);
                 have separate(statement(1).statement(0).region(7).footprint, memory(chunk[0])) by close();
                 have at(statement(1).statement(0).region(7).exit, chunk[0]) == at(statement(1).statement(0).region(7).entry, chunk[0]) by {
-                    preserve(memory(chunk[0]), statement(1).statement(0).region(7));
+                    close();
                 }
                 have separate(statement(1).statement(1).region(1).footprint, memory(chunk[0])) by close();
                 have at(statement(1).statement(1).region(1).exit, chunk[0]) == at(statement(1).statement(1).region(1).entry, chunk[0]) by {
-                    preserve(memory(chunk[0]), statement(1).statement(1).region(1));
+                    close();
                 }
                 have lanes.lanes[0] == chunk[0] by {
                     have chunk[0] == at(before, chunk[0]) by close();
@@ -54,11 +54,11 @@ fn quad::walk(bytes: &[u8]) -> u32 {
                 have lanes.lanes[1] == at(before, chunk[1]);
                 have separate(statement(1).statement(0).region(7).footprint, memory(chunk[1])) by close();
                 have at(statement(1).statement(0).region(7).exit, chunk[1]) == at(statement(1).statement(0).region(7).entry, chunk[1]) by {
-                    preserve(memory(chunk[1]), statement(1).statement(0).region(7));
+                    close();
                 }
                 have separate(statement(1).statement(1).region(1).footprint, memory(chunk[1])) by close();
                 have at(statement(1).statement(1).region(1).exit, chunk[1]) == at(statement(1).statement(1).region(1).entry, chunk[1]) by {
-                    preserve(memory(chunk[1]), statement(1).statement(1).region(1));
+                    close();
                 }
                 have lanes.lanes[1] == chunk[1] by {
                     have chunk[1] == at(before, chunk[1]) by close();
@@ -68,11 +68,11 @@ fn quad::walk(bytes: &[u8]) -> u32 {
                 have lanes.lanes[2] == at(before, chunk[2]);
                 have separate(statement(1).statement(0).region(7).footprint, memory(chunk[2])) by close();
                 have at(statement(1).statement(0).region(7).exit, chunk[2]) == at(statement(1).statement(0).region(7).entry, chunk[2]) by {
-                    preserve(memory(chunk[2]), statement(1).statement(0).region(7));
+                    close();
                 }
                 have separate(statement(1).statement(1).region(1).footprint, memory(chunk[2])) by close();
                 have at(statement(1).statement(1).region(1).exit, chunk[2]) == at(statement(1).statement(1).region(1).entry, chunk[2]) by {
-                    preserve(memory(chunk[2]), statement(1).statement(1).region(1));
+                    close();
                 }
                 have lanes.lanes[2] == chunk[2] by {
                     have chunk[2] == at(before, chunk[2]) by close();
@@ -82,11 +82,11 @@ fn quad::walk(bytes: &[u8]) -> u32 {
                 have lanes.lanes[3] == at(before, chunk[3]);
                 have separate(statement(1).statement(0).region(7).footprint, memory(chunk[3])) by close();
                 have at(statement(1).statement(0).region(7).exit, chunk[3]) == at(statement(1).statement(0).region(7).entry, chunk[3]) by {
-                    preserve(memory(chunk[3]), statement(1).statement(0).region(7));
+                    close();
                 }
                 have separate(statement(1).statement(1).region(1).footprint, memory(chunk[3])) by close();
                 have at(statement(1).statement(1).region(1).exit, chunk[3]) == at(statement(1).statement(1).region(1).entry, chunk[3]) by {
-                    preserve(memory(chunk[3]), statement(1).statement(1).region(1));
+                    close();
                 }
                 have lanes.lanes[3] == chunk[3] by {
                     have chunk[3] == at(before, chunk[3]) by close();

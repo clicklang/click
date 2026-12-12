@@ -58,7 +58,7 @@ Square::Square(int32 s) {
     step();
     have separate(region(1).footprint, memory(this->base.tag)) by close();
     have this->base.tag == at(region(1).entry, this->base.tag) by {
-        preserve(memory(this->base.tag), region(1));
+        close();
     }
     have this->base.tag == 7 by {
         rewrite(this->base.tag, at(region(1).entry, this->base.tag));

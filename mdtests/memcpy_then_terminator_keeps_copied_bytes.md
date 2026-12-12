@@ -37,7 +37,7 @@ void copy_n(char* dst, const char* src, uint64 n) {
                     deduce(separate(memory((dst as (uint8 *))[n]), memory((dst as (uint8 *))[k])));
                 }
                 have (dst as (uint8 *))[k] == at(statement(1).entry, (dst as (uint8 *))[k]) by {
-                    preserve(memory((dst as (uint8 *))[k]), statement(1));
+                    close();
                 }
                 instantiate(at(statement(1).entry, (0u64..n).all(|j| {
                     (dst as (uint8 *))[0u64 + j] == old((src as (uint8 *))[0u64 + j])
@@ -49,7 +49,7 @@ void copy_n(char* dst, const char* src, uint64 n) {
                     statement(0).footprint, memory((src as (uint8 *))[k])
                 ));
                 have at(statement(1).entry, (src as (uint8 *))[k]) == old((src as (uint8 *))[k]) by {
-                    preserve(memory((src as (uint8 *))[k]), statement(0));
+                    close();
                 }
                 apply(separation::contains_refl(memory((dst as (uint8 *))[n])));
                 apply(separation::separate_restrict(
@@ -60,7 +60,7 @@ void copy_n(char* dst, const char* src, uint64 n) {
                     deduce(separate(memory((dst as (uint8 *))[n]), memory((src as (uint8 *))[k])));
                 }
                 have (src as (uint8 *))[k] == at(statement(1).entry, (src as (uint8 *))[k]) by {
-                    preserve(memory((src as (uint8 *))[k]), statement(1));
+                    close();
                 }
                 rewrite((src as (uint8 *))[k], at(statement(1).entry, (src as (uint8 *))[k]));
                 rewrite(at(statement(1).entry, (src as (uint8 *))[k]), old((src as (uint8 *))[k]));

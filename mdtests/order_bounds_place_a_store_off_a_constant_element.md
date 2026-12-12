@@ -76,7 +76,7 @@ int32 through_parameter(int32* a, int32 u) {
         deduce(separate(memory(a[u]), memory(a[0])));
     }
     have a[0] == at(statement(2).entry, a[0]) by {
-        preserve(memory(a[0]), statement(2));
+        close();
     }
     have a[0] == 5 by { deduce(a[0] == at(statement(2).entry, a[0]), at(statement(2).entry, a[0]) == 5); }
     step();

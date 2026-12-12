@@ -153,7 +153,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
             step_until(function.exit);
             have separate(statement(0).statement(0).statement(0).footprint, memory(identity->__rb_parent_color)) by close();
             have identity->__rb_parent_color == at(before_write, identity->__rb_parent_color) by {
-                preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(0));
+                close();
             }
             have identity->__rb_parent_color == address(grandparent) + (identity->__rb_parent_color & 1) by {
                 rewrite(identity->__rb_parent_color, at(before_write, identity->__rb_parent_color));
@@ -165,7 +165,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
             }
             have separate(statement(0).statement(0).statement(0).footprint, memory(identity->rb_right)) by close();
             have identity->rb_right == at(before_write, identity->rb_right) by {
-                preserve(memory(identity->rb_right), statement(0).statement(0).statement(0));
+                close();
             }
             let after = fold(ctx_at(new, root), {
                 model: Context::Left(identity, grandparent, color, sibling_model, outer_model),
@@ -198,7 +198,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                     step_until(function.exit);
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->__rb_parent_color)) by close();
                     have identity->__rb_parent_color == at(before_write, identity->__rb_parent_color) by {
-                        preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1));
+                        close();
                     }
                     have identity->__rb_parent_color == address(grandparent) + (identity->__rb_parent_color & 1) by {
                         rewrite(identity->__rb_parent_color, at(before_write, identity->__rb_parent_color));
@@ -210,7 +210,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                     }
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->rb_left)) by close();
                     have identity->rb_left == at(before_write, identity->rb_left) by {
-                        preserve(memory(identity->rb_left), statement(0).statement(0).statement(1));
+                        close();
                     }
                     let after = fold(ctx_at(new, root), {
                         model: Context::Right(identity, grandparent, color, sibling_model, outer_model),
@@ -241,7 +241,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                     step_until(function.exit);
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->__rb_parent_color)) by close();
                     have identity->__rb_parent_color == at(before_write, identity->__rb_parent_color) by {
-                        preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1));
+                        close();
                     }
                     have identity->__rb_parent_color == address(grandparent) + (identity->__rb_parent_color & 1) by {
                         rewrite(identity->__rb_parent_color, at(before_write, identity->__rb_parent_color));
@@ -253,7 +253,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                     }
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->rb_left)) by close();
                     have identity->rb_left == at(before_write, identity->rb_left) by {
-                        preserve(memory(identity->rb_left), statement(0).statement(0).statement(1));
+                        close();
                     }
                     let after = fold(ctx_at(new, root), {
                         model: Context::Right(identity, grandparent, color, sibling_model, outer_model),

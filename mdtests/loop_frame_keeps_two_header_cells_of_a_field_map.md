@@ -74,13 +74,13 @@ void mark_tail(struct arena* arena, int32 end) {
                 loop(0).statement(0).footprint, at(before_store, memory(*arena)),
                 loop(0).statement(0).footprint, at(before_store, memory(arena->occupied))));
             have arena->occupied == at(before_store, arena->occupied) by {
-                preserve(at(before_store, memory(arena->occupied)), loop(0).statement(0));
+                close();
             }
             have at(before_store, separate(loop(0).statement(0).footprint, memory(arena->occupied[0]))) by {
                 close();
             }
             have load<int32>(at(before_store, &arena->occupied[0])) == at(before_store, arena->occupied[0]) by {
-                preserve(at(before_store, memory(arena->occupied[0])), loop(0).statement(0));
+                close();
             }
             have arena->occupied[0] == old(arena->occupied[0]) by {
                 rewrite(arena->occupied, at(before_store, arena->occupied));
@@ -90,7 +90,7 @@ void mark_tail(struct arena* arena, int32 end) {
                 close();
             }
             have load<int32>(at(before_store, &arena->occupied[1])) == at(before_store, arena->occupied[1]) by {
-                preserve(at(before_store, memory(arena->occupied[1])), loop(0).statement(0));
+                close();
             }
             have arena->occupied[1] == old(arena->occupied[1]) by {
                 rewrite(arena->occupied, at(before_store, arena->occupied));

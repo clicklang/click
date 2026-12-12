@@ -851,10 +851,7 @@ mod tests {
         )
         .unwrap();
         let expanded = run(&arguments).expect("expand and reverify an importing C mdtest");
-        assert!(
-            expanded.contains("preserve(memory(visited[k])"),
-            "{expanded}"
-        );
+        assert!(expanded.contains("memory(visited[k])"), "{expanded}");
         assert!(expanded.contains("unmarked_frame("), "{expanded}");
     }
 

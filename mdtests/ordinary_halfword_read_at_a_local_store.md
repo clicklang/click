@@ -38,7 +38,7 @@ int16 read_int16(int16 value) {
         deduce(separate(memory(*q), memory(*p)));
     }
     have *p == at(statement(5).entry, *p) by {
-        preserve(memory(*p), statement(5));
+        close();
     }
     step_until(function.exit);
     close();
@@ -55,7 +55,7 @@ uint16 read_uint16(uint16 value) {
         deduce(separate(memory(*q), memory(*p)));
     }
     have *p == at(statement(5).entry, *p) by {
-        preserve(memory(*p), statement(5));
+        close();
     }
     step_until(function.exit);
     close();

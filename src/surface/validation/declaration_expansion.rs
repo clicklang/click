@@ -1740,7 +1740,6 @@ fn expand_declared_resource_tactic(
         tactic @ (ProofTactic::ArithmeticUsing(_)
         | ProofTactic::ApplyFact(_)
         | ProofTactic::ApplyFactUsing { .. }
-        | ProofTactic::Preserve(_)
         | ProofTactic::Rewrite(_)
         | ProofTactic::LetSatisfy(_)
         | ProofTactic::Deduce(_)) => {
@@ -2041,9 +2040,6 @@ fn expand_declared_resource_tactic_with_propositions(
                 .map(|premise| expand_declared_resource_proposition(premise, resource_definitions))
                 .collect::<Result<_, _>>()?,
         }),
-        ProofTactic::Preserve(proposition) => Ok(ProofTactic::Preserve(
-            expand_declared_resource_proposition(proposition, resource_definitions)?,
-        )),
         ProofTactic::Rewrite(proposition) => Ok(ProofTactic::Rewrite(
             expand_declared_resource_proposition(proposition, resource_definitions)?,
         )),

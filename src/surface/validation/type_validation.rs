@@ -3424,7 +3424,6 @@ fn validate_pure_theorem_tactics(
             | ProofTactic::IntroAs(_)
             | ProofTactic::IntroBinder(_)
             | ProofTactic::Enumerate
-            | ProofTactic::Preserve(_)
             | ProofTactic::Rewrite(_)
             | ProofTactic::Instantiate { .. }
             | ProofTactic::Witness(_)
@@ -3555,7 +3554,6 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::Enumerate => "enumerate",
         ProofTactic::CloseInvariants => "close_invariants",
         ProofTactic::CloseInvariantsBy(_) => "close_invariants",
-        ProofTactic::Preserve(_) => "preserve",
         ProofTactic::Rewrite(_) => "rewrite",
         ProofTactic::Instantiate { .. } => "instantiate",
         ProofTactic::Solve => "solve",

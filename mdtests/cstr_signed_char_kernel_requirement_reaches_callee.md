@@ -41,7 +41,7 @@ int32 outer(const int8* src) {
         deduce();
     }
     have viewable((src as (uint8 *))[0..n + 1u64]) by {
-        preserve(memory((src as (uint8 *))[0..n + 1u64]), region(0));
+        close();
     }
     have entry_defined: at(region(0).entry, forall (j: uint64) { to_integer(j) < to_integer(n + 1u64) implies defined((src as (uint8 *))[j]) }) by { close(); }
     have forall (j: uint64) { to_integer(j) < to_integer(n + 1u64) implies defined((src as (uint8 *))[j]) } by {
@@ -53,7 +53,7 @@ int32 outer(const int8* src) {
                     have separate(memory(result), memory((src as (uint8 *))[j])) by { close(); }
                     deduce(separate(memory(result), memory((src as (uint8 *))[j])));
                 }
-                preserve(memory((src as (uint8 *))[j]), region(0));
+                close();
             }
         }
     }

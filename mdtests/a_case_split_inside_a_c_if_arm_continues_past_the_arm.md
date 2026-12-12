@@ -63,7 +63,7 @@ int32 read_back(int32 u, int32 c) {
                 deduce(separate(memory(loc[u]), memory(loc[0])));
             }
             have loc[0] == at(statement(4).entry, loc[0]) by {
-                preserve(memory(loc[0]), statement(4));
+                close();
             }
             have loc[0] == 3 by { rewrite(loc[0], at(statement(4).entry, loc[0])); close(); }
             close();

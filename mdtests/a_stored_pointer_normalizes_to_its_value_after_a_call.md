@@ -29,7 +29,7 @@ void link(struct node *p, struct node *q) {
         deduce(separate(memory(p->tag), memory(q->left)));
     }
     have q->left == at(statement(1).entry, q->left) by {
-        preserve(memory(q->left), statement(1));
+        close();
     }
     have q->left == p by { close(); }
 }

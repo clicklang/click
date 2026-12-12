@@ -332,7 +332,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         apply(click::separation::separate_restrict(at(before_inner_reparent_call, n_right), memory(p->__rb_parent_color), statement(1).statement(4).statement(12).statement(3).statement(0).footprint, memory(p->__rb_parent_color)));
                     }
                     have p->__rb_parent_color == at(before_inner_reparent_call, p->__rb_parent_color) by {
-                        preserve(memory(p->__rb_parent_color), statement(1).statement(4).statement(12).statement(3).statement(0));
+                        close();
                     }
                     // Retain the masked pointer meaning across the mirrored rotation prefix.
                     have ((p->__rb_parent_color & ~3) as (struct rb_node *)) == at(before_inner_rotation, ((p->__rb_parent_color & ~3) as (struct rb_node *))) by {

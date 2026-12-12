@@ -21,7 +21,7 @@ void copy(unsigned long* slot, int32* p) {
         deduce();
     }
     have *(slot as (int32 **)) == at(statement(0).entry, *(slot as (int32 **))) by {
-        preserve(memory(*slot), statement(0).region(0));
+        close();
     }
     have ((*slot & ~1) as (int32 *)) == p by {
         close();

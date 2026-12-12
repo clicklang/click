@@ -108,25 +108,25 @@ int32 probe_contract(struct job *j) {
             apply(separation::separate_restrict(statement(2).statement(0).footprint, at(before_write, memory(*j)),
                 statement(2).statement(0).footprint, at(before_write, memory(j->lo))));
             have j->lo == at(before_write, j->lo) by {
-                preserve(at(before_write, memory(j->lo)), statement(2).statement(0));
+                close();
             }
             have contains(at(before_write, memory(*j)), at(before_write, memory(j->p))) by { close(); }
             apply(separation::separate_restrict(statement(2).statement(0).footprint, at(before_write, memory(*j)),
                 statement(2).statement(0).footprint, at(before_write, memory(j->p))));
             have j->p == at(before_write, j->p) by {
-                preserve(at(before_write, memory(j->p)), statement(2).statement(0));
+                close();
             }
             have contains(at(before_write, memory(*j)), at(before_write, memory(j->hi))) by { close(); }
             apply(separation::separate_restrict(statement(2).statement(0).footprint, at(before_write, memory(*j)),
                 statement(2).statement(0).footprint, at(before_write, memory(j->hi))));
             have j->hi == at(before_write, j->hi) by {
-                preserve(at(before_write, memory(j->hi)), statement(2).statement(0));
+                close();
             }
             have contains(at(before_write, memory(*j)), memory(at(before_write, &j->v)[0])) by { close(); }
             apply(separation::separate_restrict(statement(2).statement(0).footprint, at(before_write, memory(*j)),
                 statement(2).statement(0).footprint, memory(at(before_write, &j->v)[0])));
             have load<int32>(at(before_write, &j->v)) == at(before_write, load<int32>(&j->v)) by {
-                preserve(memory(at(before_write, &j->v)[0]), statement(2).statement(0));
+                close();
             }
             have j->v == at(before_write, j->v) by { close(); }
 
@@ -151,7 +151,7 @@ int32 probe_contract(struct job *j) {
                                 close();
                             }
                             have load<int32>(at(before_write, &j->p[k])) == at(before_write, j->p[k]) by {
-                                preserve(at(before_write, memory(j->p[k])), statement(2).statement(0));
+                                close();
                             }
                             rewrite(j->p, at(before_write, j->p));
                             rewrite(j->v, at(before_write, j->v));

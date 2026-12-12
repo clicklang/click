@@ -388,7 +388,7 @@ without traversing equality evidence edges.
 Store ownership footprint lookup uses only the additive bases written in the
 access. It does not enumerate their pointer alias classes. When a resource is
 owned under another form, state the alias and separation explicitly and
-use `preserve` and `rewrite` to carry the required read across the write, as in
+use `close()` and `rewrite` to carry the required read across the write, as in
 `mdtests/do_while_restored_field_frame_remains_separate.md`. Build-boundary
 checks reject the removed evidence and alias enumeration routes. Automatic
 store preservation selects at most one member per written base from the

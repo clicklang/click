@@ -30,7 +30,7 @@ int32 read_right(int32 value) {
         deduce(separate(memory(pair.left), memory(pair.right)));
     }
     have pair.right == at(statement(2).entry, pair.right) by {
-        preserve(memory(pair.right), statement(2));
+        close();
     }
     step_until(function.exit);
     close();

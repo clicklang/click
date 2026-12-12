@@ -68,7 +68,7 @@ int32 run(struct holder *holder, int32 *out, int32 *value) {
                                             memory(out[0..1]), statement(3).footprint));
     }
     have *out == at(statement(3).entry, *out) by {
-        preserve(memory(out[0..1]), statement(3));
+        close();
     }
     step();
 }

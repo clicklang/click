@@ -5,7 +5,7 @@ requirement. The opened table carries checked borrowed projections, while the
 helper owns the node links passed to each callback. The validated composition
 separates those footprints. No extra separation premise is needed; the proof
 carries each later callback field across the preceding calls with explicit
-`preserve` steps.
+`close()` steps.
 
 ```c filename=rb_augment_callbacks.c
 struct node {
@@ -114,16 +114,16 @@ void erase_augmented(struct node* node, struct node* parent,
     step();
     have separate(statement(0).footprint, memory(augment->copy)) by { close(); }
     have at(statement(0).exit, augment->copy) == at(statement(0).entry, augment->copy) by {
-        preserve(memory(augment->copy), statement(0));
+        close();
     }
     step();
     have separate(statement(0).footprint, memory(augment->rotate)) by { close(); }
     have at(statement(0).exit, augment->rotate) == at(statement(0).entry, augment->rotate) by {
-        preserve(memory(augment->rotate), statement(0));
+        close();
     }
     have separate(statement(1).footprint, memory(augment->rotate)) by { close(); }
     have at(statement(1).exit, augment->rotate) == at(statement(1).entry, augment->rotate) by {
-        preserve(memory(augment->rotate), statement(1));
+        close();
     }
     step();
 }

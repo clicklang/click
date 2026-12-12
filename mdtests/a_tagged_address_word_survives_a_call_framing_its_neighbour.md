@@ -67,7 +67,7 @@ void tag_then_count(struct node *p) {
                         apply(click::separation::separate_restrict(memory(p->count), memory(p->tag), statement(0).statement(1).footprint, memory(p->tag)));
                     }
                     have p->tag == at(statement(0).statement(1).entry, p->tag) by {
-                        preserve(memory(p->tag), statement(0).statement(1));
+                        close();
                     }
                     have identity->tag == (address(identity) | 1) by {
                         rewrite(identity, p);

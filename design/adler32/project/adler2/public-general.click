@@ -27,7 +27,7 @@ impl adler2::Adler32 {
      have forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) } by {
       intro(k) { intro() {
        have separate(statement(0).call(0).footprint, memory(bytes[k])) by close();
-       have bytes[k] == at(statement(0).call(0).entry, bytes[k]) by { preserve(memory(bytes[k]), statement(0).call(0)); }
+       have bytes[k] == at(statement(0).call(0).entry, bytes[k]) by { close(); }
        close();
       } }
      }

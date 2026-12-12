@@ -136,7 +136,6 @@ pub enum ProofStep {
     Enumerate,
     CloseUnreachable,
     Rewrite(SyntaxProposition),
-    Preserve(SyntaxProposition),
     /// Substitute consecutive universal binders, preserving the residual body and guards.
     Instantiate {
         quantified: SyntaxProposition,
@@ -902,7 +901,6 @@ impl ProofStep {
             ProofTactic::IntroAs(name) => Self::IntroAs(name.clone()),
             ProofTactic::IntroBinder(name) => Self::IntroBinder(name.clone()),
             ProofTactic::Enumerate => Self::Enumerate,
-            ProofTactic::Preserve(proposition) => Self::Preserve(proposition.clone()),
             ProofTactic::Rewrite(proposition) => Self::Rewrite(proposition.clone()),
             ProofTactic::Instantiate {
                 quantified,
@@ -1082,7 +1080,6 @@ impl ProofStep {
             Self::IntroAs(name) => ProofTactic::IntroAs(name.clone()),
             Self::IntroBinder(name) => ProofTactic::IntroBinder(name.clone()),
             Self::Enumerate => ProofTactic::Enumerate,
-            Self::Preserve(proposition) => ProofTactic::Preserve(proposition.clone()),
             Self::Rewrite(proposition) => ProofTactic::Rewrite(proposition.clone()),
             Self::Instantiate {
                 quantified,
@@ -1354,7 +1351,6 @@ pub(super) fn certificate_step_class(step: &ProofStep) -> TacticClass {
         }
         ProofStep::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
 
-        ProofStep::Preserve(_) => TacticClass::Simple(SimpleTactic::FactTransport),
         ProofStep::Intro | ProofStep::IntroAs(_) | ProofStep::IntroBinder(_) => {
             TacticClass::Simple(SimpleTactic::Intro)
         }

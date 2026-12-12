@@ -25,7 +25,7 @@ void f(struct node* old, struct node* parent) {
         deduce(separate(memory(parent->child), memory(old->pc)));
     }
     have old->pc == at(statement(0).entry, old->pc) by {
-        preserve(memory(old->pc), statement(0));
+        close();
     }
     step_until(function.exit);
     close();

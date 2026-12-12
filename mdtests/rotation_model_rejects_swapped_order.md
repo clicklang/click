@@ -110,21 +110,21 @@ struct tree_node* rotate_left(struct tree_node* root) {
                         deduce(separate(memory(root->left), memory(root->right)));
                     }
                     have at(statement(6).exit, root->left) == at(statement(6).entry, root->left) by {
-                        preserve(memory(root->left), statement(6));
+                        close();
                     }
                     have separate(memory(root->left), memory(result->left)) by { close(); }
                     have separate(statement(7).footprint, memory(root->left)) by {
                         deduce(separate(memory(root->left), memory(result->left)));
                     }
                     have at(statement(7).exit, root->left) == at(statement(7).entry, root->left) by {
-                        preserve(memory(root->left), statement(7));
+                        close();
                     }
                     have separate(memory(root->left), memory(result->right)) by { close(); }
                     have separate(statement(8).footprint, memory(root->left)) by {
                         deduce(separate(memory(root->left), memory(result->right)));
                     }
                     have at(statement(8).exit, root->left) == at(statement(8).entry, root->left) by {
-                        preserve(memory(root->left), statement(8));
+                        close();
                     }
                     have root->left == old(root->left) by {
                         rewrite(at(statement(8).exit, root->left), at(statement(8).entry, root->left));
@@ -138,14 +138,14 @@ struct tree_node* rotate_left(struct tree_node* root) {
                         deduce(separate(memory(root->right), memory(result->left)));
                     }
                     have at(statement(7).exit, root->right) == at(statement(7).entry, root->right) by {
-                        preserve(memory(root->right), statement(7));
+                        close();
                     }
                     have separate(memory(root->right), memory(result->right)) by { close(); }
                     have separate(statement(8).footprint, memory(root->right)) by {
                         deduce(separate(memory(root->right), memory(result->right)));
                     }
                     have at(statement(8).exit, root->right) == at(statement(8).entry, root->right) by {
-                        preserve(memory(root->right), statement(8));
+                        close();
                     }
                     have root->right == old(root->right->left) by {
                         rewrite(at(statement(8).exit, root->right), at(statement(8).entry, root->right));
@@ -166,13 +166,13 @@ struct tree_node* rotate_left(struct tree_node* root) {
                         deduce(separate(memory((&root->value)[0..1]), memory(result->right)));
                     }
                     have at(statement(6).exit, root->value) == at(statement(6).entry, root->value) by {
-                        preserve(memory((&root->value)[0..1]), statement(6));
+                        close();
                     }
                     have at(statement(7).exit, root->value) == at(statement(7).entry, root->value) by {
-                        preserve(memory((&root->value)[0..1]), statement(7));
+                        close();
                     }
                     have at(statement(8).exit, root->value) == at(statement(8).entry, root->value) by {
-                        preserve(memory((&root->value)[0..1]), statement(8));
+                        close();
                     }
                     have root->value == old(root->value) by {
                         rewrite(at(statement(8).exit, root->value), at(statement(8).entry, root->value));
@@ -189,7 +189,7 @@ struct tree_node* rotate_left(struct tree_node* root) {
                         deduce(separate(memory(result->left), memory(result->right)));
                     }
                     have at(statement(8).exit, pivot->left) == at(statement(8).entry, pivot->left) by {
-                        preserve(memory(result->left), statement(8));
+                        close();
                     }
                     have result->left == old(root->right->right) by {
                         rewrite(at(statement(8).exit, pivot->left), at(statement(8).entry, pivot->left));
@@ -208,13 +208,13 @@ struct tree_node* rotate_left(struct tree_node* root) {
                         deduce(separate(memory((&result->value)[0..1]), memory(result->right)));
                     }
                     have at(statement(6).exit, pivot->value) == at(statement(6).entry, pivot->value) by {
-                        preserve(memory((&result->value)[0..1]), statement(6));
+                        close();
                     }
                     have at(statement(7).exit, pivot->value) == at(statement(7).entry, pivot->value) by {
-                        preserve(memory((&result->value)[0..1]), statement(7));
+                        close();
                     }
                     have at(statement(8).exit, pivot->value) == at(statement(8).entry, pivot->value) by {
-                        preserve(memory((&result->value)[0..1]), statement(8));
+                        close();
                     }
                     have result->value == old(root->right->value) by {
                         rewrite(at(statement(8).exit, pivot->value), at(statement(8).entry, pivot->value));

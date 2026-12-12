@@ -910,7 +910,7 @@ fn explicit_straight_line_swap_preserves_an_entry_bound() {
                     deduce(separate(memory(p[$index]), memory(p[$index + 1])));
                 }
                 have p[$index] == at(first_written, p[$index]) by {
-                    preserve(memory(p[$index]), statement(3));
+                    close();
                 }
                 have p[$index] == old(p[$index + 1]) by {
                     rewrite(p[$index], at(first_written, p[$index]));
@@ -986,13 +986,13 @@ fn explicit_swap_loop_fixture() -> (&'static str, String) {
             deduce(separate(memory(p[j]), memory(p[2])));
         }
         have at(statement(3).statement(0).statement(1).exit, p[2]) == at(statement(3).statement(0).statement(1).entry, p[2]) by {
-            preserve(memory(p[2]), statement(3).statement(0).statement(1));
+            close();
         }
         have separate(statement(3).statement(0).statement(2).footprint, memory(p[2])) by {
             deduce(separate(memory(p[j + 1]), memory(p[2])));
         }
         have p[2] == at(statement(3).statement(0).statement(1).exit, p[2]) by {
-            preserve(memory(p[2]), statement(3).statement(0).statement(2));
+            close();
         }
         have p[2] == at(before_swap, p[2]) by {
             rewrite(p[2], at(statement(3).statement(0).statement(1).exit, p[2]));
@@ -1002,7 +1002,7 @@ fn explicit_swap_loop_fixture() -> (&'static str, String) {
             deduce(separate(memory(p[j + 1]), memory(p[0])));
         }
         have p[0] == at(statement(3).statement(0).statement(1).exit, p[0]) by {
-            preserve(memory(p[0]), statement(3).statement(0).statement(2));
+            close();
         }
         have at(statement(3).statement(0).statement(1).exit, p[j]) == at(before_swap, p[j + 1]);
         have at(statement(3).statement(0).statement(1).exit, p[j]) == at(statement(3).statement(0).statement(1).exit, p[0]);

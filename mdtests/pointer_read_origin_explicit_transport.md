@@ -27,13 +27,13 @@ int32 read_after_write(int32** slot, int32* target, int32* other) {
         deduce(separate(memory(*other), memory(*target)));
     }
     have *slot == at(statement(0).entry, *slot) by {
-        preserve(memory(*slot), statement(0));
+        close();
     }
     have *slot == target by {
         deduce(*slot == at(statement(0).entry, *slot), at(statement(0).entry, *slot) == target);
     }
     have *target == at(statement(0).entry, *target) by {
-        preserve(memory(*target), statement(0));
+        close();
     }
     have *target == 7 by {
         deduce(*target == at(statement(0).entry, *target), at(statement(0).entry, *target) == 7);

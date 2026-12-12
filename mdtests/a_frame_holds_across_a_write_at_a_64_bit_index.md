@@ -54,7 +54,7 @@ int32 set_at(struct S* s, uint64 i, int32 v) {
         close();
     }
     have s->p == at(statement(1).entry, s->p) by {
-        preserve(memory(s->p), statement(1));
+        close();
     }
     have s->p == old(s->p) by {
         rewrite(s->p, at(statement(1).entry, s->p));
@@ -68,7 +68,7 @@ int32 set_at(struct S* s, uint64 i, int32 v) {
         close();
     }
     have s->e.v == at(statement(1).entry, s->e.v) by {
-        preserve(memory(s->e.v), statement(1));
+        close();
     }
     have s->e.v == old(s->e.v) by {
         rewrite(s->e.v, at(statement(1).entry, s->e.v));
@@ -88,7 +88,7 @@ int32 set_at(struct S* s, uint64 i, int32 v) {
                 }
                 have (let saved: int32* = at(statement(1).entry, s->p + k); saved[0]) ==
                     at(statement(1).entry, s->p[k]) by {
-                    preserve(memory(at(statement(1).entry, s->p + k)[0]), statement(1));
+                    close();
                 }
                 have at(statement(1).entry, s->p[k]) == old(s->p[k]) by { close(); }
                 rewrite(s->p, at(statement(1).entry, s->p));

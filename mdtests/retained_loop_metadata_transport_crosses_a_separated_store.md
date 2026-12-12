@@ -65,7 +65,7 @@ void clear(struct region* region) {
                 deduce(at(statement(2).statement(0).entry, separate(memory(region->start), memory(arena->occupied[i]))));
             }
             have region->start == at(statement(2).statement(0).entry, region->start) by {
-                preserve(memory(region->start), loop(0).statement(0));
+                close();
             }
             step();
         }

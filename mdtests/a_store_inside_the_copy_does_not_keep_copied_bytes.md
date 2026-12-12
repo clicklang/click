@@ -44,7 +44,7 @@ void copy_n(char* dst, const char* src, uint64 n) {
             intro() {
                 intro() {
                     have separate(statement(1).footprint, memory((dst as (uint8 *))[k])) by { close(); }
-                    preserve(memory((dst as (uint8 *))[k]), statement(1));
+                    close();
                 }
             }
         }

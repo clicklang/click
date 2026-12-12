@@ -13,7 +13,7 @@ provably outside the written range. Read naming uses no facts, so a field read
 after a call is named at that call. The proof carries each later field across
 each call that precedes its read with an explicit
 `have separate(statement(i).footprint, memory(augment->field))` and
-`preserve`, and carries all three fields to the end so the `with` can fold the
+`close()`, and carries all three fields to the end so the `with` can fold the
 suite back. `mdtests/rb_augment_callbacks_helper_owns_without_separate.md` checks that
 the opened table’s checked borrow partition now supplies this separation even
 without the written requirement.
@@ -102,44 +102,44 @@ void erase_augmented(struct node* node, struct node* parent,
         step();
         have separate(statement(0).footprint, memory(augment->copy)) by { close(); }
         have at(statement(0).exit, augment->copy) == at(statement(0).entry, augment->copy) by {
-            preserve(memory(augment->copy), statement(0));
+            close();
         }
         step();
         have separate(statement(0).footprint, memory(augment->rotate)) by { close(); }
         have at(statement(0).exit, augment->rotate) == at(statement(0).entry, augment->rotate) by {
-            preserve(memory(augment->rotate), statement(0));
+            close();
         }
         have separate(statement(1).footprint, memory(augment->rotate)) by { close(); }
         have at(statement(1).exit, augment->rotate) == at(statement(1).entry, augment->rotate) by {
-            preserve(memory(augment->rotate), statement(1));
+            close();
         }
         step();
         have separate(statement(0).footprint, memory(augment->propagate)) by { close(); }
         have at(statement(0).exit, augment->propagate) == at(statement(0).entry, augment->propagate) by {
-            preserve(memory(augment->propagate), statement(0));
+            close();
         }
         have separate(statement(1).footprint, memory(augment->propagate)) by { close(); }
         have at(statement(1).exit, augment->propagate) == at(statement(1).entry, augment->propagate) by {
-            preserve(memory(augment->propagate), statement(1));
+            close();
         }
         have separate(memory(parent->left) * memory(parent->right), memory(augment->propagate)) by { close(); }
         have separate(statement(2).footprint, memory(augment->propagate)) by { close(); }
         have at(statement(2).exit, augment->propagate) == at(statement(2).entry, augment->propagate) by {
-            preserve(memory(augment->propagate), statement(2));
+            close();
         }
         have separate(statement(1).footprint, memory(augment->copy)) by { close(); }
         have at(statement(1).exit, augment->copy) == at(statement(1).entry, augment->copy) by {
-            preserve(memory(augment->copy), statement(1));
+            close();
         }
         have separate(memory(parent->left) * memory(parent->right), memory(augment->copy)) by { close(); }
         have separate(statement(2).footprint, memory(augment->copy)) by { close(); }
         have at(statement(2).exit, augment->copy) == at(statement(2).entry, augment->copy) by {
-            preserve(memory(augment->copy), statement(2));
+            close();
         }
         have separate(memory(parent->left) * memory(parent->right), memory(augment->rotate)) by { close(); }
         have separate(statement(2).footprint, memory(augment->rotate)) by { close(); }
         have at(statement(2).exit, augment->rotate) == at(statement(2).entry, augment->rotate) by {
-            preserve(memory(augment->rotate), statement(2));
+            close();
         }
     }
 }

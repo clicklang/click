@@ -215,7 +215,7 @@ void give_back(struct pool* pool, struct payload* p) {
             deduce(separate(memory(p->value), memory(pool->checked_out)));
         }
         have p->value == at(statement(0).entry, p->value) by {
-            preserve(memory(p->value), statement(0));
+            close();
         }
         have p->value == old(p->value) by {
             rewrite(p->value, at(statement(0).entry, p->value)); close();
@@ -387,7 +387,7 @@ void pipeline(struct pool* pool, struct payload* first, struct payload* second) 
                 deduce(separate(memory(first->value), memory(second->value)));
             }
             have first->value == at(statement(4).entry, first->value) by {
-                preserve(memory(first->value), statement(4));
+                close();
             }
             have first->value == 11 by {
                 rewrite(first->value, at(statement(4).entry, first->value));
@@ -416,7 +416,7 @@ void pipeline(struct pool* pool, struct payload* first, struct payload* second) 
     apply(separation::separate_restrict(at(statement(6).entry, control(pool) * item(pool, first)), memory(second->value), statement(6).footprint, memory(second->value)));
     have first->value == 11 by { close(); }
     have second->value == at(statement(6).entry, second->value) by {
-        preserve(memory(second->value), statement(6));
+        close();
     }
     have second->value == 22 by {
         rewrite(second->value, at(statement(6).entry, second->value));

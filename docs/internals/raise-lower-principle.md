@@ -648,7 +648,7 @@ Lowering never folds a comparison of two literals.
   `AddressEqual` node rather than folding to `true` (`false`), and
   `address(p) == address(p)` retains its `int64` address-word comparison.
   Lowering and the producers whose results must match a lowered goal
-  (`preserve`) build the pointer equality with
+  (`close()`) build the pointer equality with
   `OldConditionTerm::logical_pointer_equal`. A pointer equality raises as
   contract `p == q`, which lowers back to it; the weaker
   `address(p) == address(q)` is the address-word equality a C comparison

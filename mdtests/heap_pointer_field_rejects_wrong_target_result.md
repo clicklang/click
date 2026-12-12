@@ -47,7 +47,7 @@ int32 run() {
                 have separate(region(12).footprint, memory(h->target)) by {
                     deduce();
                 }
-                preserve(memory(h->target), region(12));
+                close();
             }
             let declared = region(13).entry;
             step();
@@ -55,7 +55,7 @@ int32 run() {
                 have separate(region(13).footprint, memory(h->target)) by {
                     deduce();
                 }
-                preserve(memory(h->target), region(13));
+                close();
             }
             step_until(function.exit);
         }

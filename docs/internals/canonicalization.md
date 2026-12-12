@@ -365,7 +365,7 @@ version point the touch index names for the read
 `resource_tracker::last_same_version_point`), the last step on the read's
 path that could have written the cell's bytes. The index is assumption-free:
 a step whose separation from the cell needs facts is not crossed, and the
-proof carries the read across it with an explicit `preserve`. Two reads that
+proof carries the read across it with an explicit read equality. Two reads that
 name one version produce the same load variable, and the frame checks'
 endpoint matching (`memories_directly_match_for_pointer_load`) accepts
 that identity, so a fact carried unchanged through several steps still

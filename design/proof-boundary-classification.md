@@ -94,7 +94,7 @@ not eliminate the four kernel bridges, their 17 caller records, or the 6
 Surface operation/search records at the time of this audit. Internal
 transport frame checks can call `derive_atomic_proposition`. Written
 `transport(...)` is a smart tactic that can discover frame evidence.
-`preserve(...)` is a different operation and must be audited separately.
+The direct footprint rule is now part of checked `close()` replay.
 
 ## The 16 mixed reference records
 

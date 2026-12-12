@@ -937,8 +937,8 @@ pub(super) fn statement_preservation_steps(
                 right: at(ProgramPointKind::Entry),
             },
             proof: Box::new(
-                ProofCertificate::from_steps(vec![ProofStep::Preserve(premise.clone())])
-                    .expect("preserve is an ordinary certificate step"),
+                ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
+                    .expect("close is an ordinary certificate step"),
             ),
         });
     }

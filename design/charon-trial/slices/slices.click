@@ -87,7 +87,7 @@ fn guarded_read(value: &mut i32, bytes: &[u8], index: usize) -> u32 {
         deduce(at(write_entry, separate(memory(guard.slot[0..1]), memory(bytes[index]))));
     }
     have bytes[index] == at(write_entry, bytes[index]) by {
-        preserve(memory(bytes[index]), statement(2).region(2));
+        close();
     }
     have bytes[index] == old(bytes[index]) by {
         rewrite(bytes[index], at(write_entry, bytes[index]));

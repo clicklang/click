@@ -73,7 +73,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                 close();
             }
             have identity->__rb_parent_color == at(statement(0).entry, identity->__rb_parent_color) by {
-                preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(0));
+                close();
             }
             have identity->__rb_parent_color == address(grandparent) + (identity->__rb_parent_color & 1) by {
                 rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -101,7 +101,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                         close();
                     }
                     have identity->__rb_parent_color == at(statement(0).entry, identity->__rb_parent_color) by {
-                        preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1));
+                        close();
                     }
                     have identity->__rb_parent_color == address(grandparent) + (identity->__rb_parent_color & 1) by {
                         rewrite(identity->__rb_parent_color, at(statement(0).entry, identity->__rb_parent_color));
@@ -110,7 +110,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
 
                     have separate(memory(parent->rb_right), memory(identity->rb_left)) by { rewrite(parent, identity); close(); }
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->rb_left)) by { close(); }
-                    have identity->rb_left == at(statement(0).entry, identity->rb_left) by { preserve(memory(identity->rb_left), statement(0).statement(0).statement(1)); }
+                    have identity->rb_left == at(statement(0).entry, identity->rb_left) by { close(); }
                     let sibling = fold(rb_at(0), { model: RbTree::Empty });
                     let after = fold(ctx_at(new, root), {
                             model: Context::Right(identity, grandparent, color, sibling_model, outer_model),
@@ -145,7 +145,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                         close();
                     }
                     have identity->__rb_parent_color == at(before_child_change, identity->__rb_parent_color) by {
-                        preserve(memory(identity->__rb_parent_color), statement(0).statement(0).statement(1));
+                        close();
                     }
                     have identity->__rb_parent_color == address(grandparent) + (identity->__rb_parent_color & 1) by {
                         rewrite(identity->__rb_parent_color, at(before_child_change, identity->__rb_parent_color));
@@ -154,7 +154,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
 
                     have separate(memory(parent->rb_right), memory(identity->rb_left)) by { rewrite(parent, identity); close(); }
                     have separate(statement(0).statement(0).statement(1).footprint, memory(identity->rb_left)) by { close(); }
-                    have identity->rb_left == at(before_child_change, identity->rb_left) by { preserve(memory(identity->rb_left), statement(0).statement(0).statement(1)); }
+                    have identity->rb_left == at(before_child_change, identity->rb_left) by { close(); }
                     let after = fold(ctx_at(new, root), {
                             model: Context::Right(identity, grandparent, color, sibling_model, outer_model),
                             up: outer,

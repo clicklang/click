@@ -146,7 +146,7 @@ void claim_run(int32* data, int32* occupied, int32 capacity, int32 start, int32 
                             deduce(separate(memory(occupied[i]), memory(occupied[k])));
                         }
                         have at(loop(0).statement(0).exit, occupied[k]) == at(opened, occupied[k]) by {
-                            preserve(memory(occupied[k]), loop(0).statement(0));
+                            close();
                         }
                         have contains(memory(data[0..capacity]), memory(data[i])) by {
                             apply(click::separation::contains_element(data, 0, capacity, i));
@@ -164,7 +164,7 @@ void claim_run(int32* data, int32* occupied, int32 capacity, int32 start, int32 
                             deduce(separate(memory(data[i]), memory(occupied[k])));
                         }
                         have occupied[k] == at(loop(0).statement(1).entry, occupied[k]) by {
-                            preserve(memory(occupied[k]), loop(0).statement(1));
+                            close();
                         }
                         close();
                     }

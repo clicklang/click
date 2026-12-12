@@ -35,11 +35,11 @@ int32 caller(int32 **slot) {
         deduce(separate(memory(ignored), memory(*slot)));
     }
     have defined(*slot) by {
-        preserve(memory(*slot), statement(1).assignment(ignored, 0));
+        close();
     }
     step_until(function.exit);
     have separate(statement(2).footprint, memory(*slot)) by { close(); }
-    have defined(*slot) by { preserve(memory(*slot), statement(2)); }
+    have defined(*slot) by { close(); }
 }
 ```
 

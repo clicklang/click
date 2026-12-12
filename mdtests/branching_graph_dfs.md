@@ -142,7 +142,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
                     close();
                 }
                 have at(statement(2).exit, visited[k]) == at(statement(2).entry, visited[k]) by {
-                    preserve(memory(visited[k]), statement(2));
+                    close();
                 }
                 close();
             }
@@ -229,7 +229,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
                     close();
                 }
                 have at(statement(2).exit, left[k]) == at(statement(2).entry, left[k]) by {
-                    preserve(memory(left[k]), statement(2));
+                    close();
                 }
                 close();
             }
@@ -254,7 +254,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
                     close();
                 }
                 have at(statement(2).exit, right[k]) == at(statement(2).entry, right[k]) by {
-                    preserve(memory(right[k]), statement(2));
+                    close();
                 }
                 close();
             }
@@ -386,7 +386,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
                     apply(click::separation::separate_restrict(memory(visited[0..n]), memory(left[0..n]), statement(3).call(0).footprint, memory(left[k])));
                 }
                 have at(statement(3).call(0).exit, left[k]) == at(statement(3).call(0).entry, left[k]) by {
-                    preserve(memory(left[k]), statement(3).call(0));
+                    close();
                 }
                 close();
             }
@@ -407,7 +407,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
                     apply(click::separation::separate_restrict(memory(visited[0..n]), memory(right[0..n]), statement(3).call(0).footprint, memory(right[k])));
                 }
                 have at(statement(3).call(0).exit, right[k]) == at(statement(3).call(0).entry, right[k]) by {
-                    preserve(memory(right[k]), statement(3).call(0));
+                    close();
                 }
                 close();
             }

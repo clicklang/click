@@ -5,7 +5,7 @@ certificate, so the facts produced by one opaque call stay available after a
 later call. The later call's footprint is `*right`, which the caller keeps
 separate from `left->value`. The proof preserves that cell across the call
 explicitly: it restricts the separation to the call's published footprint
-and applies `preserve(...)`. The first call's ensures then carries the
+and applies `close()`. The first call's ensures then carries the
 unchanged cell to the postcondition.
 
 ```c filename=initialize_box.c
@@ -66,7 +66,7 @@ int32 initialize_two_boxes(struct box* left, struct box* right, int32 value) {
     apply(separation::contains_refl(memory(left->value)));
     apply(separation::separate_restrict(memory(*right), memory(left->value), statement(2).call(initialize_box, 0).footprint, memory(left->value)));
     have left->value == at(statement(2).call(initialize_box, 0).entry, left->value) by {
-        preserve(memory(left->value), statement(2).call(initialize_box, 0));
+        close();
     }
 }
 ```

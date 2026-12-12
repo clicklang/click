@@ -41,7 +41,7 @@ int32 fill_tail_keeps_first(int32 p[], int32 n) {
                 close();
             }
             have p[0] == at(before_store, p[0]) by {
-                preserve(at(before_store, memory(p[0])), statement(2).statement(0));
+                close();
             }
             have p[0] == old(p[0]) by { close(); }
             step();

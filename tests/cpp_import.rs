@@ -15695,7 +15695,7 @@ fn nested_pointer_fields_keep_const_object_and_pointee_authority_separate() {
         ),
         (
             "write",
-            "verifying \"pointer_nested.cpp\"; void write(const struct Outer& state, int* value, int next) { views state.child.pointer; owns value[0..1]; requires state.child.pointer == value; ensures value[0] == next; ensures state.child.pointer == old(state.child.pointer); } by { have separate(memory(state.child.pointer[0]), memory(state.child.pointer)) by close(); step(); have separate(region(0).footprint, memory(state.child.pointer)) by { deduce(at(region(0).entry, separate(memory(state.child.pointer[0]), memory(state.child.pointer)))); } have state.child.pointer == at(region(0).entry, state.child.pointer) by { preserve(memory(state.child.pointer), region(0)); } }",
+            "verifying \"pointer_nested.cpp\"; void write(const struct Outer& state, int* value, int next) { views state.child.pointer; owns value[0..1]; requires state.child.pointer == value; ensures value[0] == next; ensures state.child.pointer == old(state.child.pointer); } by { have separate(memory(state.child.pointer[0]), memory(state.child.pointer)) by close(); step(); have separate(region(0).footprint, memory(state.child.pointer)) by { deduce(at(region(0).entry, separate(memory(state.child.pointer[0]), memory(state.child.pointer)))); } have state.child.pointer == at(region(0).entry, state.child.pointer) by { close(); } }",
         ),
     ] {
         let project = Project::with_fixture("pointer_nested.cpp", selected, source);
@@ -19197,7 +19197,7 @@ uint64 probe(struct View& view, uint64 n) {
         deduce(at(region(7).entry, separate(memory(back), memory(view.size))));
     }
     have view.size == at(region(7).entry, view.size) by {
-        preserve(memory(view.size), region(7));
+        close();
     }
     have view.size == n by {
         rewrite(view.size, at(region(7).entry, view.size));
@@ -19207,7 +19207,7 @@ uint64 probe(struct View& view, uint64 n) {
         deduce(at(region(7).entry, separate(memory(back), memory(view.data))));
     }
     have view.data == at(region(7).entry, view.data) by {
-        preserve(memory(view.data), region(7));
+        close();
     }
     have view.data == old(view.data) by {
         rewrite(view.data, at(region(7).entry, view.data));
@@ -19409,7 +19409,7 @@ int32& probe(struct View& view, int32 n) {
  have &back == old(view.data) + (old(view.size) - 1);
  have separate(call(resize, 0).footprint, memory((&back)[0..1]));
  have back == at(call(resize, 0).entry, back) by {
-  preserve(memory((&back)[0..1]), call(resize, 0));
+  close();
  }
  have back == old(view.data[view.size - 1]) by {
   rewrite(back, at(call(resize, 0).entry, back));
@@ -19472,7 +19472,7 @@ int32& probe(struct View& view, int32 n) {
   );
  }
  have back == at(region(7).entry, back) by {
-  preserve(memory((&back)[0..1]), region(7));
+  close();
  }
  have separate(memory((call(resize, 0).result as (uint8 *))[0..16]), memory((&back)[0..1])) by {
   apply(click::separation::separate_restrict(
@@ -19488,7 +19488,7 @@ int32& probe(struct View& view, int32 n) {
   deduce(separate(memory((call(resize, 0).result as (uint8 *))[0..16]), memory((&back)[0..1])));
  }
  have back == at(region(8).entry, back) by {
-  preserve(memory((&back)[0..1]), region(8));
+  close();
  }
  step_until(function.exit);
  close();
@@ -23157,7 +23157,7 @@ fn check_noexcept_cleanup(profile: &str, declaration: &str, thrown: &str) {
             deduce(at(region(0).entry, separate(memory(this->slot[0..1]), memory(this->slot))));
         }
         have this->slot == at(region(0).entry, this->slot) by {
-            preserve(memory(this->slot), region(0));
+            close();
         }
         have this->slot == old(this->slot) by {
             rewrite(this->slot, at(region(0).entry, this->slot));

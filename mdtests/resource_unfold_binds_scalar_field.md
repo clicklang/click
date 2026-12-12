@@ -160,7 +160,7 @@ int32 claim(int32* data, int32* occupied, int32 capacity) {
                         deduce(separate(memory(occupied[i]), memory(occupied[k])));
                     }
                     have occupied[k] == at(statement(3).entry, occupied[k]) by {
-                        preserve(memory(occupied[k]), statement(3));
+                        close();
                     }
                     close();
                 } else {
@@ -203,7 +203,7 @@ int32 claim(int32* data, int32* occupied, int32 capacity) {
                     deduce(separate(memory(occupied[i]), memory(occupied[k])));
                 }
                 have occupied[k] == at(statement(3).entry, occupied[k]) by {
-                    preserve(memory(occupied[k]), statement(3));
+                    close();
                 }
                 close();
             }

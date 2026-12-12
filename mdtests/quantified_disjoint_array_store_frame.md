@@ -53,7 +53,7 @@ void mark(int32 *next, int32 *visited, int32 n, int32 j) {
                     deduce(separate(memory(visited[j]), memory(next[k])));
                 }
                 have next[k] == at(statement(0).entry, next[k]) by {
-                    preserve(memory(next[k]), statement(0));
+                    close();
                 }
                 close();
             }

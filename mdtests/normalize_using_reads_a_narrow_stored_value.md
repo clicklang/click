@@ -33,7 +33,7 @@ int32 s(int32 j) {
         deduce(separate(memory(t[j + 1]), memory(t[0])));
     }
     have t[0] == at(statement(2).entry, t[0]) by {
-        preserve(memory(t[0]), statement(2));
+        close();
     }
     if j == 2 {
         have &t[3u64] == &t[j + 1] by { rewrite(j, 2); close(); }

@@ -60,7 +60,7 @@ int32 set_before_terminator(
             deduce(separate(memory(data[index]), memory(data[length])));
         }
         have data[length] == at(statement(0).entry, data[length]) by {
-            preserve(memory(data[length]), statement(0));
+            close();
         }
         rewrite(data[length], at(statement(0).entry, data[length]));
         close();

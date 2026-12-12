@@ -37,7 +37,7 @@ void poke(uint8* s, uint64 n) {
                         deduce(separate(memory(s[k]), memory(s[0u64])));
                     }
                     have s[k] == old(s[k]) by {
-                        preserve(memory(s[k]), statement(0));
+                        close();
                     }
                     rewrite(s[k], old(s[k]));
                     close();
@@ -53,7 +53,7 @@ void poke(uint8* s, uint64 n) {
         deduce(separate(memory(s[n]), memory(s[0u64])));
     }
     have s[n] == old(s[n]) by {
-        preserve(memory(s[n]), statement(0));
+        close();
     }
     have s[n] == '\0' by { close(); }
     have forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(n + 1u64) implies defined(s[k]) } by {
@@ -70,7 +70,7 @@ void poke(uint8* s, uint64 n) {
                     have separate(statement(0).footprint, memory(s[k])) by {
                         deduce(separate(memory(s[k]), memory(s[0u64])));
                     }
-                    preserve(memory(s[k]), statement(0));
+                    close();
                 }
             }
         }

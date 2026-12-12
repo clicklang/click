@@ -130,14 +130,14 @@ void inspect(struct node* parent) {
                                 have at(before_store, separate(loop(0).statement(2).footprint, memory(pid->left))) by {
                                     close();
                                 }
-                                preserve(memory(pid->left), loop(0).statement(2));
+                                close();
                             }
                             have pid->left == model;
                             have pid->right == at(before_store, pid->right) by {
                                 have at(before_store, separate(loop(0).statement(2).footprint, memory(pid->right))) by {
                                     close();
                                 }
-                                preserve(memory(pid->right), loop(0).statement(2));
+                                close();
                             }
                             have pid->right == at(split, parent->right);
                             have sibling->right == parent;

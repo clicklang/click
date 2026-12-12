@@ -94,31 +94,31 @@ uint32 ser_readdata32<SpanReader>(struct SpanReader& s) throws std::ios_base::fa
                     intro() {
                         have separate(region(0).footprint, at(function.entry, memory((std_span_data(s.m_data) + k)[0]))) by { close(); }
                         have at(region(0).exit, load<uint8>(old(std_span_data(s.m_data)) + k)) == at(region(0).entry, load<uint8>(old(std_span_data(s.m_data)) + k)) by {
-                            preserve(at(function.entry, memory((std_span_data(s.m_data) + k)[0])), region(0));
+                            close();
                         }
                         have separate(region(1).footprint, at(function.entry, memory((std_span_data(s.m_data) + k)[0]))) by { close(); }
                         have at(region(1).exit, load<uint8>(old(std_span_data(s.m_data)) + k)) == at(region(1).entry, load<uint8>(old(std_span_data(s.m_data)) + k)) by {
-                            preserve(at(function.entry, memory((std_span_data(s.m_data) + k)[0])), region(1));
+                            close();
                         }
                         have separate(region(2).footprint, at(function.entry, memory((std_span_data(s.m_data) + k)[0]))) by { close(); }
                         have at(region(2).exit, load<uint8>(old(std_span_data(s.m_data)) + k)) == at(region(2).entry, load<uint8>(old(std_span_data(s.m_data)) + k)) by {
-                            preserve(at(function.entry, memory((std_span_data(s.m_data) + k)[0])), region(2));
+                            close();
                         }
                         have separate(region(3).footprint, at(function.entry, memory((std_span_data(s.m_data) + k)[0]))) by { close(); }
                         have at(region(3).exit, load<uint8>(old(std_span_data(s.m_data)) + k)) == at(region(3).entry, load<uint8>(old(std_span_data(s.m_data)) + k)) by {
-                            preserve(at(function.entry, memory((std_span_data(s.m_data) + k)[0])), region(3));
+                            close();
                         }
                         have separate(region(4).footprint, at(function.entry, memory((std_span_data(s.m_data) + k)[0]))) by { close(); }
                         have at(region(4).exit, load<uint8>(old(std_span_data(s.m_data)) + k)) == at(region(4).entry, load<uint8>(old(std_span_data(s.m_data)) + k)) by {
-                            preserve(at(function.entry, memory((std_span_data(s.m_data) + k)[0])), region(4));
+                            close();
                         }
                         have separate(region(5).footprint, at(function.entry, memory((std_span_data(s.m_data) + k)[0]))) by { close(); }
                         have at(region(5).exit, load<uint8>(old(std_span_data(s.m_data)) + k)) == at(region(5).entry, load<uint8>(old(std_span_data(s.m_data)) + k)) by {
-                            preserve(at(function.entry, memory((std_span_data(s.m_data) + k)[0])), region(5));
+                            close();
                         }
                         have separate(region(6).footprint, at(function.entry, memory((std_span_data(s.m_data) + k)[0]))) by { close(); }
                         have at(region(6).exit, load<uint8>(old(std_span_data(s.m_data)) + k)) == at(region(6).entry, load<uint8>(old(std_span_data(s.m_data)) + k)) by {
-                            preserve(at(function.entry, memory((std_span_data(s.m_data) + k)[0])), region(6));
+                            close();
                         }
                         close();
                     }
@@ -179,7 +179,7 @@ uint32 ser_readdata32<SpanReader>(struct SpanReader& s) throws std::ios_base::fa
             step_until(call(3).entry);
             have separate(region(8).footprint, memory((&obj)[0..1])) by { close(); }
             have at(region(8).entry, defined(load<uint32>(&obj))) by { close(); }
-            have at(region(8).exit, defined(load<uint32>(&obj))) by { preserve(memory((&obj)[0..1]), region(8)); }
+            have at(region(8).exit, defined(load<uint32>(&obj))) by { close(); }
             have defined(load<uint32>(&obj)) by { close(); }
             step();
             step_until(function.exit);

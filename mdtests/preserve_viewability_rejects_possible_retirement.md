@@ -32,7 +32,7 @@ int32* probe(int32* p) {
         close();
     }
     have viewable(p[1..2]) by {
-        preserve(memory(p[1..2]), statement(0).call(0));
+        close();
     }
     step_until(function.exit);
 }

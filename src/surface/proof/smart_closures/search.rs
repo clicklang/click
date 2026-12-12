@@ -376,9 +376,104 @@ fn field_at_two_points<'a>(
 }
 
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
+    /// A broad separation is a search hint. Record its restriction to the
+    /// actual cell so checked replay never walks the footprint's ranges.
+    fn close_from_separated_range(
+        input: &Proof<'a>,
+        target: &SyntaxProposition,
+        source: &SyntaxProposition,
+    ) -> Result<Proof<'a>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("close_from_separated_range");
+        let close = || input.driver().apply_step(ProofStep::CloseByFact);
+        let SyntaxProposition::Separate { left, right } = source else {
+            return close();
+        };
+        let (fp, parent, reverse) = match (left, right) {
+            (fp @ ResourceSubject::Footprint(_), parent) => (fp, parent, false),
+            (parent, fp @ ResourceSubject::Footprint(_)) => (fp, parent, true),
+            _ => return close(),
+        };
+        let read = match target {
+            SyntaxProposition::Defined { expression } => expression,
+            SyntaxProposition::Comparison { left, right, .. } => {
+                if matches!(left, SyntaxTerm::Index(..)) {
+                    left
+                } else {
+                    right
+                }
+            }
+            _ => return close(),
+        };
+        let read = match read {
+            SyntaxTerm::At { expression, .. } => expression.as_ref(),
+            _ => read,
+        };
+        let SyntaxTerm::Index(base, index) = read else {
+            return close();
+        };
+        let cell = ResourceSubject::SavedMemory {
+            base: *base.clone(),
+            start: *index.clone(),
+            end: None,
+        };
+        let (a, b) = if reverse { (&cell, fp) } else { (fp, &cell) };
+        let exact = SyntaxProposition::Separate {
+            left: a.clone(),
+            right: b.clone(),
+        };
+        let contains = SyntaxProposition::Contains {
+            parent: parent.clone(),
+            child: cell.clone(),
+        };
+        let Some(element) = Self::indexed_containment_step(&contains) else {
+            return close();
+        };
+        let mut proof = input.clone();
+        let mut premises = vec![source.clone()];
+        for (parent, child) in [(left, a), (right, b)] {
+            let premise = SyntaxProposition::Contains {
+                parent: parent.clone(),
+                child: child.clone(),
+            };
+            let scope = proof.driver().open_have(premise.clone())?;
+            let closed = if let Some(closed) = scope.driver().try_direct_logical_closure()? {
+                closed
+            } else {
+                let step = if parent == fp {
+                    Self::indexed_containment_step(&premise).expect("reflexive containment")
+                } else {
+                    element.clone()
+                };
+                scope.driver().apply_step_then_close(step)?
+            };
+            proof = closed.join()?;
+            premises.push(premise);
+        }
+        let application = TheoremApplication {
+            name: "click::separation::separate_restrict".into(),
+            arguments: [left, right, a, b]
+                .into_iter()
+                .map(|r| SyntaxTerm::Resource(Box::new(r.clone())))
+                .collect(),
+        };
+        let separated = proof
+            .driver()
+            .open_have(exact)?
+            .driver()
+            .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
+                application,
+                premises,
+            })?;
+        separated
+            .join()?
+            .driver()
+            .apply_step(ProofStep::CloseByFact)
+    }
+
     /// Reuse the footprint index rather than guessing the protected range
     /// from the spelling of a read. Each candidate still has to prove the
-    /// focused observation with the ordinary preserve step.
+    /// focused observation using ordinary checked steps.
     fn try_footprint_observation(
         input: &Proof<'a>,
         listed: Option<&[CitedPremise]>,
@@ -423,11 +518,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let records = view.fixed_state.recorded_states;
         let attempt = |surface: &SyntaxProposition| {
-            attempt::candidate_outcome(
-                input
-                    .driver()
-                    .apply_step(ProofStep::Preserve(surface.clone())),
-            )
+            attempt::candidate_outcome(Self::close_from_separated_range(input, target, surface))
         };
         if let Some(cited) = listed {
             for premise in cited {
@@ -439,7 +530,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 {
                     continue;
                 }
-                // A preserve step can also consult entry definedness,
+                // The frame rule can also consult entry definedness,
                 // viewability or containment. Require every such lookup
                 // to succeed using only the listed premises.
                 let _reads = crate::kernel::TransportReadScope::enter();
@@ -471,6 +562,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 }
             }
             return Ok(None);
+        }
+        if let Some(closed) =
+            attempt::candidate_outcome(input.driver().apply_step(ProofStep::CloseByFact))?
+        {
+            return Ok(Some(closed));
         }
         let Some(context) = input.context_surface_propositions() else {
             return Ok(None);
@@ -8579,7 +8675,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 operator: ComparisonOperator::Equal,
                 right: entry,
             };
-            let preserve = ProofCertificate::from_steps(vec![ProofStep::Preserve(separation)])
+            let preserve = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
                 .expect("ordinary field preservation");
             let Some(preserved) =
                 attempt::candidate_outcome(separated.driver().apply_have_step(&bridge, &preserve))?
@@ -9031,10 +9127,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     ]);
                     preserved
                 };
-                steps.push(have(
-                    equality.clone(),
-                    ProofStep::Preserve(footprint_separation),
-                ));
+                steps.push(have(equality.clone(), ProofStep::CloseByFact));
                 let Some(next) = attempt::candidate_outcome(
                     proof.driver().apply_ordinary_transport_steps(target, steps),
                 )?
@@ -12545,9 +12638,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .after_resources
                 .shares_storage_with(execution.core.state.resources())
             && let Some(proof) = attempt::candidate_outcome(
-                search_input
-                    .driver()
-                    .apply_step(ProofStep::Preserve(separation)),
+                search_input.driver().apply_step(ProofStep::CloseByFact),
             )?
         {
             return Ok(Some(proof));
@@ -14669,7 +14760,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .driver()
                     .apply_have_step(&separation, &separation_proof)
                     .ok()?;
-                let step = ProofStep::Preserve(separation);
+                let step = ProofStep::CloseByFact;
                 if index == 0 {
                     return current.driver().apply_step(step).ok();
                 }
@@ -14681,7 +14772,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     proposition: Box::new(surface_goal.clone()),
                 };
                 let proof = ProofCertificate::from_steps(vec![step])
-                    .expect("preserve is an ordinary proof step");
+                    .expect("close is an ordinary proof step");
                 current = current.driver().apply_have_step(&at_exit, &proof).ok()?;
             }
         }

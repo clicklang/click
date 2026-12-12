@@ -43,7 +43,7 @@ void caller(int32 *left, int32 *visited, int32 n) {
                     apply(separation::separate_restrict(memory(visited[0..n]), memory(left[0..n]), statement(0).footprint, memory(left[k])));
                 }
                 have left[k] == old(left[k]) by {
-                    preserve(memory(left[k]), statement(0));
+                    close();
                 }
                 close();
             }

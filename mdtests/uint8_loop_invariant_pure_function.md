@@ -49,7 +49,7 @@ uint8 fill_byte_tail(uint8 p[], int32 n) {
                 close();
             }
             have p[0] == at(before_store, p[0]) by {
-                preserve(memory(p[0]), loop(0).statement(0));
+                close();
             }
             have p[0] == old(first_byte(p)) by {
                 rewrite(p[0], at(before_store, p[0]));

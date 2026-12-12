@@ -141,7 +141,7 @@ void write(struct job *job, int32 *dest) {
         have separate(statement({index}).footprint, memory(job->output)) by {{
             close();
         }}
-        preserve(memory(job->output), statement({index}));
+        close();
     }}
 "#
             ));

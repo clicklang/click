@@ -16,7 +16,7 @@ void keep(uint8* p, uint8* q) {
         close();
     }
     have *q == at(statement(0).entry, *q) by {
-        preserve(memory(*q), statement(0));
+        close();
     }
     step_until(function.exit);
     close();

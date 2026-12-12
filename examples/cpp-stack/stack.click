@@ -178,11 +178,11 @@ Stack<int>::~Stack() {
                     step();
                     have separate(region(1).footprint, memory(this->head)) by { deduce(); }
                     have this->head == at(region(1).entry, this->head) by {
-                        preserve(memory(this->head), region(1));
+                        close();
                     }
                     have separate(region(1).footprint, memory(this->head->next)) by { deduce(); }
                     have this->head->next == at(region(1).entry, this->head->next) by {
-                        preserve(memory(this->head->next), region(1));
+                        close();
                     }
                     have node == this->head by { close(); }
                     step();
@@ -194,7 +194,7 @@ Stack<int>::~Stack() {
                         deduce(at(region(1).exit, separate(memory(*this->head), memory(this->head))));
                     }
                     have this->head == at(region(3).entry, this->head) by {
-                        preserve(memory(this->head), region(3));
+                        close();
                     }
                     have this->head == at(region(1).entry, this->head->next) by { close(); }
                 },
@@ -255,12 +255,12 @@ unsigned long pushed_size(int x) {
     step();
     have separate(region(15).footprint, memory(stack.head)) by { deduce(); }
     have stack.head == at(region(15).entry, stack.head) by {
-        preserve(memory(stack.head), region(15));
+        close();
     }
     step();
     have separate(region(16).footprint, memory(stack.head)) by { deduce(); }
     have stack.head == at(region(16).entry, stack.head) by {
-        preserve(memory(stack.head), region(16));
+        close();
     }
     step(Stack<int>::~Stack, { list: pushed });
     step_until(function.exit);

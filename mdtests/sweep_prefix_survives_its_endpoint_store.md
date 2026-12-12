@@ -58,7 +58,7 @@ void sweep(int32 visited[], int32 n) {
                             have separate(loop(0).statement(0).footprint, memory(visited[k])) by {
                                 deduce(separate(memory(visited[i]), memory(visited[k])));
                             }
-                            preserve(memory(visited[k]), loop(0).statement(0));
+                            close();
                         }
                     }
                 }

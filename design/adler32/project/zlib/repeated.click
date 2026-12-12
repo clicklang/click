@@ -20,17 +20,17 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
  step();
  have separate(statement(0).footprint, memory(buf[0u64..len])) by close();
  have viewable(buf[0u64..len]) by {
-  preserve(memory(buf[0u64..len]), statement(0));
+  close();
  }
  step();
  have separate(statement(1).footprint, memory(buf[0u64..len])) by close();
  have viewable(buf[0u64..len]) by {
-  preserve(memory(buf[0u64..len]), statement(1));
+  close();
  }
  step();
  have separate(statement(2).footprint, memory(buf[0u64..len])) by close();
  have viewable(buf[0u64..len]) by {
-  preserve(memory(buf[0u64..len]), statement(2));
+  close();
  }
  step_until(loop(3).entry);
  have viewable(buf[0u64..len]) by close();
@@ -142,14 +142,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(1).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(1).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(1).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(1).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(1).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(1).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(1).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(1).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(before_block, load<uint8>(buf + k)) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(before_block, load<uint8>(buf + k)) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -163,7 +163,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
    have separate(statement(8).statement(0).statement(1).statement(1).footprint, at(byte_0, memory((&buf[1])[0..1]))) by close();
    have at(statement(8).statement(0).statement(1).statement(1).exit, load<uint8>(at(byte_0, &buf[1]))) == at(statement(8).statement(0).statement(1).statement(1).entry, load<uint8>(at(byte_0, &buf[1]))) by {
-    preserve(at(byte_0, memory((&buf[1])[0..1])), statement(8).statement(0).statement(1).statement(1));
+    close();
    }
    have adler == at(byte_0, adler + buf[0] as uint32 as uint64) by close();
    have sum2 == at(byte_0, sum2 + (adler + buf[0] as uint32 as uint64)) by close();
@@ -228,14 +228,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(3).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(3).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(3).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(3).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(3).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(3).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(3).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(3).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(1).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(1).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -330,14 +330,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(6).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(6).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(6).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(6).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(6).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(6).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(6).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(6).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(3).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(3).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -432,14 +432,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(8).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(8).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(8).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(8).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(8).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(8).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(8).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(8).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(6).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(6).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -534,14 +534,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(12).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(12).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(12).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(12).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(12).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(12).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(12).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(12).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(8).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(8).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -636,14 +636,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(14).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(14).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(14).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(14).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(14).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(14).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(14).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(14).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(12).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(12).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -738,14 +738,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(17).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(17).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(17).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(17).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(17).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(17).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(17).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(17).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(14).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(14).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -840,14 +840,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(19).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(19).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(19).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(19).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(19).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(19).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(19).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(19).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(17).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(17).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -942,14 +942,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(24).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(24).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(24).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(24).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(24).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(24).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(24).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(24).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(19).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(19).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -1044,14 +1044,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(26).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(26).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(26).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(26).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(26).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(26).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(26).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(26).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(24).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(24).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -1146,14 +1146,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(29).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(29).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(29).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(29).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(29).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(29).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(29).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(29).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(26).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(26).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -1248,14 +1248,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(31).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(31).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(31).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(31).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(31).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(31).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(31).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(31).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(29).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(29).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -1350,14 +1350,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(35).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(35).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(35).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(35).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(35).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(35).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(35).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(35).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(31).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(31).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -1452,14 +1452,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(37).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(37).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(37).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(37).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(37).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(37).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(37).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(37).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(35).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(35).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -1554,14 +1554,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(40).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(40).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(40).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(40).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(40).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(40).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(40).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(40).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(37).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(37).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -1656,14 +1656,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(8).statement(0).statement(42).statement(1).footprint, at(before_block, memory(buf[0u64..len]))) by close();
    have viewable(at(before_block, memory(buf[0u64..len]))) by {
-    preserve(at(before_block, memory(buf[0u64..len])), statement(8).statement(0).statement(42).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(42).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(0).statement(42).statement(1).footprint, at(before_block, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(0).statement(42).statement(1).exit, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(42).statement(1).entry, load<uint8>(at(before_block, buf + k))) by {
-       preserve(at(before_block, memory((buf + k)[0..1])), statement(8).statement(0).statement(42).statement(1));
+       close();
       }
       have at(statement(8).statement(0).statement(42).statement(1).entry, load<uint8>(at(before_block, buf + k))) == at(statement(8).statement(0).statement(40).statement(1).exit, load<uint8>(at(before_block, buf + k))) by close();
       instantiate(forall (k: uint64) { k < at(before_block, len) implies at(statement(8).statement(0).statement(40).statement(1).exit, load<uint8>(at(before_block, buf + k))) == old(buf)[(old(len) - at(before_block, len)) + k] }, k);
@@ -1980,14 +1980,14 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(loop.back_edge);
    have separate(statement(8).statement(1).statement(1).footprint, at(before_decrement, memory(buf[0u64..len]))) by close();
    have viewable(at(before_decrement, memory(buf[0u64..len]))) by {
-    preserve(at(before_decrement, memory(buf[0u64..len])), statement(8).statement(1).statement(1));
+    close();
    }
    have forall (k: uint64) { k < at(before_decrement, len) implies at(statement(8).statement(1).statement(1).exit, load<uint8>(at(before_decrement, buf + k))) == old(buf)[(old(len) - at(before_decrement, len)) + k] } by {
     intro() {
      intro() {
       have separate(statement(8).statement(1).statement(1).footprint, at(before_decrement, memory((buf + k)[0..1]))) by close();
       have at(statement(8).statement(1).statement(1).exit, load<uint8>(at(before_decrement, buf + k))) == at(statement(8).statement(1).statement(1).entry, load<uint8>(at(before_decrement, buf + k))) by {
-       preserve(at(before_decrement, memory((buf + k)[0..1])), statement(8).statement(1).statement(1));
+       close();
       }
       have at(statement(8).statement(1).statement(1).entry, load<uint8>(at(before_decrement, buf + k))) == at(before_decrement, load<uint8>(buf + k)) by close();
       instantiate(forall (k: uint64) { k < at(before_decrement, len) implies at(before_decrement, load<uint8>(buf + k)) == old(buf)[(old(len) - at(before_decrement, len)) + k] }, k);

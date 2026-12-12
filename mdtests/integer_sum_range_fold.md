@@ -68,26 +68,26 @@ int32 sum(int32 a[], int32 n) {
                     deduce(separate(memory(total), memory(a[j])));
                 }
                 have at(statement(0).exit, defined(a[j])) by {
-                    preserve(memory(a[j]), statement(0));
+                    close();
                 }
                 have separate(memory(i), memory(a[j])) by { close(); }
                 have separate(statement(1).footprint, memory(a[j])) by {
                     deduce(separate(memory(i), memory(a[j])));
                 }
                 have at(statement(1).exit, defined(a[j])) by {
-                    preserve(memory(a[j]), statement(1));
+                    close();
                 }
                 have separate(statement(2).footprint, memory(a[j])) by {
                     deduce(separate(memory(total), memory(a[j])));
                 }
                 have at(statement(2).exit, defined(a[j])) by {
-                    preserve(memory(a[j]), statement(2));
+                    close();
                 }
                 have separate(statement(3).footprint, memory(a[j])) by {
                     deduce(separate(memory(i), memory(a[j])));
                 }
                 have at(statement(3).exit, defined(a[j])) by {
-                    preserve(memory(a[j]), statement(3));
+                    close();
                 }
                 close();
             }
@@ -225,14 +225,14 @@ int32 sum(int32 a[], int32 n) {
                             deduce(separate(memory(total), memory(a[j])));
                         }
                         have at(loop(0).statement(0).exit, defined(a[j])) by {
-                            preserve(memory(a[j]), loop(0).statement(0));
+                            close();
                         }
                         have separate(memory(i), memory(a[j])) by { close(); }
                         have separate(loop(0).statement(1).footprint, memory(a[j])) by {
                             deduce(separate(memory(i), memory(a[j])));
                         }
                         have at(loop(0).statement(1).exit, defined(a[j])) by {
-                            preserve(memory(a[j]), loop(0).statement(1));
+                            close();
                         }
                         close();
                     }

@@ -57,13 +57,13 @@ int32 walk(const uint8* p, int32 n) {
            deduce(separate(memory(total), memory(p[j])));
           }
           have at(statement(0).region(0).exit, defined(p[j])) by {
-           preserve(memory(p[j]), statement(0).region(0));
+           close();
           }
           have separate(statement(0).region(1).footprint, memory(p[j])) by {
            deduce(separate(memory(total), memory(p[j])));
           }
           have defined(p[j]) by {
-           preserve(memory(p[j]), statement(0).region(1));
+           close();
           }
           close();
       }
@@ -152,7 +152,7 @@ int32 walk(const uint8* p, int32 n) {
     deduce(at(before_pointer, separate(memory(total), memory(p[0..n]))));
    }
    have viewable(at(before_pointer, memory(p[0..n]))) by {
-    preserve(at(before_pointer, memory(p[0..n])), loop(0).statement(0).region(1));
+    close();
    }
    have 1 <= at(before_pointer, n) by { close(); }
    apply(separation::contains_subrange(at(before_pointer, p), 0, at(before_pointer, n), 1, at(before_pointer, n)));
@@ -196,7 +196,7 @@ int32 walk(const uint8* p, int32 n) {
             have separate(loop(0).statement(0).region(1).footprint, memory(p[k])) by {
              deduce(separate(memory(total), memory(p[k])));
             }
-            have defined(p[k]) by { preserve(memory(p[k]), loop(0).statement(0).region(1)); }
+            have defined(p[k]) by { close(); }
         }
     }
    }
