@@ -6145,23 +6145,25 @@ impl<'a> TermRewrite<'a> {
                 if self.pointer_value_exact.is_some() {
                     self.resolve_registered_loads = true;
                 }
-                let mapped = if let Some(MachineOperandView::Shared(root)) =
-                    v.shared().element_count_operand()
-                    && (matches!(root.node(), KernelTermNode::ApplicationCount(_))
-                        || matches!(
-                            root.node().written_word_slot(),
-                            Some(WrittenWordSlot::Count(..))
-                        ))
-                    && let Some(count) = self.shared_machine_operand(root)
-                {
-                    v.map_address_fields(|address| self.pointer(address))
-                        .with_replaced_typed_count(count)
-                } else {
-                    let count = v.written_element_count().map(|count| self.bits(count));
-                    v.map_pointers(
-                        |address| self.pointer(address),
-                        |_| count.expect("a wide pointer's rewritten count"),
-                    )
+                // A wide pointer's count is rewritten at its shared root; a
+                // count stored in its written form is imported first.
+                let count = v.shared().element_count_operand().map(|count| match count {
+                    MachineOperandView::Shared(root) => root.clone(),
+                    MachineOperandView::Old(term) => {
+                        KernelTermImport::default().machine(MachineIntegerType::UInt64, term)
+                    }
+                });
+                let count = count.and_then(|root| match self.shared_machine_operand(&root) {
+                    Some(count) if count != root && self.refusal().is_none() => Some(count),
+                    _ => {
+                        let _ = self.refusal();
+                        None
+                    }
+                });
+                let fields = v.map_address_fields(|address| self.pointer(address));
+                let mapped = match count {
+                    Some(count) => fields.with_replaced_typed_count(count),
+                    None => fields,
                 };
                 let mut mapped = mapped
                     .with_provenance(provenance)
@@ -15770,6 +15772,51 @@ mod pointer_integer_rewrite_tests {
             };
             assert_eq!((left, right), (&replacement, &end));
         }
+    }
+
+    #[test]
+    fn a_written_pointer_count_is_rewritten_at_its_imported_root() {
+        let _session = VerificationSession::enter();
+        let word =
+            |id| KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(id));
+        let (source, other) = (word(1_007_640), word(1_007_641));
+        let replacement = KernelTerm::written_machine_literal(MachineIntegerType::UInt64, 5);
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(1_007_642)),
+            ProgramType::UInt8Pointer,
+        )
+        .with_element_count(OldMachineTerm::var(Variable(1_007_640)));
+        assert!(matches!(
+            pointer.shared().element_count_operand(),
+            Some(MachineOperandView::Old(_))
+        ));
+        let value = ProgramValue::Pointer(pointer);
+        let mut absent = TermRewrite::for_bits(
+            MachineOperandView::Shared(&other),
+            MachineOperandView::Shared(&replacement),
+        );
+        assert_eq!(absent.value(&value), value);
+        assert!(!absent.replaced_anything());
+        assert_eq!(absent.refusal(), None);
+
+        let mut rewrite = TermRewrite::for_bits(
+            MachineOperandView::Shared(&source),
+            MachineOperandView::Shared(&replacement),
+        );
+        let conversions = crate::omt_census::conversion_count();
+        let ProgramValue::Pointer(result) = rewrite.value(&value) else {
+            panic!("expected a pointer");
+        };
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+        assert!(rewrite.replaced_anything());
+        assert_eq!(rewrite.refusal(), None);
+        assert_eq!(
+            result
+                .shared()
+                .element_count_operand()
+                .and_then(|count| count.uint64_constant()),
+            Some(5)
+        );
     }
 
     #[test]
