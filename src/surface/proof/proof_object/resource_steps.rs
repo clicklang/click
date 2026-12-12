@@ -1802,13 +1802,16 @@ impl<'a> Proof<'a> {
             )));
         }
 
-        let checked_substitutions = definition
+        // The defining equation binds each argument to the parameter it is
+        // passed for, rather than writing it into the body: the body is
+        // lowered once with its parameters bound to the arguments' values.
+        let arguments = definition
             .parameters()
             .iter()
             .zip(&checked_arguments)
             .map(|(parameter, argument)| {
                 (
-                    parameter.binding_name(),
+                    parameter,
                     crate::surface::lowering::pure_function_parameter_argument_of_type(
                         parameter,
                         argument,
@@ -1816,23 +1819,25 @@ impl<'a> Proof<'a> {
                     ),
                 )
             })
-            .collect::<BTreeMap<_, _>>();
-        let checked_body = substitute_contract_expression(definition_body, &checked_substitutions)
-            .map_err(|message| {
-                self.step_error(format!(
-                    "could not instantiate function `{}` for `{tactic}`: {message}",
-                    application.name
-                ))
-            })?;
-        let checked_body = match definition.return_type() {
-            ClickType::Algebraic(_) => select_known_unfold_body(&checked_body)
-                .map_err(|message| self.step_error(message))?,
-            ClickType::Program(ty) if ty.to_kernel_type() == ProgramType::Int32 => {
-                select_known_unfold_body(&checked_body)
-                    .map_err(|message| self.step_error(message))?
-            }
-            _ => checked_body,
+            .collect::<Vec<_>>();
+        let select_arms = match definition.return_type() {
+            ClickType::Algebraic(_) => true,
+            ClickType::Program(ty) => ty.to_kernel_type() == ProgramType::Int32,
+            _ => false,
         };
+        let checked_body = bound_function_body(
+            definition_body,
+            definition.return_type(),
+            &arguments,
+            select_arms,
+            spec_definitions.functions,
+        )
+        .map_err(|message| {
+            self.step_error(format!(
+                "could not instantiate function `{}` for `{tactic}`: {message}",
+                application.name
+            ))
+        })?;
         let checked_body =
             crate::surface::lowering::pure_function_result_value(&definition, checked_body);
         let checked_equality = SyntaxProposition::Comparison {
@@ -3609,6 +3614,124 @@ fn fold_end_parameter_binding(end: &SyntaxTerm) -> Option<crate::kernel::Binding
 }
 
 mod search;
+
+/// A pure function's body at `arguments`, each bound to a generated name
+/// by a `let` at its parameter's type, around the body with its parameters
+/// renamed to those names. An array parameter's argument is written in its
+/// place instead, since an array is read at the state its argument names. With `select_arms`, a `match` whose scrutinee
+/// is a known constructor, written or bound, takes its arm, and that arm's
+/// fields are bound the same way at the variant's field types. Generated
+/// names cannot capture a name an argument reads.
+fn bound_function_body(
+    body: &SyntaxTerm,
+    return_type: &ClickType,
+    arguments: &[(&FunctionParameter, SyntaxTerm)],
+    select_arms: bool,
+    functions: &ClickFunctionEnvironment,
+) -> Result<SyntaxTerm, String> {
+    let mut lets = Vec::with_capacity(arguments.len());
+    let mut renames = BTreeMap::new();
+    for (parameter, argument) in arguments {
+        // An array parameter is the array at the call's state, which a
+        // `let` cannot bind: a `let` binds the pointer, read where the name
+        // is read. The argument is written in its place, as the call reads
+        // it: `old(a)` keeps reading the entry array.
+        if crate::surface::parameter_is_click_array_ref(parameter) {
+            renames.insert(parameter.binding_name(), argument.clone());
+            continue;
+        }
+        let fresh = SurfaceBinder::fresh();
+        renames.insert(parameter.binding_name(), fresh.reference());
+        lets.push((
+            fresh,
+            Some(parameter.click_type().clone()),
+            argument.clone(),
+        ));
+    }
+    let mut selected = substitute_contract_expression(body, &renames)?;
+    while select_arms {
+        let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = &selected else {
+            break;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let known = lets
+            .iter()
+            .find(|(name, _, _)| name.reference() == **scrutinee)
+            .map_or(scrutinee.as_ref(), |(_, _, value)| value);
+        let SyntaxTerm::AlgebraicConstructor {
+            algebraic_type,
+            variant,
+            arguments: fields,
+        } = known
+        else {
+            break;
+        };
+        let Some(arm) = arms.iter().find(|arm| {
+            arm.type_name == algebraic_type.name
+                && arm.variant == *variant
+                && arm.bindings.len() == fields.len()
+        }) else {
+            break;
+        };
+        let field_types =
+            crate::surface::lowering::algebraic_kernel_type(functions, algebraic_type)?
+                .variants
+                .iter()
+                .find(|candidate| candidate.name == *variant)
+                .map(|candidate| {
+                    candidate
+                        .fields
+                        .iter()
+                        .map(generics::click_type_from_algebraic_value_type)
+                        .collect::<Vec<_>>()
+                })
+                .ok_or_else(|| format!("unknown variant `{variant}`"))?;
+        let mut arm_renames = BTreeMap::new();
+        let mut arm_lets = Vec::with_capacity(fields.len());
+        for ((binding, field), field_type) in arm.bindings.iter().zip(fields).zip(field_types) {
+            let fresh = SurfaceBinder::fresh();
+            arm_renames.insert(binding.clone(), fresh.reference());
+            // A literal `0` for a pointer field is that pointer type's null.
+            let value = match field_type.interface_type() {
+                Some(ty)
+                    if crate::surface::lowering::argument_is_null_pointer_constant(field, ty) =>
+                {
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        ProgramValue::typed_pointer(Address::null(), ty.to_kernel_type()),
+                    ))
+                }
+                _ => field.clone(),
+            };
+            arm_lets.push((fresh, Some(field_type), value));
+        }
+        let body = substitute_contract_expression(&arm.body, &arm_renames)?;
+        lets.extend(arm_lets);
+        selected = body;
+    }
+    // An algebraic body is read at the function's result type, as the
+    // function's own definition reads it: a constructor's type arguments
+    // come from that type, not from its fields.
+    if matches!(return_type, ClickType::Algebraic(_)) {
+        let result = SurfaceBinder::fresh();
+        selected = SyntaxTerm::Let {
+            name: result.clone(),
+            click_type: Some(return_type.clone()),
+            value: Box::new(selected),
+            body: Box::new(result.reference()),
+        };
+    }
+    Ok(lets
+        .into_iter()
+        .rev()
+        .fold(selected, |body, (name, click_type, value)| {
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value: Box::new(value),
+                body: Box::new(body),
+            }
+        }))
+}
 
 /// An explicit unfold selects known constructor arms. Substitute only each
 /// selected scrutinee and the final body so nested matches keep linear work.

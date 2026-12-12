@@ -694,6 +694,10 @@ impl Declarations<'_> {
     /// its declaration alone, so elaboration answers it alike with or
     /// without an entry state; the entry state, where there is one, agrees.
     pub(super) fn may_project_aggregate(&self, root: &crate::kernel::BindingName) -> bool {
+        // A generated binder names a proof value, never a C object.
+        if matches!(root, crate::kernel::BindingName::Generated(_)) {
+            return false;
+        }
         if !self.is_scalar_reference_parameter_carrier(root) {
             return true;
         }
