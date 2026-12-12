@@ -1060,8 +1060,8 @@ pub(in crate::surface) fn evaluate_program_expression_through_kernel(
     state: &ExecutionState,
     result: Option<&ProgramValue>,
 ) -> Result<crate::kernel::ExecutionValue, String> {
-    evaluate_program_expression_with_binding_policy(
-        expression,
+    evaluate_expression_with_binding_policy(
+        &SyntaxTerm::ProgramExpression(expression.clone()),
         assumptions,
         contract_environment,
         state,
@@ -1081,8 +1081,8 @@ pub(in crate::surface) fn evaluate_resource_fragment_through_kernel(
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
 ) -> Result<crate::kernel::ExecutionValue, String> {
-    evaluate_program_expression_with_binding_policy(
-        expression,
+    evaluate_expression_with_binding_policy(
+        &SyntaxTerm::ProgramExpression(expression.clone()),
         assumptions,
         contract_environment,
         state,
@@ -1115,29 +1115,27 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
     } else {
         Some(original)
     };
-    evaluate_program_expression_with_binding_policy(
-        lowered,
+    evaluate_expression_with_binding_policy(
+        original.unwrap_or(&SyntaxTerm::ProgramExpression(lowered.clone())),
         assumptions,
         contract_environment,
         state,
         result,
         true,
-        original,
+        None,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn evaluate_program_expression_with_binding_policy(
-    expression: &ProgramExpression,
+pub(in crate::surface) fn evaluate_expression_with_binding_policy(
+    elaborated: &SyntaxTerm,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
     logical_arguments: bool,
-    original: Option<&SyntaxTerm>,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<crate::kernel::ExecutionValue, ClickError> {
-    let fragment = SyntaxTerm::ProgramExpression(expression.clone());
-    let elaborated = original.unwrap_or(&fragment);
     // Bind only the names the fragment reads: a contract evaluates one
     // fragment per clause, and binding every value in scope for each would
     // make a contract with many parameters quadratic.
@@ -1154,33 +1152,39 @@ fn evaluate_program_expression_with_binding_policy(
             }
         }
     }
-    let spec = match original {
-        Some(original) => crate::surface::lowering::elaborate_fixed_state_expression(
-            original,
-            states.element_types,
-            &states.entry_state,
-            None,
-            states.entry_values,
-            states.current_values,
-            result,
-            &RecordedStates::new(),
-            SpecDefinitions::without_structs(
-                &PredicateEnvironment::new(&[]),
-                &ClickFunctionEnvironment::new(&[]),
+    let (spec, form) = match elaborated {
+        SyntaxTerm::ProgramExpression(expression) => (
+            crate::surface::lowering::lower_fixed_state_program_fragment(
+                expression,
+                states.element_types,
+                &states.entry_state,
+                states.entry_values,
+                states.current_values,
+                result,
             ),
-            std::collections::BTreeSet::new(),
-            BTreeMap::new(),
+            StatedForm::ProgramExpression(expression),
         ),
-        None => crate::surface::lowering::lower_fixed_state_program_fragment(
-            expression,
-            states.element_types,
-            &states.entry_state,
-            states.entry_values,
-            states.current_values,
-            result,
+        original => (
+            crate::surface::lowering::elaborate_fixed_state_expression(
+                original,
+                states.element_types,
+                &states.entry_state,
+                None,
+                states.entry_values,
+                states.current_values,
+                result,
+                &RecordedStates::new(),
+                definitions.unwrap_or(SpecDefinitions::without_structs(
+                    &PredicateEnvironment::new(&[]),
+                    &ClickFunctionEnvironment::new(&[]),
+                )),
+                BTreeSet::new(),
+                BTreeMap::new(),
+            ),
+            StatedForm::Expression(original),
         ),
-    }
-    .map_err(ClickError::new)?;
+    };
+    let spec = spec.map_err(ClickError::new)?;
     let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
         &states.lowering_state,
         &spec,
@@ -1191,11 +1195,7 @@ fn evaluate_program_expression_with_binding_policy(
     refuse_unproved_conversion_bounds(
         &obligations,
         assumptions,
-        &StatedSite::new(
-            StatedForm::ProgramExpression(expression),
-            state,
-            contract_environment.values,
-        ),
+        &StatedSite::new(form, state, contract_environment.values),
     )
     .map_err(ClickError::new)?;
     let propositions = obligations

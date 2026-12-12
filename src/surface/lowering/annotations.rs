@@ -3322,7 +3322,41 @@ pub(in crate::surface) fn elaborate_contract_proposition(
             }
             None => parameter_binding.parameters.iter().collect(),
         };
-    let mut lowerer = AnnotationLowerer {
+    let mut lowerer = contract_term_lowerer(
+        &parameters,
+        entry_state,
+        spec_definitions,
+        global_declarations,
+        result_type,
+    );
+    // The requirement is elaborated once, binder bodies included, before
+    // it is lowered, from the function's declarations alone, as its
+    // contract is: its parameters and its global declarations, with no
+    // state.
+    let mut context = SpecElaborationContext::for_function_contract();
+    context.contract_result_in_scope = result_type.is_some();
+    let declared = Elaborator {
+        declarations: Declarations {
+            entry_state: None,
+            ..lowerer.declarations()
+        },
+        ..lowerer.elaborator()
+    };
+    let (surface, elaboration_failure) = declared.elaborate_contract_clause(proposition, &context);
+    #[cfg(debug_assertions)]
+    elaborator::check_stored_elaboration(&lowerer, &surface, proposition, &context);
+    // Classified as the contract summary classifies the same clause.
+    lowerer.lower_elaborated_contract_proposition(&surface, elaboration_failure, &context)
+}
+
+fn contract_term_lowerer<'a>(
+    parameters: &[&crate::languages::interface::ImportedParameter],
+    entry_state: &'a ExecutionState,
+    spec_definitions: SpecDefinitions<'a>,
+    global_declarations: crate::languages::interface::GlobalDeclarations,
+    result_type: Option<ProgramType>,
+) -> AnnotationLowerer<'a> {
+    AnnotationLowerer {
         capture_referenced_names: None,
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
@@ -3380,25 +3414,38 @@ pub(in crate::surface) fn elaborate_contract_proposition(
         loop_records: None,
         reads_retired_instances: false,
         unfolding_predicates: None,
-    };
-    // The requirement is elaborated once, binder bodies included, before
-    // it is lowered, from the function's declarations alone, as its
-    // contract is: its parameters and its global declarations, with no
-    // state.
-    let mut context = SpecElaborationContext::for_function_contract();
-    context.contract_result_in_scope = result_type.is_some();
-    let declared = Elaborator {
-        declarations: Declarations {
-            entry_state: None,
-            ..lowerer.declarations()
-        },
-        ..lowerer.elaborator()
-    };
-    let (surface, elaboration_failure) = declared.elaborate_contract_clause(proposition, &context);
-    #[cfg(debug_assertions)]
-    elaborator::check_stored_elaboration(&lowerer, &surface, proposition, &context);
-    // Classified as the contract summary classifies the same clause.
-    lowerer.lower_elaborated_contract_proposition(&surface, elaboration_failure, &context)
+    }
+}
+
+/// Index parameters only once per scope, and only if an argument uses a spec call.
+pub(in crate::surface) fn resource_argument_lowerer<'a>(
+    function: &'a crate::languages::interface::ImportedFunction,
+    entry_state: impl Fn() -> &'a ExecutionState + 'a,
+    spec_definitions: SpecDefinitions<'a>,
+) -> impl Fn(&SyntaxTerm, Option<ProgramType>) -> Result<SpecExpression, ClickError> + 'a {
+    let entry = std::cell::OnceCell::new();
+    let exit = std::cell::OnceCell::new();
+    move |expression, result_type| {
+        let scope = if result_type.is_some() { &exit } else { &entry };
+        let lowerer = scope.get_or_init(|| {
+            let parameters = function.parameters().iter().collect::<Vec<_>>();
+            std::cell::RefCell::new(contract_term_lowerer(
+                &parameters,
+                entry_state(),
+                spec_definitions,
+                function.global_declarations(),
+                result_type,
+            ))
+        });
+        let mut context = SpecElaborationContext::for_function_contract();
+        context.contract_result_in_scope = result_type.is_some();
+        lowerer
+            .borrow_mut()
+            .lower_written_native_term(expression, &context)
+            .map_err(|message| {
+                ClickError::new(message).with_kind(crate::surface::ClickErrorKind::Type)
+            })
+    }
 }
 
 /// The block with each frontier loop clause resolved through the proof scope

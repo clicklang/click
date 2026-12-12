@@ -7276,6 +7276,7 @@ mod evidence_tests {
             outcome,
             None,
             false,
+            None,
         )
         .unwrap();
         let closure = ClaimClosure::resource(ClaimCertificate::GroupedTransition, checked);

@@ -4599,6 +4599,13 @@ impl SpecObjectAddress {
 }
 
 impl SpecExpression {
+    pub(crate) fn as_program(&self) -> Option<&ProgramExpression> {
+        match self {
+            Self::ProgramExpression(expression) => Some(expression),
+            _ => None,
+        }
+    }
+
     pub(crate) fn int32_literal(bits: u32) -> Self {
         Self::value(crate::kernel::ExecutionValue::Shared(
             KernelTerm::int32_literal(bits),
@@ -15048,13 +15055,13 @@ pub enum ResourceTerm {
     },
     Composite {
         name: String,
-        arguments: Vec<ProgramExpression>,
+        arguments: Vec<SpecExpression>,
         argument_state_sources: Vec<ResourceStateSource>,
         parameter_types: Vec<ProgramType>,
     },
     Token {
         name: String,
-        arguments: Vec<ProgramExpression>,
+        arguments: Vec<SpecExpression>,
         argument_state_sources: Vec<ResourceStateSource>,
         parameter_types: Vec<ProgramType>,
     },
@@ -15259,7 +15266,7 @@ impl ResourceTerm {
         }
     }
 
-    pub fn declared_arguments(&self) -> Option<&[ProgramExpression]> {
+    pub fn declared_arguments(&self) -> Option<&[SpecExpression]> {
         match self {
             Self::Composite { arguments, .. } | Self::Token { arguments, .. } => Some(arguments),
             _ => None,
@@ -15372,6 +15379,31 @@ impl ResourceSpec {
         access: ResourceAccessMode,
         name: String,
         arguments: Vec<ProgramExpression>,
+        argument_state_sources: Vec<ResourceStateSource>,
+        parameter_types: Vec<ProgramType>,
+        role: ResourceTransferRole,
+        state_source: ResourceStateSource,
+    ) -> Result<Self, ResourceSpecError> {
+        Self::declared_with_spec_arguments(
+            family,
+            access,
+            name,
+            arguments
+                .into_iter()
+                .map(SpecExpression::ProgramExpression)
+                .collect(),
+            argument_state_sources,
+            parameter_types,
+            role,
+            state_source,
+        )
+    }
+
+    pub(crate) fn declared_with_spec_arguments(
+        family: ResourceFamily,
+        access: ResourceAccessMode,
+        name: String,
+        arguments: Vec<SpecExpression>,
         mut argument_state_sources: Vec<ResourceStateSource>,
         parameter_types: Vec<ProgramType>,
         role: ResourceTransferRole,
@@ -15748,7 +15780,9 @@ impl ResourceSpec {
                 ResourceTerm::Composite { arguments, .. }
                 | ResourceTerm::Token { arguments, .. } => {
                     for argument in arguments {
-                        resolve_expr(argument, resolve);
+                        if let SpecExpression::ProgramExpression(argument) = argument {
+                            resolve_expr(argument, resolve);
+                        }
                     }
                 }
                 ResourceTerm::Instance { resource, .. } => resolve_term(resource, resolve),
@@ -15788,10 +15822,14 @@ impl ResourceSpec {
                     for (argument, state_source) in arguments.iter_mut().zip(argument_state_sources)
                     {
                         if *state_source == ResourceStateSource::Entry
-                            && let ProgramExpression::Variable(name) = argument
+                            && let SpecExpression::ProgramExpression(ProgramExpression::Variable(
+                                name,
+                            )) = argument
                             && let Some(value) = name.metadata_in(entry_values)
                         {
-                            *argument = ProgramExpression::value(value.clone());
+                            *argument = SpecExpression::ProgramExpression(
+                                ProgramExpression::value(value.clone()),
+                            );
                         }
                     }
                 }
@@ -15877,7 +15915,7 @@ impl ResourceSpec {
         term.declared_name()
     }
 
-    pub fn declared_arguments(&self) -> Option<&[ProgramExpression]> {
+    pub fn declared_arguments(&self) -> Option<&[SpecExpression]> {
         self.term.declared_arguments()
     }
 

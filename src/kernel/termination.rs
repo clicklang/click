@@ -918,8 +918,8 @@ fn call_passes_witness_child(
 /// with the other arms' facts of this one definition.
 fn measure_parameter_references(
     function: &ProgramFunction,
-    arguments: &[ProgramExpression],
-) -> Vec<ProgramExpression> {
+    arguments: &[SpecExpression],
+) -> Option<Vec<ProgramExpression>> {
     let substitutions = function
         .parameters()
         .iter()
@@ -932,7 +932,12 @@ fn measure_parameter_references(
         .collect();
     arguments
         .iter()
-        .map(|argument| substitute_program_expression_variables(argument, &substitutions))
+        .map(|argument| {
+            Some(substitute_program_expression_variables(
+                argument.as_program()?,
+                &substitutions,
+            ))
+        })
         .collect()
 }
 
@@ -958,7 +963,8 @@ fn structural_resource_children(
             function.name()
         )));
     };
-    let arguments = measure_parameter_references(function, arguments);
+    let arguments = measure_parameter_references(function, arguments)
+        .ok_or_else(|| error("structural measures require program arguments".to_string()))?;
     let definition = function
         .composite_resource_definitions()
         .iter()
@@ -1009,6 +1015,13 @@ fn structural_resource_children(
             if child_name != name {
                 continue;
             }
+            let Some(child_arguments) = child_arguments
+                .iter()
+                .map(|a| a.as_program().cloned())
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
             if child_arguments
                 .iter()
                 .any(|argument| mentions_binding(argument, bound))
@@ -1018,7 +1031,7 @@ fn structural_resource_children(
             if child_arguments.iter().any(mentions_witness) {
                 witness_children.push(WitnessChildMeasure {
                     definition: definition.clone(),
-                    arguments: child_arguments.to_vec(),
+                    arguments: child_arguments,
                 });
             } else {
                 children.push(
@@ -1190,7 +1203,7 @@ fn structural_callee(
             .map(|parameter| parameter.binding_name().clone())
             .collect(),
         family: family.to_string(),
-        arguments: measure_parameter_references(function, arguments),
+        arguments: measure_parameter_references(function, arguments).ok_or_else(invalid)?,
     })
 }
 

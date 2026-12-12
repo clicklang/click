@@ -227,6 +227,7 @@ impl<'a> Proof<'a> {
             &self.focused_outcome_state()?,
             guard_active,
             guard_deferred,
+            Some(context.spec_definitions),
         )
         .map_err(|error| error.with_proof_refusal(crate::surface::ProofRefusal::IncompleteProof))
     }

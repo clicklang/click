@@ -3511,7 +3511,7 @@ fn loop_exit_local_arguments(
             // A numeric address is a pure projection of the declared local.
             // It must follow the local's joined value just as a direct index
             // does; it never transfers the pointer's provenance or bounds.
-            let (name, address_only) = match expression {
+            let (name, address_only) = match expression.as_program()? {
                 ProgramExpression::Variable(name) => (name, false),
                 ProgramExpression::Cast {
                     expression,

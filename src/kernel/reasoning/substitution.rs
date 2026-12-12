@@ -2148,7 +2148,7 @@ fn walk_resource_term<S: VariableSubstitution + ?Sized>(
             name: name.clone(),
             arguments: arguments
                 .iter()
-                .map(|argument| s.program_expression(argument))
+                .map(|argument| s.spec_expression(argument))
                 .collect(),
             argument_state_sources: argument_state_sources.clone(),
             parameter_types: parameter_types.clone(),
@@ -2162,7 +2162,7 @@ fn walk_resource_term<S: VariableSubstitution + ?Sized>(
             name: name.clone(),
             arguments: arguments
                 .iter()
-                .map(|argument| s.program_expression(argument))
+                .map(|argument| s.spec_expression(argument))
                 .collect(),
             argument_state_sources: argument_state_sources.clone(),
             parameter_types: parameter_types.clone(),
@@ -3816,7 +3816,9 @@ fn collect_resource_spec_bound_variables(
         ResourceTerm::Memory(segment) => collect_memory_segment_bound_variables(segment, variables),
         ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
             for argument in arguments {
-                collect_program_expression_bound_variables(argument, variables);
+                if let Some(argument) = argument.as_program() {
+                    collect_program_expression_bound_variables(argument, variables);
+                }
             }
         }
         ResourceTerm::Iterated(spec) => {
@@ -3859,7 +3861,9 @@ fn collect_resource_term_bound_variables(
         ResourceTerm::Memory(segment) => collect_memory_segment_bound_variables(segment, variables),
         ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
             for argument in arguments {
-                collect_program_expression_bound_variables(argument, variables);
+                if let Some(argument) = argument.as_program() {
+                    collect_program_expression_bound_variables(argument, variables);
+                }
             }
         }
         ResourceTerm::Iterated(spec) => {
