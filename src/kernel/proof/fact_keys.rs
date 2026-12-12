@@ -3421,6 +3421,45 @@ fn alpha_boolean_application_key<const ALLOW_LOADS: bool>(
     })
 }
 
+/// A narrow comparison's key, read from its operand views: a typed root is
+/// observed at the comparison's format and a literal keeps its value, so the
+/// widened comparison keys as the written one without exporting its words.
+fn alpha_narrow_comparison_key<const ALLOW_LOADS: bool>(
+    format: MachineIntegerType,
+    relation: crate::kernel::CompareRelation,
+    operands: [crate::kernel::MachineOperandView<'_>; 2],
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaConditionKey> {
+    use crate::kernel::MachineOperandView as V;
+    use crate::kernel::machine_integer::comparison::{ComparisonOperand, machine_comparison_view};
+    fn operand(format: MachineIntegerType, view: V<'_>) -> Option<ComparisonOperand<'_>> {
+        if let Some(literal) = view.written_literal() {
+            let integer = literal.constant_at(format)?.to_integer();
+            return ComparisonOperand::literal_at(format, &integer);
+        }
+        Some(match view {
+            V::Old(word) => ComparisonOperand::Written(word),
+            V::Shared(root) => ComparisonOperand::Observation(
+                crate::kernel::SharedMachineIntegerTerm::from_shared(format, root.clone())?,
+            ),
+        })
+    }
+    let [left, right] = operands;
+    let view = machine_comparison_view(
+        format,
+        relation,
+        [operand(format, left)?, operand(format, right)?],
+        true,
+    );
+    alpha_written_comparison_key::<ALLOW_LOADS>(
+        view,
+        alpha_machine_relation(relation),
+        bindings,
+        next_binder,
+    )
+}
+
 fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
     operand: crate::kernel::BooleanOperandView<'_>,
     bindings: &mut AlphaBindings,
@@ -3532,18 +3571,10 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
                 next_binder,
             );
         }
-        let written = operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
-        let view = machine_comparison_view(
+        return alpha_narrow_comparison_key::<ALLOW_LOADS>(
             format,
             relation,
-            written
-                .each_ref()
-                .map(|word| ComparisonOperand::Written(word)),
-            true,
-        );
-        return alpha_written_comparison_key::<ALLOW_LOADS>(
-            view,
-            alpha_machine_relation(relation),
+            operands,
             bindings,
             next_binder,
         );
