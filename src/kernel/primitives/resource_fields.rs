@@ -744,6 +744,145 @@ mod tests {
         }
     }
 
+    /// One value has one field identity whichever form it arrives in: a
+    /// native input, the root its import retains, and the native list a
+    /// caller rebuilds from that root's export. Exact resource indexes and
+    /// framing look fields up by this identity, so two identities for one
+    /// value would turn an exact hit into a miss.
+    #[test]
+    fn a_field_value_has_one_identity_as_input_root_and_rebuilt_export() {
+        let _session = VerificationSession::enter();
+        let word = OldMachineTerm::var(Variable(10993401));
+        let call = |argument| {
+            AlgebraicValue::Program(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(
+                    OldMachineTerm::ClickFunctionApplication {
+                        name: "field_identity".into(),
+                        arguments: vec![argument],
+                        declared: crate::kernel::DeclaredResultType::int32(),
+                    },
+                ),
+            ))
+        };
+        let values = vec![
+            (
+                "literal",
+                AlgebraicValue::Program(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(
+                        OldMachineTerm::uint32_constant(7),
+                    ),
+                )),
+            ),
+            (
+                "variable",
+                AlgebraicValue::Program(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(word.clone()),
+                )),
+            ),
+            (
+                "pointer",
+                AlgebraicValue::Program(ProgramValue::typed_pointer(
+                    Address::symbolic(Variable(10993402)),
+                    ProgramType::Int32Pointer,
+                )),
+            ),
+            (
+                "boolean",
+                AlgebraicValue::Program(ProgramValue::from_written_bool(
+                    OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
+                )),
+            ),
+            (
+                "float",
+                AlgebraicValue::Program(crate::kernel::float32(OldMachineTerm::uint32_constant(
+                    0x3f800000,
+                ))),
+            ),
+            (
+                "call result over a written word",
+                call(PureFunctionArgument::Value(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(word.clone()),
+                ))),
+            ),
+            (
+                "call result over a shared word",
+                call(PureFunctionArgument::SharedMachine(
+                    SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
+                )),
+            ),
+            (
+                "integer",
+                AlgebraicValue::Integer(IntegerTerm::Add(
+                    IntegerTerm::var(Variable(10993403)).into(),
+                    IntegerTerm::constant_i64(1).into(),
+                )),
+            ),
+        ];
+        for (case, value) in values {
+            let input = ResourceFieldValues::from(vec![value.clone()]);
+            let root = ResourceFieldValues::from_minted(vec![value.clone()]);
+            let rebuilt = ResourceFieldValues::from(vec![root.get(0).unwrap().into_native()]);
+            for (form, other) in [("root", &root), ("rebuilt export", &rebuilt)] {
+                assert_eq!(&input, other, "{case}: input and {form}");
+                assert_eq!(hash(&input), hash(other), "{case}: input and {form} hash");
+                assert_eq!(
+                    input.cmp(other),
+                    std::cmp::Ordering::Equal,
+                    "{case}: input and {form} order"
+                );
+            }
+        }
+        // A call result as execution retains it: a machine `Call` root.
+        // `ProgramStorageKey::for_value` keys it by its captured
+        // application when it has one, else by its conversion leaf, while
+        // the native export a caller rebuilds is keyed by its written word.
+        let word = SharedMachineIntegerTerm::intern(
+            MachineIntegerType::UInt32,
+            OldMachineTerm::var(Variable(10993404)),
+        );
+        for (case, argument) in [
+            (
+                "captured call result",
+                PureFunctionArgument::SharedMachine(word.clone()),
+            ),
+            (
+                "written call result",
+                PureFunctionArgument::Value(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(
+                        Variable(10993404),
+                    )),
+                )),
+            ),
+        ] {
+            let application = SharedPureApplication::intern_carried(
+                "field_identity_result".into(),
+                vec![argument],
+                crate::kernel::DeclaredResultType::int32(),
+            );
+            let root =
+                KernelTermImport::default().machine_call(MachineIntegerType::UInt32, &application);
+            assert!(matches!(root.node(), KernelTermNode::Call { .. }), "{case}");
+            assert_eq!(
+                root.captured_machine_application().is_some(),
+                case == "captured call result",
+                "{case}: the `for_value` branch under test"
+            );
+            let retained = ResourceFieldValues::from_stored([StoredResourceField::from_program(
+                ExecutionValue::Shared(root),
+            )]);
+            let exported = retained.get(0).unwrap().into_native();
+            let input = ResourceFieldValues::from(vec![exported.clone()]);
+            let rebuilt = ResourceFieldValues::from_minted(vec![exported]);
+            for (form, other) in [
+                ("retained root", &retained),
+                ("reimported export", &rebuilt),
+            ] {
+                assert_eq!(&input, other, "{case}: export and {form}");
+                assert_eq!(hash(&input), hash(other), "{case}: export and {form} hash");
+            }
+        }
+    }
+
     #[test]
     fn native_logical_field_inputs_keep_their_admission_and_identity() {
         let _session = VerificationSession::enter();
