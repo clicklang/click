@@ -3662,6 +3662,65 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
     }
 
     let mut planned_views = Vec::<(usize, PlannedStableView)>::new();
+    let mut register_cluster = |mut callee_resources: ResourceContext,
+                                cluster: Vec<(usize, CheckedResourceFact)>,
+                                support: ResourceOccurrenceId,
+                                opening: &BorrowOpening,
+                                planned_ledger: &BorrowLedger,
+                                parent_view_bindings: &BorrowBindings|
+     -> Result<ResourceContext, StableViewPlanError> {
+        if let Some(binding) = parent_view_bindings.get(&support)
+            && binding.hold.is_some()
+        {
+            escrowed_holds.insert(support, binding.clone());
+        }
+        let mut owner_occurrences = BTreeMap::<BorrowBinding, ResourceOccurrenceId>::new();
+        for (index, requirement) in cluster {
+            let description = planned_ledger
+                .describe_view(opening.borrow, requirement.fact.clone(), assumptions)
+                .map_err(|_| {
+                    StableViewPlanError::ConflictingRequirement(requirement.fact.clone())
+                })?;
+            let binding = BorrowBinding {
+                borrow: opening.borrow,
+                scope: opening.scope,
+                share: opening.root_share,
+                support,
+                viewed: requirement.fact.clone(),
+                hold: None,
+            };
+            let (next_resources, occurrence) = callee_resources
+                .try_compose_with_fact_with_occurrence(requirement.fact.clone(), assumptions)
+                .map_err(|error| composition_conflict(error, &requirement.fact))?;
+            let occurrence = occurrence
+                .or_else(|| owner_occurrences.get(&binding).copied())
+                .or_else(|| {
+                    callee_view_bindings
+                        .select_bound_view(&requirement.fact, &next_resources, assumptions)
+                        .filter(|occurrence| callee_view_bindings.get(occurrence) == Some(&binding))
+                })
+                .ok_or(StableViewPlanError::InvalidResidual)?;
+            // Record the dependency on the occurrence itself, not just in
+            // the sidecar: normalization must not merge two adjacent bound
+            // views into one fact whose occurrence no requirement can then
+            // find again.
+            callee_resources = next_resources.with_borrow_dependency(occurrence, binding.clone());
+            owner_occurrences.insert(binding.clone(), occurrence);
+            callee_view_bindings = callee_view_bindings.with_inserted(occurrence, binding);
+            planned_views.push((
+                index,
+                PlannedStableView {
+                    requirement,
+                    support,
+                    borrow: opening.borrow,
+                    scope: opening.scope,
+                    share: opening.root_share,
+                    description,
+                },
+            ));
+        }
+        Ok(callee_resources)
+    };
     for (origin_support, group) in grouped {
         // A group that must serve a symbolic range is lent whole: one borrow
         // for the covering owner, one cluster holding every requirement it
@@ -3729,59 +3788,14 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                     None,
                 ),
             );
-            if let Some(binding) = parent_view_bindings.get(&support)
-                && binding.hold.is_some()
-            {
-                escrowed_holds.insert(support, binding.clone());
-            }
-            let mut owner_occurrences = BTreeMap::<BorrowBinding, ResourceOccurrenceId>::new();
-            for (index, requirement) in cluster {
-                let description = planned_ledger
-                    .describe_view(opening.borrow, requirement.fact.clone(), assumptions)
-                    .map_err(|_| {
-                        StableViewPlanError::ConflictingRequirement(requirement.fact.clone())
-                    })?;
-                let binding = BorrowBinding {
-                    borrow: opening.borrow,
-                    scope: opening.scope,
-                    share: opening.root_share,
-                    support,
-                    viewed: requirement.fact.clone(),
-                    hold: None,
-                };
-                let (next_resources, occurrence) = callee_resources
-                    .try_compose_with_fact_with_occurrence(requirement.fact.clone(), assumptions)
-                    .map_err(|error| composition_conflict(error, &requirement.fact))?;
-                let occurrence = occurrence
-                    .or_else(|| owner_occurrences.get(&binding).copied())
-                    .or_else(|| {
-                        callee_view_bindings
-                            .select_bound_view(&requirement.fact, &next_resources, assumptions)
-                            .filter(|occurrence| {
-                                callee_view_bindings.get(occurrence) == Some(&binding)
-                            })
-                    })
-                    .ok_or(StableViewPlanError::InvalidResidual)?;
-                // Record the dependency on the occurrence itself, not just in
-                // the sidecar: normalization must not merge two adjacent bound
-                // views into one fact whose occurrence no requirement can then
-                // find again.
-                callee_resources =
-                    next_resources.with_borrow_dependency(occurrence, binding.clone());
-                owner_occurrences.insert(binding.clone(), occurrence);
-                callee_view_bindings = callee_view_bindings.with_inserted(occurrence, binding);
-                planned_views.push((
-                    index,
-                    PlannedStableView {
-                        requirement,
-                        support,
-                        borrow: opening.borrow,
-                        scope: opening.scope,
-                        share: opening.root_share,
-                        description,
-                    },
-                ));
-            }
+            callee_resources = register_cluster(
+                callee_resources,
+                cluster,
+                support,
+                &opening,
+                &planned_ledger,
+                &parent_view_bindings,
+            )?;
             continue;
         }
         let mut clusters: Vec<Vec<(usize, CheckedResourceFact)>> = Vec::new();
@@ -4025,59 +4039,14 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                     );
                 }
             }
-            if let Some(binding) = parent_view_bindings.get(&support)
-                && binding.hold.is_some()
-            {
-                escrowed_holds.insert(support, binding.clone());
-            }
-            let mut owner_occurrences = BTreeMap::<BorrowBinding, ResourceOccurrenceId>::new();
-            for (index, requirement) in cluster {
-                let description = planned_ledger
-                    .describe_view(opening.borrow, requirement.fact.clone(), assumptions)
-                    .map_err(|_| {
-                        StableViewPlanError::ConflictingRequirement(requirement.fact.clone())
-                    })?;
-                let binding = BorrowBinding {
-                    borrow: opening.borrow,
-                    scope: opening.scope,
-                    share: opening.root_share,
-                    support,
-                    viewed: requirement.fact.clone(),
-                    hold: None,
-                };
-                let (next_resources, occurrence) = callee_resources
-                    .try_compose_with_fact_with_occurrence(requirement.fact.clone(), assumptions)
-                    .map_err(|error| composition_conflict(error, &requirement.fact))?;
-                let occurrence = occurrence
-                    .or_else(|| owner_occurrences.get(&binding).copied())
-                    .or_else(|| {
-                        callee_view_bindings
-                            .select_bound_view(&requirement.fact, &next_resources, assumptions)
-                            .filter(|occurrence| {
-                                callee_view_bindings.get(occurrence) == Some(&binding)
-                            })
-                    })
-                    .ok_or(StableViewPlanError::InvalidResidual)?;
-                // Record the dependency on the occurrence itself, not just in
-                // the sidecar: normalization must not merge two adjacent bound
-                // views into one fact whose occurrence no requirement can then
-                // find again.
-                callee_resources =
-                    next_resources.with_borrow_dependency(occurrence, binding.clone());
-                owner_occurrences.insert(binding.clone(), occurrence);
-                callee_view_bindings = callee_view_bindings.with_inserted(occurrence, binding);
-                planned_views.push((
-                    index,
-                    PlannedStableView {
-                        requirement,
-                        support,
-                        borrow: opening.borrow,
-                        scope: opening.scope,
-                        share: opening.root_share,
-                        description,
-                    },
-                ));
-            }
+            callee_resources = register_cluster(
+                callee_resources,
+                cluster,
+                support,
+                &opening,
+                &planned_ledger,
+                &parent_view_bindings,
+            )?;
         }
     }
     for (binding, (parent_occurrence, group)) in rebound {
