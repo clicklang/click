@@ -2489,9 +2489,9 @@ fn a_read_retained_across_a_call_through_a_loop_alias_keeps_its_name() {
 /// is verified under [`crate::kernel::mixed_read_names::capture`], which
 /// lists each integer read the equality graph saw named both by a selected
 /// program point and by its memory, with the line that built the
-/// memory-named one. It prints the list and its count rather than failing:
-/// the program-point migration (`roadmap/smart-tactics.md`) is to drive it to
-/// zero. Nightly: it verifies the corpus once more, serially.
+/// memory-named one.
+/// Report all origins before failing so one run identifies every producer.
+/// Nightly: it verifies the corpus once more, serially.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: verifies every C mdtest again under the mixed-read-name audit"]
@@ -2510,6 +2510,7 @@ fn every_mdtest_reports_its_mixed_read_names() {
         })
         .collect::<Vec<_>>();
     paths.sort();
+    let mut audited = 0;
     let mut total = 0;
     let mut by_origin = std::collections::BTreeMap::<String, usize>::new();
     for path in paths {
@@ -2533,25 +2534,18 @@ fn every_mdtest_reports_its_mixed_read_names() {
         let project = crate::cli::read_mdtest_project_if_needed(&path, click, &inputs)
             .ok()
             .flatten();
-        // Each fixture on a thread of its own with the harness's stack, as
-        // the mdtest harness runs it; the census is per thread.
-        let reports = std::thread::scope(|scope| {
-            std::thread::Builder::new()
-                .stack_size(64 * 1024 * 1024)
-                .spawn_scoped(scope, || {
-                    crate::kernel::mixed_read_names::capture(|| {
-                        let _ = match &project {
-                            Some(project) => {
-                                crate::surface::verify_c_project(project, &sources).map(|_| ())
-                            }
-                            None => verify_c_sources(click, &sources).map(|_| ()),
-                        };
-                    })
-                })
-                .expect("a verifier thread")
-                .join()
-                .unwrap_or_default()
+        let reports = on_mdtest_verifier_stack(|| {
+            crate::kernel::mixed_read_names::capture(|| {
+                // Refusal fixtures also exercise read naming.
+                let _ = match &project {
+                    Some(project) => {
+                        crate::surface::verify_c_project(project, &sources).map(|_| ())
+                    }
+                    None => verify_c_sources(click, &sources).map(|_| ()),
+                };
+            })
         });
+        audited += 1;
         for report in &reports {
             let origin = report.rsplit("built at ").next().unwrap_or("").to_string();
             *by_origin.entry(origin).or_default() += 1;
@@ -2559,10 +2553,14 @@ fn every_mdtest_reports_its_mixed_read_names() {
         }
         total += reports.len();
     }
-    eprintln!("mixed read names: {total}; by the line that built the memory-named read:");
+    eprintln!(
+        "mixed read names: {total} in {audited} mdtests; by the line that built the memory-named read:"
+    );
     for (origin, count) in &by_origin {
         eprintln!("  {count:6} {origin}");
     }
+    assert!(audited > 0, "no mdtests audited (filter: {only:?})");
+    assert_eq!(total, 0, "a read was named by both a point and its memory");
 }
 
 /// Match the mdtest harness's verifier stack for each audited proof.

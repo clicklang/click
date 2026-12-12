@@ -8000,8 +8000,8 @@ pub(crate) mod load_variable_fact_census {
     }
 }
 
-/// A test-only audit for the program-point migration (`roadmap/smart-tactics.md`,
-/// "Program-point memory migration"): while [`mixed_read_names::capture`]
+/// A test-only audit for point-named reads (`design/point-named-reads.md`).
+/// While [`mixed_read_names::capture`]
 /// runs, each integer read the equality graph registers is filed by its
 /// memory state, address and kind, and a cell at one memory state that is
 /// named both by a selected program point and by its memory is reported.
