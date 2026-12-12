@@ -396,19 +396,18 @@ instance's value, not a resource the proof holds
 `mdtests/at_a_point_reads_the_last_value_of_an_instance_retired_before_it.md`,
 `mdtests/at_a_point_before_an_instance_exists_names_where_it_is_introduced.md`).
 
-An instance a tactic or lemma call made runs no statement, so no program
-point names it. A fact about it after the path retires it is shown as
-`at(m, name)` when the author's `mark m;` comes after the call, with no other
-recorded point between them, and its state still holds the instance that call
-made; an instance the proof consumed or produced again before the mark is not
-named there (`mdtests/a_tactic_s_instance_is_named_at_the_mark_after_it.md`).
+A tactic call can produce an instance without advancing C execution.
+The next statement's entry records it if the proof still holds it there.
+For example, after a call consumes `b`, `at(statement(0).entry, b)` names
+the instance passed to that call when it was the first statement
+(`mdtests/tactic_instance_at_statement_entry.md`).
 
-A bare `name.field` in a `have` reads the current point the same way: the
-instance the state holds, or, where the path has retired it, the value it last
-held. A contract's `requires` and `ensures`, a loop invariant, a `branch
-ensuring` fact and a `fold`'s field values read only held instances: in a
-postcondition a consumed instance names its value at entry, so
-`ensures b.tag == 1` over a `b` the proof rebound and retired is refused
+A bare `name.field` in a `have`, a `fold` initializer or a tactic argument
+reads the current instance or the last value it held before retirement
+(`mdtests/fold_reads_a_consumed_instance.md`). A contract's `requires` and
+`ensures`, a loop invariant and a `branch ensuring` fact do not use this
+fallback. In a postcondition a consumed instance names its value at entry,
+so `ensures b.tag == 1` over a `b` the proof rebound and retired is refused
 rather than certified against the proof's own instance
 (`mdtests/a_proof_clause_reads_a_field_of_an_instance_it_retired.md`,
 `mdtests/a_postcondition_does_not_read_a_retired_instance.md`,

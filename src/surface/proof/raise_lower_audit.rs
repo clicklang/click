@@ -1158,28 +1158,22 @@ pass
         );
     }
 
-    /// An instance a tactic call made is named at the author's mark after
-    /// the call, so facts about it after a step consumes it raise as
-    /// `at(before, b)`.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.52s in a debug build"]
-    fn a_tactic_s_instance_round_trips_at_the_mark_after_it() {
-        let lines = round_trips(
-            "a_tactic_s_instance_is_named_at_the_mark_after_it.md",
-            include_str!("../../../mdtests/a_tactic_s_instance_is_named_at_the_mark_after_it.md"),
+    fn a_tactic_instance_round_trips_at_the_next_statement_entry() {
+        let records = round_trip_records(
+            "tactic_instance_at_statement_entry.md",
+            include_str!("../../../mdtests/tactic_instance_at_statement_entry.md"),
         );
         assert!(
-            lines.contains(&(
-                "same".to_owned(),
-                "contains(box(child), region(0).footprint)".to_owned()
-            )),
-            "{lines:#?}"
+            records.iter().any(|row| {
+                row[2] == "ResourceContains"
+                    && row[7] == "contains(at(statement(0).entry, b), region(0).footprint)"
+            }),
+            "{records:#?}"
         );
-        assert!(
-            lines.iter().all(|(status, _)| status == "same"),
-            "{lines:#?}"
-        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]

@@ -1747,7 +1747,13 @@ fn expand_declared_resource_tactic(
                 |resource| expand_declared_resource_clause(resource, resource_definitions),
             )?))
         }
-        ProofTactic::UserTactic(application) => {
+        ProofTactic::UserTactic(mut application) => {
+            // Resolve input fields in the caller's scope before introducing outputs.
+            application.arguments = application
+                .arguments
+                .into_iter()
+                .map(|argument| expand_declared_resource_expression(argument, resource_definitions))
+                .collect::<Result<_, _>>()?;
             record_produced_instances(&application, resource_definitions);
             Ok(ProofTactic::UserTactic(application))
         }
