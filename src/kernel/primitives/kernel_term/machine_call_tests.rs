@@ -906,8 +906,8 @@ fn root_formed_algebraic_arguments_compare_and_hash_by_key_without_export() {
     for i in 0..terms.len() {
         for j in 0..terms.len() {
             let same = i == j;
-            // old/old (native), old/root and root/old (key), root/root (key):
-            // each agrees on equality and order, and equal arguments hash alike.
+            // Every pairing compares by key and agrees with the native
+            // equality and order, and equal arguments hash alike.
             let pairs = [
                 (&old[i], &old[j]),
                 (&old[i], &formed[j]),
@@ -931,4 +931,39 @@ fn root_formed_algebraic_arguments_compare_and_hash_by_key_without_export() {
             .iter()
             .all(|argument| argument.0.old_form.get().is_none())
     );
+}
+
+#[test]
+fn root_formed_algebraic_variable_arguments_read_their_variable_without_export() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = keyed_maybe_type();
+    let variable = AlgebraicTerm {
+        algebraic_type: ty.clone(),
+        node: AlgebraicTermNode::Variable(Variable(995_921)),
+    };
+    let nothing = AlgebraicTerm {
+        algebraic_type: ty.clone(),
+        node: AlgebraicTermNode::Constructor {
+            variant: "None".into(),
+            fields: Vec::new(),
+        },
+    };
+    let import = |term: &AlgebraicTerm| KernelTermImport::for_exact_field_inputs().algebraic(term);
+    let formed_variable = AlgebraicArgument::from_root(import(&variable));
+    let formed_nothing = AlgebraicArgument::from_root(import(&nothing));
+    let before = crate::omt_census::conversion_count();
+    assert_eq!(
+        formed_variable.variable(),
+        Some((ty.clone(), Variable(995_921)))
+    );
+    assert_eq!(formed_nothing.variable(), None);
+    assert_eq!(crate::omt_census::conversion_count(), before);
+    assert!(formed_variable.0.old_form.get().is_none());
+    assert!(formed_nothing.0.old_form.get().is_none());
+    // An old-formed argument reads the same answer from its old form.
+    assert_eq!(
+        AlgebraicArgument::from(variable).variable(),
+        Some((ty, Variable(995_921)))
+    );
+    assert_eq!(AlgebraicArgument::from(nothing).variable(), None);
 }

@@ -327,9 +327,9 @@ impl PureApplicationArgumentKey {
             return Self::Float(value.program_type(), root.scalar_storage_key());
         }
         if let PureFunctionArgument::Algebraic(value) = argument
-            && let AlgebraicTermNode::Variable(variable) = &value.node
+            && let Some((ty, variable)) = value.variable()
         {
-            return Self::AlgebraicVariable(value.algebraic_type.clone(), *variable);
+            return Self::AlgebraicVariable(ty, variable);
         }
         match argument.machine_identity() {
             Some(value) => Self::Machine(value),

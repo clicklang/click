@@ -4358,7 +4358,12 @@ fn collect_call_argument_bound_variables(
         PureFunctionArgument::Value(value) => {
             collect_program_value_bound_variables(value, variables)
         }
-        PureFunctionArgument::Algebraic(term) => collect_algebraic_bound_variables(term, variables),
+        // A root-formed argument is walked as its root, so its old form is
+        // never exported.
+        PureFunctionArgument::Algebraic(term) => match term.root() {
+            Some(root) => collect_shared_bound_variables(root, variables),
+            None => collect_algebraic_bound_variables(term, variables),
+        },
         PureFunctionArgument::Integer(_) => {}
         // The array's point binds nothing: it names a place.
         PureFunctionArgument::ArrayRef { pointer, .. } => {
@@ -10224,6 +10229,18 @@ mod integer_match_substitution_scope_tests {
         let mut actual = BTreeSet::new();
         collect_shared_bound_variables(&root, &mut actual);
         assert_eq!(actual, expected);
+        assert_eq!(KernelTermExport::algebraic_export_count(), exports);
+        // A call argument formed from that root is walked as the root: the
+        // same variables, no old form exported.
+        let argument = crate::kernel::AlgebraicArgument::from_root(root);
+        let before = crate::omt_census::conversion_count();
+        let mut from_argument = BTreeSet::new();
+        collect_call_argument_bound_variables(
+            &PureFunctionArgument::Algebraic(argument.clone()),
+            &mut from_argument,
+        );
+        assert_eq!(from_argument, expected);
+        assert_eq!(crate::omt_census::conversion_count(), before);
         assert_eq!(KernelTermExport::algebraic_export_count(), exports);
     }
 
