@@ -49,7 +49,7 @@ int32 keep_first(int32* a, int32 i) {
         have separate(statement(0).footprint, memory(a[0])) by {
             deduce(separate(memory(a[i]), memory(a[0])));
         }
-        preserve(memory(a[0]), statement(0));
+        close();
     }
     step();
 }

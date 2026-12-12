@@ -2,7 +2,7 @@
 
 The reversed range is separate from the written cell. Its modular byte count
 is four, but that does not make it a four-byte observation. The refusal must
-happen at `preserve`, after the two separation facts have been established.
+happen at `close()`, after the two separation facts have been established.
 
 ```c filename=overwritten.c
 void overwrite(int32 *p) { *p = 1; }
@@ -21,7 +21,7 @@ void overwrite(int32 *p) {
         close();
     }
     have *p == old(*p) by {
-        preserve(memory(p[0..-1073741823]), statement(0));
+        close();
     }
     step();
     rewrite(*p, old(*p));

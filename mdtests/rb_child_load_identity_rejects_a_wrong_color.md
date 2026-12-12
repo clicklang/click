@@ -107,17 +107,17 @@ void reparent_left_child(struct rb_node* victim, struct rb_node* new_node,
                     step();
                     have separate(statement(0).region(0).footprint, memory(victim->rb_left)) by close();
                     have victim->rb_left == at(statement(0).region(0).entry, victim->rb_left) by {
-                        preserve(memory(victim->rb_left), statement(0).region(0));
+                        close();
                     }
                     step();
                     have separate(statement(0).region(1).footprint, memory(victim->rb_left)) by close();
                     have victim->rb_left == at(statement(0).region(1).entry, victim->rb_left) by {
-                        preserve(memory(victim->rb_left), statement(0).region(1));
+                        close();
                     }
                     step();
                     have separate(statement(0).region(2).footprint, memory(victim->rb_left)) by close();
                     have victim->rb_left == at(statement(0).region(2).entry, victim->rb_left) by {
-                        preserve(memory(victim->rb_left), statement(0).region(2));
+                        close();
                     }
                     let { left: lleft, right: lright } = unfold(l);
                     step_until(function.exit);

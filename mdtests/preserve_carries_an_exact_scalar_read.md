@@ -30,7 +30,7 @@ void touch(struct Pair* p) {
         deduce(at(statement(0).entry, separate(memory(p->first), memory((&p->second)[0..1]))));
     }
     have exact(p->second) == old(exact(p->second)) by {
-        preserve(memory((&p->second)[0..1]), statement(0));
+        close();
     }
     step_until(function.exit);
     close();

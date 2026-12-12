@@ -1,7 +1,7 @@
 # Preserve names an ambiguous read at the footprint entry
 
 The goal reads `view.size` as well as the separated cell, so both endpoints of
-the footprint read two `int32` addresses. `preserve` requires one, and its
+the footprint read two `int32` addresses. `close()` requires one, and its
 refusal says which endpoint reads more than one.
 
 ```cpp filename=construct-assignment.cpp function=probe profile=normal_only
@@ -64,7 +64,7 @@ int32& probe(struct View& view, int32 n) {
  step();
  have separate(region(3).footprint, memory(view.data[(view.size - 1)..view.size]));
  have view.data[view.size - 1] == at(region(3).entry, view.data[view.size - 1]) by {
-  preserve(memory(view.data[(view.size - 1)..view.size]), region(3));
+  close();
  }
  step_until(function.exit);
  close();

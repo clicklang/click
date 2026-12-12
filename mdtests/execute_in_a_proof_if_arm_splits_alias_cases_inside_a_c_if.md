@@ -82,7 +82,7 @@ int32 f(int32 u, int32 w) {
                 deduce(separate(memory(buf[u]), memory(buf[0])));
             }
             have buf[0] == at(statement(5).entry, buf[0]) by {
-                preserve(memory(buf[0]), statement(5));
+                close();
             }
             have buf[0] == 3 by {
                 rewrite(buf[0], at(statement(5).entry, buf[0]));

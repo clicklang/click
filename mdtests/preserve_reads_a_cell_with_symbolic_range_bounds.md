@@ -26,10 +26,10 @@ void clear(int *p, int *q, int n) {
         deduce(separate(memory(p[0..n]), memory(*q)));
     }
     have defined(p[1]) by {
-        preserve(memory(p[0..n]), statement(0));
+        close();
     }
     have p[1] == at(statement(0).entry, p[1]) by {
-        preserve(memory(p[0..n]), statement(0));
+        close();
     }
 }
 ```

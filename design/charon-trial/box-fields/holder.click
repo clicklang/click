@@ -69,11 +69,11 @@ impl box_fields::Holder {
             step();
             have separate(call(2).footprint, memory(self.slot)) by close();
             have self.slot == at(call(2).entry, self.slot) by {
-                preserve(memory(self.slot), call(2));
+                close();
             }
             have separate(call(2).footprint, at(call(2).entry, memory(*self.slot))) by close();
             have load<uint32>(statement(1).region(13).result) == at(call(2).entry, load<uint32>(statement(1).region(13).result)) by {
-                preserve(at(call(2).entry, memory(*self.slot)), call(2));
+                close();
             }
             step();
             step();

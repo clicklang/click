@@ -274,11 +274,11 @@ template<class T> Stack<T>::~Stack() {
                     step();
                     have separate(region(1).footprint, memory(this->head)) by { deduce(); }
                     have this->head == at(region(1).entry, this->head) by {
-                        preserve(memory(this->head), region(1));
+                        close();
                     }
                     have separate(region(1).footprint, memory(this->head->next)) by { deduce(); }
                     have this->head->next == at(region(1).entry, this->head->next) by {
-                        preserve(memory(this->head->next), region(1));
+                        close();
                     }
                     have node == this->head by { close(); }
                     step();
@@ -290,7 +290,7 @@ template<class T> Stack<T>::~Stack() {
                         deduce(at(region(1).exit, separate(memory(*this->head), memory(this->head))));
                     }
                     have this->head == at(region(3).entry, this->head) by {
-                        preserve(memory(this->head), region(3));
+                        close();
                     }
                     have this->head == at(region(1).entry, this->head->next) by { close(); }
                 },

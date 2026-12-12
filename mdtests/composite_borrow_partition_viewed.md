@@ -28,7 +28,7 @@ void update(struct node* p, const struct callbacks* cb) {
             deduce(separate(memory(cb->invoke), memory(p->value)));
         }
         have cb->invoke == at(statement(0).entry, cb->invoke) by {
-            preserve(memory(cb->invoke), statement(0));
+            close();
         }
         step_until(function.exit);
     }

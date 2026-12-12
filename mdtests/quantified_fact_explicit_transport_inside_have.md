@@ -46,7 +46,7 @@ void mark(int32 *next, int32 *visited) {
                 have separate(statement(0).footprint, memory(next[k])) by {
                     deduce(separate(memory(visited[0]), memory(next[k])));
                 }
-                preserve(memory(next[k]), statement(0));
+                close();
             }
         }
     }

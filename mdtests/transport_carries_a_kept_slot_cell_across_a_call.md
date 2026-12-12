@@ -2,7 +2,7 @@
 
 `two_puts` writes `11` through `first`, then lends the pool and `second`
 to another `put`. The proof opens the retained slot, restricts the call's
-resource footprint to its index and data cell, and uses ordinary `preserve`
+resource footprint to its index and data cell, and uses ordinary `close()`
 steps. The callee's pointer equality relates the two base spellings.
 A local expression binding reads current memory through the saved pointer;
 indexing the historical array reference itself would read historical memory.
@@ -92,13 +92,13 @@ void two_puts(struct pool* pool, struct slot* first, struct slot* second) {
     apply(separation::contains_refl(memory(first->at)));
     apply(separation::separate_restrict(memory(*pool) * at(statement(1).entry, b), memory(first->at), statement(1).footprint, memory(first->at)));
     have first->at == at(statement(1).entry, first->at) by {
-        preserve(memory(first->at), statement(1));
+        close();
     }
     have pool->data == at(statement(1).entry, pool->data);
     apply(separation::contains_refl(memory(at(statement(1).entry, pool->data + first_at)[0])));
     apply(separation::separate_restrict(memory(*pool) * at(statement(1).entry, b), memory(at(statement(1).entry, pool->data + first_at)[0]), statement(1).footprint, memory(at(statement(1).entry, pool->data + first_at)[0])));
     have (let saved: int32* = at(statement(1).entry, pool->data + first_at); saved[0]) == at(statement(1).entry, pool->data[first_at]) by {
-        preserve(memory(at(statement(1).entry, pool->data + first_at)[0]), statement(1));
+        close();
     }
     have first->at == first_at by { close(); }
     have pool->data[first->at] == 11 by {

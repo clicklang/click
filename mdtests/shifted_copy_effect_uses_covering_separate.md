@@ -70,11 +70,11 @@ int32 shifted_copy_effect_uses_covering_separate(int32 dst[], int32 src[], int32
                             deduce(separate(memory(dst[at(iteration, i)]), memory(src[k])));
                         }
                         have at(loop(0).statement(0).exit, src[k]) == at(iteration, src[k]) by {
-                            preserve(memory(src[k]), loop(0).statement(0));
+                            close();
                         }
                         have separate(loop(0).statement(1).footprint, memory(src[k])) by { deduce(); }
                         have src[k] == at(loop(0).statement(1).entry, src[k]) by {
-                            preserve(memory(src[k]), loop(0).statement(1));
+                            close();
                         }
                         close();
                     }

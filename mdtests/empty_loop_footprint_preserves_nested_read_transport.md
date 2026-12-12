@@ -105,7 +105,7 @@ void fill(struct arena *arena, int32 start, int32 end) {
                 );
             }
             have arena->occupied == at(opened, arena->occupied) by {
-                preserve(memory(arena->occupied), loop(0).statement(0));
+                close();
             }
             have arena->occupied == old(arena->occupied) by {
                 deduce(
@@ -153,7 +153,7 @@ void fill(struct arena *arena, int32 start, int32 end) {
                         }
                         have at(loop(0).statement(0).exit, load<int32>(at(opened, &arena->occupied[k])))
                                 == at(loop(0).statement(0).entry, load<int32>(at(opened, &arena->occupied[k]))) by {
-                            preserve(at(opened, memory((&arena->occupied[k])[0..1])), loop(0).statement(0));
+                            close();
                         }
                         have arena->occupied[k] == at(opened, arena->occupied[k]) by {
                             rewrite(arena->occupied, at(opened, arena->occupied));

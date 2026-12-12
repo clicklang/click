@@ -89,7 +89,7 @@ memory (`reasoning/substitution.rs`; it now keeps entry and exact selections).
 | | relation | works for memory-named reads by | for point-named reads today |
 | --- | --- | --- | --- |
 | R1 | the same cell is one term while it is cached | the memory carrying the term | bypassed when a selector runs before the cached-value lookup |
-| R2 | a read across a step that facts prove separate equals the read before it | an explicit `preserve`; the fact-crossing walk is deleted | the touch index names one version for both reads only when no step touched the cell (`touch_load_equality`); a fact-separated step needs `preserve` |
+| R2 | a read across a step that facts prove separate equals the read before it | an explicit `close()`; the fact-crossing walk is deleted | the touch index names one version for both reads only when no step touched the cell (`touch_load_equality`); a fact-separated step needs `close()` |
 | R3 | exact lookup: a goal finds a premise spelled the same | fact keys and comparison forms; the equality graph's projection edges | point reads are their own comparison identity, and projection edges are skipped for them (`register_logical_read_values`, `pointer_domain_read_key`) |
 
 R3 holds whenever both producers chose the same version. It breaks only on
@@ -159,7 +159,7 @@ It is one hop per question, like the deleted load-equality walk. A longer chain 
 written as `have` links, as today. Nothing is recorded on the shared edge,
 which stays assumption-free. The hop is asked where R2 is asked now: candidate
 pairs from fact matching (`memory_loads_proven_equal`) and the
-frame/`preserve` tactics. It is never asked by scanning reads.
+frame/`close()` tactics. It is never asked by scanning reads.
 
 ### P3. R3 needs no new mechanism
 

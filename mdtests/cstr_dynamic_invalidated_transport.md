@@ -47,7 +47,7 @@ uint64 read_terminator(uint8 bytes[], uint64 known_len) {
                 have separate(statement(0).footprint, memory(bytes[k])) by {
                     close();
                 }
-                preserve(memory(bytes[k]), statement(0));
+                close();
             }
         }
     }

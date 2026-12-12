@@ -19,7 +19,7 @@ void caller(struct box *q) {
         deduce(separate(memory(q->tag), memory(q->data)));
     }
     have q->data == at(statement(0).entry, q->data) by {
-        preserve(memory(q->data), statement(0));
+        close();
     }
     step();
     close();

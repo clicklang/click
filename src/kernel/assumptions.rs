@@ -6586,6 +6586,8 @@ impl PureFactContext {
         self.resource_contains_facts = crate::persistent::PersistentMap::default();
         self.nonmemory_separation_facts = std::sync::Arc::new(Vec::new());
         self.nonmemory_separations_by_side = crate::persistent::PersistentMap::default();
+        self.separated_accesses = Default::default();
+        self.separated_views = Default::default();
         self.resource_containers = crate::persistent::PersistentMap::default();
         self.memory_containers = crate::persistent::PersistentMap::default();
         self.separation_facts = crate::kernel::fact_collections::ScanSet::default();
@@ -7464,6 +7466,31 @@ impl PureFactContext {
         !self.nonmemory_separation_facts.is_empty()
     }
 
+    pub(crate) fn separated_access(
+        &self,
+        footprint: &Resource,
+        address: Address,
+    ) -> Option<&Resource> {
+        self.separated_accesses
+            .get(&(footprint.clone(), address))
+            .map(|(_, resource)| resource)
+    }
+
+    pub(crate) fn separated_view(
+        &self,
+        footprint: &Resource,
+        goal: &Proposition,
+    ) -> Option<&Resource> {
+        let Proposition::MemoryLoadable {
+            base, bytes, wide, ..
+        } = goal
+        else {
+            return None;
+        };
+        self.separated_views
+            .get(&(footprint.clone(), base.clone(), bytes.clone(), *wide))
+    }
+
     /// Both orientations are filed under the exact recorded footprint.
     pub(crate) fn footprint_separations(
         &self,
@@ -7490,6 +7517,37 @@ impl PureFactContext {
             if !matches!(**side, Resource::Memory(_)) {
                 self.nonmemory_separations_by_side =
                     with_adjusted_member(&self.nonmemory_separations_by_side, side, proposition);
+            }
+        }
+        for (side, kept) in [(left, right), (right, left)] {
+            let (Resource::Footprint(fp), Resource::Memory(range)) = (side.as_ref(), kept.as_ref())
+            else {
+                continue;
+            };
+            if let Some((start, stored, width)) =
+                crate::kernel::proof::preservation::access_span(range)
+            {
+                for address in [start, stored] {
+                    let key = (side.as_ref().clone(), address);
+                    if self
+                        .separated_accesses
+                        .get(&key)
+                        .is_none_or(|(bytes, _)| *bytes < width)
+                    {
+                        self.separated_accesses
+                            .insert(key, (width, kept.as_ref().clone()));
+                    }
+                }
+            }
+            if fp.preserves_separate_viewability
+                && let Proposition::MemoryLoadable {
+                    base, bytes, wide, ..
+                } = range.loadable_fact(&fp.after, fp.after_point.path_link().clone())
+            {
+                self.separated_views.insert(
+                    (side.as_ref().clone(), base, bytes, wide),
+                    kept.as_ref().clone(),
+                );
             }
         }
         let residuals = std::sync::Arc::make_mut(&mut self.nonmemory_separation_facts);

@@ -3,7 +3,7 @@
 `mark_run` marks the cells `[start, end)` of an occupancy map through a
 loop that owns a field-bearing `window` instance, and the window owns the
 whole map. After the loop the proof tries to carry the value that
-`occupied[start]` had before the loop across it with `preserve`, which
+`occupied[start]` had before the loop across it with `close()`, which
 would let it conclude `start < 0` from `0 <= start` once the loop's own
 store is known.
 
@@ -105,11 +105,11 @@ void mark_run(int32* occupied, int32 capacity, int32 start, int32 end) {
                                 deduce(at(opened, separate(memory(occupied[i]), memory(occupied[k]))));
                             }
                             have at(loop(0).statement(0).exit, occupied[k]) == at(opened, occupied[k]) by {
-                                preserve(memory(occupied[k]), loop(0).statement(0));
+                                close();
                             }
                             have separate(loop(0).statement(1).footprint, memory(occupied[k])) by { deduce(); }
                             have occupied[k] == at(loop(0).statement(1).entry, occupied[k]) by {
-                                preserve(memory(occupied[k]), loop(0).statement(1));
+                                close();
                             }
                             close();
                         } else {
@@ -148,7 +148,7 @@ void mark_run(int32* occupied, int32 capacity, int32 start, int32 end) {
     }
     let { next: n } = unfold(w);
     have occupied[start] == at(pre, occupied[start]) by {
-        preserve(memory(occupied[start]), loop(0));
+        close();
     }
     have n == i by close();
     have n <= end by close();

@@ -69,11 +69,11 @@ int32 loop_entry_guard_intro(int32 p[3]) {
                                 deduce(at(before_store, separate(memory(p[i]), memory(p[k]))));
                             }
                             have at(loop(0).statement(0).exit, p[k]) == at(before_store, p[k]) by {
-                                preserve(memory(p[k]), loop(0).statement(0));
+                                close();
                             }
                             have separate(loop(0).statement(1).footprint, memory(p[k])) by { close(); }
                             have p[k] == at(loop(0).statement(1).entry, p[k]) by {
-                                preserve(memory(p[k]), loop(0).statement(1));
+                                close();
                             }
                             close();
                         } else {

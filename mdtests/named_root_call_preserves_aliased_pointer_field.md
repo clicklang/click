@@ -2,7 +2,7 @@
 
 Keep the nested child resources folded through `helper` and unfold them when
 the caller reads their fields. The final stores use footprint separation and
-`preserve` to keep the other pointer fields at their saved values.
+`close()` to keep the other pointer fields at their saved values.
 
 ```c filename=probe.c
 struct node { unsigned long tag; struct node *right; struct node *left; };
@@ -81,14 +81,14 @@ void probe(struct node *p, struct root *root) {
    deduce(separate(memory(cursor->left), memory(rid->left)));
   }
   have rid->left == at(statement(7).entry, rid->left) by {
-   preserve(memory(rid->left), statement(7));
+   close();
   }
   have rid->left == 0 by { rewrite(rid->left, at(statement(7).entry, rid->left)); close(); }
   have separate(statement(7).footprint, memory(nid->right)) by {
    deduce(separate(memory(cursor->left), memory(nid->right)));
   }
   have nid->right == at(statement(7).entry, nid->right) by {
-   preserve(memory(nid->right), statement(7));
+   close();
   }
   have nid->right == 0 by { rewrite(nid->right, at(statement(7).entry, nid->right)); close(); }
   have separate(memory(rid->left), memory(near->right)) by {
@@ -104,14 +104,14 @@ void probe(struct node *p, struct root *root) {
    deduce(separate(memory(rid->left), memory(near->right)));
   }
   have rid->left == at(statement(8).entry, rid->left) by {
-   preserve(memory(rid->left), statement(8));
+   close();
   }
   have rid->left == 0 by { rewrite(rid->left, at(statement(8).entry, rid->left)); close(); }
   have separate(statement(8).footprint, memory(nid->right)) by {
    deduce(separate(memory(nid->right), memory(near->right)));
   }
   have nid->right == at(statement(8).entry, nid->right) by {
-   preserve(memory(nid->right), statement(8));
+   close();
   }
   have nid->right == 0 by { rewrite(nid->right, at(statement(8).entry, nid->right)); close(); }
   step_until(function.exit); close();

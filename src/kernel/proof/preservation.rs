@@ -5,6 +5,51 @@ use crate::kernel::eval::typed_reads::{self, ReadType, SharedAddressMiss};
 use crate::kernel::prelude::*;
 use crate::kernel::{IntegerComparisonOperator, KernelTerm, KernelTermImport, StoredConditionTerm};
 
+pub(crate) fn observation_resource(
+    fp: &Resource,
+    result: &Proposition,
+    field: Option<typed_reads::FieldSelection>,
+) -> Option<Resource> {
+    let Resource::Footprint(fp) = fp else {
+        return None;
+    };
+    if let Some(f) = field {
+        return Some(Resource::Instance(
+            fp.before_resources.owned_instance(f.identity)?.clone(),
+        ));
+    }
+    let (address, width) = if let Proposition::MemoryReadDefined {
+        pointer,
+        value_type,
+        ..
+    } = result
+    {
+        (pointer.clone(), value_type.byte_width())
+    } else {
+        let kind = observation_type(read_type(result)?, u32::MAX, result)?;
+        (
+            typed_reads::shared_address(&fp.before_point, &fp.after_point, kind).ok()?,
+            kind.bytes(),
+        )
+    };
+    Some(Resource::Memory(MemoryRange::new_with_element_width(
+        address,
+        0u32.into(),
+        1u32.into(),
+        width,
+    )))
+}
+/// Index the actual access and the pointer recovered from its defining
+/// store. A wider contiguous span at the same start covers every narrower
+/// typed access. The proof rule still checks the original separation.
+pub(in crate::kernel) fn access_span(range: &MemoryRange) -> Option<(Address, Address, u32)> {
+    if range.has_holes() {
+        return None;
+    }
+    let (address, bytes) = observation_footprint(range)?;
+    Some((address.clone(), stored_address(address), bytes))
+}
+
 pub(crate) fn apply(
     separation: &Proposition,
     field: Option<typed_reads::FieldSelection>,
@@ -13,9 +58,7 @@ pub(crate) fn apply(
     available: impl Fn(&Proposition) -> bool,
 ) -> Result<(), String> {
     crate::instrumentation::record_deterministic_work(1);
-    // The public arguments select a resource and a region, so either written
-    // orientation of that exact separation is sufficient. Both keys come
-    // solely from those arguments; no fact or resource bucket is traversed.
+    // Check either orientation of the selected separation.
     let separation_available = available(separation)
         || if let Proposition::ResourceSeparate { left, right } = separation {
             crate::instrumentation::record_deterministic_work(1);

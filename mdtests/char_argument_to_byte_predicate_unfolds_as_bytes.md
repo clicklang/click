@@ -40,7 +40,7 @@ void copy_u(uint8* dst, const uint8* src) {
                         apply(click::separation::separate_restrict(statement(0).footprint, memory(src[0..4]), statement(0).footprint, memory(src[k])));
                     }
                     have src[k] == at(statement(0).entry, src[k]) by {
-                        preserve(memory(src[k]), statement(0));
+                        close();
                     }
                     close();
                 }
@@ -88,7 +88,7 @@ void copy_c(char* dst, const char* src) {
                         apply(click::separation::separate_restrict(statement(0).footprint, memory(src[0..4]), statement(0).footprint, memory(src[k])));
                     }
                     have *(&src[k] as (uint8 *)) == at(statement(0).entry, *(&src[k] as (uint8 *))) by {
-                        preserve(memory(src[k]), statement(0));
+                        close();
                     }
                     close();
                 }

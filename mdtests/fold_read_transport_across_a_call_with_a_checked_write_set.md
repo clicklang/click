@@ -4,7 +4,7 @@
 `i <= n` that range is well formed and starts exactly where `zeros(v, 0, i)`
 ends, so the application survives the call. The proof applies
 `separate_adjacent_ranges`, restricts separation to the
-call's recorded footprint and each selected cell, then uses `preserve` to equate each entry
+call's recorded footprint and each selected cell, then uses `close()` to equate each entry
 read with its current value. An induction lemma lifts those equalities to the fold.
 
 ```c filename=fold_read_transport_across_a_call_with_a_checked_write_set.c
@@ -71,7 +71,7 @@ void caller(int32 *v, int32 i, int32 n) {
                     have separate(statement(0).footprint, memory(v[k])) by {
                         apply(click::separation::separate_restrict(memory(v[i..n]), memory(v[k]), statement(0).footprint, memory(v[k])));
                     }
-                    preserve(memory(v[k]), statement(0));
+                    close();
                 }
             }
         }

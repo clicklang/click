@@ -239,7 +239,7 @@ Smart tactics are bounded, incomplete heuristics. A prompt and actionable
 failure from `close()`, the implicit tail that ends every script, or another
 smart search does not establish an engine bug. Split the task into smaller searches or use
 simple tactics with explicit premises. When a frame proof is needed, use
-`have` to establish facts at named states, `preserve` to prove unchanged
+`have` to establish facts at named states, `close()` to prove unchanged
 reads, and `rewrite` to carry the fact forward.
 
 When `close()` needs to reconstruct a premise at an earlier point, its

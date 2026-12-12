@@ -37,7 +37,7 @@ int128 read_signed(int128 value) {
         deduce(separate(memory(*(&other)), memory(*(&slot))));
     }
     have *(&slot) == at(region(3).entry, *(&slot)) by {
-        preserve(memory(*(&slot)), region(3));
+        close();
     }
     step_until(function.exit);
     close();
@@ -56,7 +56,7 @@ uint128 read_unsigned(uint128 value) {
         deduce(separate(memory(*(&other)), memory(*(&slot))));
     }
     have *(&slot) == at(region(3).entry, *(&slot)) by {
-        preserve(memory(*(&slot)), region(3));
+        close();
     }
     step_until(function.exit);
     close();

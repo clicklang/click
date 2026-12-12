@@ -2,7 +2,7 @@
 
 A scalar field's memory runs to the next field or to the end of its struct.
 When padding follows the field, `memory(b->length)` is wider than the field's
-value. `preserve` selects the observation from the goal's reads, at the start
+value. `close()` selects the observation from the goal's reads, at the start
 of that range, so the padding does not hide it. This covers a plain read, a
 byte read, and definedness.
 
@@ -39,10 +39,10 @@ void clear(struct buffer* b, int32* q) {
         deduce(separate(memory(b->length), memory(*q)));
     }
     have defined(b->length) by {
-        preserve(memory(b->length), statement(0));
+        close();
     }
     have b->length == at(statement(0).entry, b->length) by {
-        preserve(memory(b->length), statement(0));
+        close();
     }
     step();
     close();
@@ -62,7 +62,7 @@ void retag(struct tagged* t, int32* q) {
         deduce(separate(memory(t->tag), memory(*q)));
     }
     have t->tag == at(statement(0).entry, t->tag) by {
-        preserve(memory(t->tag), statement(0));
+        close();
     }
     step();
     close();

@@ -687,8 +687,85 @@ impl<'a> Proof<'a> {
         );
     }
 
-    /// Apply exact facts and the selected live-partition separation rule.
+    /// Select the observed cell from the goal and replay the checked frame rule.
     /// No ambient compositions or candidate resources are enumerated.
+    fn close_separated_observation(&self) -> Option<KernelProofHandle> {
+        let goal = self.goal()?;
+        let facts = self.facts().implicit_transport_assumptions();
+        if !facts.has_nonmemory_separations() {
+            return None;
+        }
+        let target = self.surface_goal()?;
+        let mut regions = Vec::new();
+        match target {
+            SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            } => {
+                for term in [left, right] {
+                    if let SyntaxTerm::At {
+                        selector: ProgramPointSelector::ProgramPoint(point),
+                        ..
+                    } = term
+                    {
+                        regions.push(point.region.clone());
+                    }
+                }
+            }
+            SyntaxProposition::At {
+                selector: ProgramPointSelector::ProgramPoint(point),
+                ..
+            } => regions.push(point.region.clone()),
+            _ if matches!(
+                goal,
+                Proposition::MemoryReadDefined { .. } | Proposition::MemoryLoadable { .. }
+            ) => {}
+            _ => return None,
+        }
+        let view = self.premise_fixed_state_view()?;
+        let records = view.fixed_state.recorded_states;
+        if let Some(index) = records.latest_statement() {
+            regions.push(CodeRegionRef::Region(index));
+        }
+        if let Some(region) = records.region_writing_memory(&crate::kernel::intern_memory_ref(
+            view.fixed_state.state.memory(),
+        )) {
+            regions.push(region.clone());
+        }
+        let _reads = crate::kernel::TransportReadScope::enter();
+        let fields = crate::kernel::TransportFieldScope::enter();
+        self.lower_surface_proposition_direct(target, "frame goal")
+            .ok()?;
+        let field = fields.selected().ok()?;
+        let mut seen = BTreeSet::new();
+        for region in regions {
+            let Ok(fp) = records.footprint(&region) else {
+                continue;
+            };
+            if !seen.insert(fp.clone()) {
+                continue;
+            }
+            let cell = crate::kernel::proof::preservation::observation_resource(&fp, goal, field);
+            let indexed = match &cell {
+                Some(Resource::Memory(range)) => facts.separated_access(&fp, range.start_pointer()),
+                None => facts.separated_view(&fp, goal),
+                _ => None,
+            };
+            for resource in cell.iter().chain(indexed) {
+                let sep = Proposition::ResourceSeparate {
+                    left: Box::new(fp.clone()),
+                    right: Box::new(resource.clone()),
+                };
+                if let Ok(ok) = self.state.apply_preserve(&sep, field) {
+                    return Some(ok);
+                }
+            }
+        }
+        None
+    }
+
+    /// Prefer ordinary facts and partition separation before lowering the read again.
     pub(super) fn apply_close_by_fact(&self) -> Result<KernelProofHandle, ClickError> {
         let context = match self.context.as_ref() {
             ProofContext::FixedState(_) => PropositionKnownContext::Pure,
@@ -724,6 +801,7 @@ impl<'a> Proof<'a> {
         };
         state
             .apply_close_by_fact(context)
+            .or_else(|err|self.close_separated_observation().ok_or(err))
             .map_err(|error| match error {
                 PropositionCloseError::NotProposition => {
                     self.step_error("`close()` requires a proposition goal")
@@ -879,25 +957,6 @@ impl<'a> Proof<'a> {
         Err(self.step_error(
             "arithmetic could not construct an ordinary arithmetic proof from exactly the listed premises",
         ))
-    }
-
-    /// One explicit footprint-preservation operation. No premise discovery.
-    fn apply_preserve(
-        &self,
-        separation: &SyntaxProposition,
-    ) -> Result<KernelProofHandle, ClickError> {
-        let separation =
-            self.lower_surface_proposition_direct(separation, "preserve separation")?;
-        let _reads = crate::kernel::TransportReadScope::enter();
-        let fields = crate::kernel::TransportFieldScope::enter();
-        let goal = self.surface_goal().ok_or_else(|| {
-            self.step_error("preserve requires a spelled read-equality or definedness goal")
-        })?;
-        self.lower_surface_proposition_direct(goal, "preserve goal")?;
-        let field = fields.selected().map_err(|e| self.step_error(e))?;
-        self.state
-            .apply_preserve(&separation, field)
-            .map_err(|e| self.step_error(e))
     }
 
     pub(in crate::surface::proof) fn lower_integer_surface_proposition(

@@ -118,7 +118,7 @@ void parent_attach(struct parent* p, struct child* kid) {
     let linked = statement(0).exit;
     have separate(statement(0).footprint, memory(kid->payload)) by close();
     have kid->payload == old(kid->payload) by {
-        preserve(memory(kid->payload), statement(0));
+        close();
     }
     step();
     have kid->payload == old(kid->payload) by {
@@ -195,7 +195,7 @@ void parent_detach(struct parent* p) {
                         deduce(at(before_clear, separate(memory(p->kid), memory(kid->payload))));
                     }
                     have kid->payload == at(before_clear, kid->payload) by {
-                        preserve(memory(kid->payload), statement(2));
+                        close();
                     }
                     have kid->payload == old(p->kid->payload) by {
                         rewrite(kid->payload, at(before_clear, kid->payload));
@@ -298,7 +298,7 @@ int32 run_first_destroyed(int32 payload) {
         close();
     }
     have exact(second->kid->refs) == at(after_read, exact(second->kid->refs)) by {
-        preserve(memory(second->kid->refs), statement(11).assignment(out, 0));
+        close();
     }
     have out == observed by { close(); }
     have out == payload by { close(); }
@@ -396,7 +396,7 @@ int32 run_second_destroyed(int32 payload) {
         close();
     }
     have exact(first->kid->refs) == at(after_read, exact(first->kid->refs)) by {
-        preserve(memory(first->kid->refs), statement(11).assignment(out, 0));
+        close();
     }
     have out == observed by { close(); }
     have out == payload by { close(); }

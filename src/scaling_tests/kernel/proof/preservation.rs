@@ -691,3 +691,39 @@ fn wide_resource_field_preservation_scales_with_explicit_steps_not_ambient_insta
         }
     }
 }
+
+#[test]
+fn separated_access_index_keeps_the_widest_span_and_does_not_search_for_interior_cells() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let footprint = Resource::Footprint(crate::kernel::RegionFootprint::transition(
+        "region(0).footprint".into(),
+        &state,
+        &state,
+    ));
+    let base = Address::symbolic(Variable(8_390_901));
+    let span = |n: u32| {
+        Resource::Memory(MemoryRange::new_with_element_width(
+            base.clone(),
+            0u32.into(),
+            n.into(),
+            4,
+        ))
+    };
+    let mut facts = PureFactContext::new();
+    for n in (1..=128).rev() {
+        facts = facts.assume_proposition(Proposition::ResourceSeparate {
+            left: Box::new(span(n)),
+            right: Box::new(footprint.clone()),
+        });
+    }
+    assert_eq!(
+        facts.separated_access(&footprint, base.clone()),
+        Some(&span(128))
+    );
+    assert!(
+        facts
+            .separated_access(&footprint, base.offset_by_bytes(4))
+            .is_none()
+    );
+}

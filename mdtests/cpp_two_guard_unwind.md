@@ -102,11 +102,11 @@ int32 guarded2(int32& first_cell, int32& second_cell, bool should_throw) {
             ) by { close(); }
             have separate(memory(first.pointer), call(5).footprint) by { close(); }
             have first.pointer == at(call(5).entry, first.pointer) by {
-                preserve(memory(first.pointer), call(5));
+                close();
             }
             have separate(memory((first as (int32 *))[2..3]), call(5).footprint) by { close(); }
             have first.saved == at(call(5).entry, first.saved) by {
-                preserve(memory((first as (int32 *))[2..3]), call(5));
+                close();
             }
             step_until(function.exit);
             have first_cell == old(first_cell);
@@ -129,11 +129,11 @@ int32 guarded2(int32& first_cell, int32& second_cell, bool should_throw) {
             ) by { close(); }
             have separate(memory(first.pointer), region(7).footprint) by { close(); }
             have first.pointer == at(region(7).entry, first.pointer) by {
-                preserve(memory(first.pointer), region(7));
+                close();
             }
             have separate(memory((first as (int32 *))[2..3]), region(7).footprint) by { close(); }
             have first.saved == at(region(7).entry, first.saved) by {
-                preserve(memory((first as (int32 *))[2..3]), region(7));
+                close();
             }
             step_until(function.exit);
             have first_cell == old(first_cell);

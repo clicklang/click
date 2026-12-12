@@ -21,7 +21,7 @@ void clear(int *p, int *q) {
         deduce(separate(memory(p[0..2]), memory(*q)));
     }
     have p[2] == at(statement(0).entry, p[2]) by {
-        preserve(memory(p[0..2]), statement(0));
+        close();
     }
 }
 ```

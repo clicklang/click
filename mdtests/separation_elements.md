@@ -21,7 +21,7 @@ void keep(uint8* bytes, uint64 i, uint64 k) {
         deduce(separate(memory(*(bytes + i)), memory(*(bytes + k))));
     }
     have bytes[k] == at(statement(0).entry, bytes[k]) by {
-        preserve(memory(*(bytes + k)), statement(0));
+        close();
     }
     step_until(function.exit);
     close();

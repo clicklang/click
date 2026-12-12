@@ -48,11 +48,11 @@ int32 restore_twice(bool early, int32& value) {
     ) by close();
     have separate(memory(first.p), call(4).footprint) by close();
     have first.p == at(before_second, first.p) by {
-        preserve(memory(first.p), call(4));
+        close();
     }
     have separate(memory((first as (int32 *))[2..3]), call(4).footprint) by close();
     have first.saved == at(before_second, first.saved) by {
-        preserve(memory((first as (int32 *))[2..3]), call(4));
+        close();
     }
     step_until(call(5).entry);
     have first.p == &value by close();

@@ -68,7 +68,7 @@ void mark_at(int32 *v, int32 *m, int32 n) {
                     have separate(statement(0).footprint, memory(v[k])) by {
                         deduce(at(statement(0).entry, separate(memory(v[m[0]]), memory(v[k]))));
                     }
-                    preserve(memory(v[k]), statement(0));
+                    close();
                 }
             }
         }

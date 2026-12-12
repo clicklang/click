@@ -494,7 +494,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 return Err(driver_proof
                     .step_error("arithmetic search must expand into ordinary proof steps"));
             }
-            ProofStep::Preserve(separation) => Some(driver_proof.apply_preserve(separation)),
 
             ProofStep::Intro => Some(driver_proof.apply_intro(None)),
             ProofStep::IntroAs(name) => Some(driver_proof.apply_intro(Some(name.into()))),

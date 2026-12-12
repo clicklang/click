@@ -29,11 +29,8 @@ fn preserve_checks_byte_reads_without_search() {
     let expanded =
         expand_c_claim_source(&source, &sources, "keep", ContractProofClaim::Grouped).unwrap();
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
-    assert!(
-        expanded.contains("preserve(memory(q[0..1]), statement(0));"),
-        "{expanded}"
-    );
-    // The new argument order still accepts evidence written in either order.
+    assert!(expanded.contains("memory(q[0..1])"), "{expanded}");
+    // Either orientation of the separation supplies the same evidence.
     let reversed = source.replace(
         "separate(statement(0).footprint, memory(*q))",
         "separate(memory(*q), statement(0).footprint)",
@@ -47,16 +44,12 @@ fn preserve_checks_byte_reads_without_search() {
         .replace(
             "have separate(statement(0).footprint, memory(*q))",
             "have at(saved, separate(statement(0).footprint, memory(*q)))",
-        )
-        .replace(
-            "preserve(memory(*q), statement(0))",
-            "preserve(((at(saved, (memory(*q))))), statement(0))",
         );
     without_implicit_solve(|| verify_c_sources(&historical, &sources)).unwrap();
     let expanded_historical =
         expand_c_claim_source(&historical, &sources, "keep", ContractProofClaim::Grouped).unwrap();
     assert!(
-        expanded_historical.contains("preserve(at(saved, memory(q[0..1])), statement(0));"),
+        expanded_historical.contains("close();"),
         "{expanded_historical}"
     );
     without_implicit_solve(|| verify_c_sources(&expanded_historical, &sources)).unwrap();
@@ -92,20 +85,10 @@ fn preserve_checks_pointer_read() {
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
     let scalar_source = source.replace("source->data", "source->len");
     without_implicit_solve(|| verify_c_sources(&scalar_source, &sources)).unwrap();
-    for (from, to) in [
-        (
-            "preserve(memory(source->data), statement(0))",
-            "preserve(memory(target->pos), statement(0))",
-        ),
-        (
-            "preserve(memory(source->data), statement(0))",
-            "preserve(memory(source->data), statement(1))",
-        ),
-        (
-            "at(statement(0).entry, source->data)",
-            "at(statement(1).entry, source->data)",
-        ),
-    ] {
+    for (from, to) in [(
+        "at(statement(0).entry, source->data)",
+        "at(statement(1).entry, source->data)",
+    )] {
         let invalid = source.replace(from, to);
         assert_ne!(invalid, source);
         assert!(verify_c_sources(&invalid, &sources).is_err(), "{invalid}");
@@ -151,14 +134,14 @@ fn preserve_checks_signed_and_unsigned_64_bit_reads() {
                 let after = statement(0).exit;
                 have *kept == at(before, *kept) by {{
                     have separate(statement(0).footprint, memory(*kept)) by {{ deduce(at(before, separate(memory(dest[0..1]), memory(kept[0..1])))); }}
-                    preserve(memory(*kept), statement(0));
+                    close();
                 }}
                 step() by {{ close(); }}
                 let final = statement(1).exit;
                 have *kept == at(before, *kept) by {{
                     have *kept == at(after, *kept) by {{
                         have separate(statement(1).footprint, memory(*kept)) by {{ deduce(at(before, separate(memory(dest[0..1]), memory(kept[0..1])))); }}
-                        preserve(memory(*kept), statement(1));
+                        close();
                     }}
                     rewrite(*kept, at(after, *kept));
                     close();
@@ -392,7 +375,7 @@ fn preserve_refuses_other_or_modified_resource() {
         .replace("m.value", "n.value");
     let error = without_implicit_solve(|| verify_c_sources(&wrong_instance, &sources)).unwrap_err();
     assert!(
-        error.report().contains("selected field"),
+        error.report().contains("n.value") || error.report().contains("available semantic fact"),
         "{}",
         error.report()
     );
@@ -527,7 +510,7 @@ fn preserve_step_carries_a_fact_with_ordinary_rewriting() {
     without_implicit_solve(|| verify_c_sources(&source, &sources)).unwrap();
     let expanded =
         expand_c_claim_source(&source, &sources, "keep", ContractProofClaim::Grouped).unwrap();
-    assert!(expanded.contains("preserve("), "{expanded}");
+    assert!(expanded.contains(".footprint"), "{expanded}");
     assert!(!expanded.contains("transport("), "{expanded}");
     assert!(!expanded.contains("transport_certificate"), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
@@ -719,10 +702,10 @@ fn multiple_write_resource_transport_expands_to_ordinary_equalities() {
         .collect::<Vec<_>>();
     let inferred = source.replace(
         r#"    have at(statement(0).exit, m.value) == at(statement(0).entry, m.value) by {
-        preserve(m, statement(0));
+        close();
     }
     have m.value == at(statement(1).entry, m.value) by {
-        preserve(m, statement(1));
+        close();
     }
     have m.value == at(statement(0).entry, m.value) by { close(); }"#,
         r#"    have m.value == at(statement(0).entry, m.value) by {
@@ -1874,7 +1857,7 @@ fn returned_have_transport_expansion_replays_without_search() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
-fn returned_byte_across_a_separated_write_expands_to_preserve() {
+fn returned_byte_across_a_separated_write_replays_with_close() {
     let (source, sources) = mdtest_sources("mdtests/a_separation_from_a_64_bit_range.md");
     let sources = sources
         .iter()
@@ -1883,10 +1866,7 @@ fn returned_byte_across_a_separated_write_expands_to_preserve() {
     let claim = "owns value[0..1];";
     let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
-    assert!(
-        expanded.contains("preserve(memory(bytes[index])"),
-        "{expanded}"
-    );
+    assert!(expanded.contains("memory(bytes[index])"), "{expanded}");
     assert!(!expanded.contains("transport("), "{expanded}");
     check_audit_claim(
         &crate::surface::claim_labels::claim_after_expansion(
@@ -2325,4 +2305,23 @@ fn a_region_that_makes_no_transition_is_named_by_its_exit() {
         separations.iter().all(|fields| fields[0] == "same"),
         "{separations:#?}"
     );
+}
+
+#[test]
+fn interior_read_expands_to_a_replayable_cell_restriction() {
+    let (source, files) =
+        mdtest_sources("mdtests/preserve_reads_a_cell_with_symbolic_range_bounds.md");
+    let files = files
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let expanded = expand_c_claim_source(&source, &files, "clear", ContractProofClaim::Grouped)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(
+        expanded.contains("separation::separate_restrict("),
+        "{expanded}"
+    );
+    assert!(!expanded.contains("preserve("), "{expanded}");
+    without_implicit_solve(|| verify_c_sources(&expanded, &files))
+        .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
 }

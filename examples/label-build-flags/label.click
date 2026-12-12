@@ -56,7 +56,7 @@ uint64 label_copy(char* dst, const char* src) {
                         deduce(separate(memory((dst as (uint8 *))[n]), memory((dst as (uint8 *))[k])));
                     }
                     have (dst as (uint8 *))[k] == at(copied, (dst as (uint8 *))[k]) by {
-                        preserve(memory((dst as (uint8 *))[k]), statement(2));
+                        close();
                     }
                     instantiate(at(copied, (0u64..n).all(|j| {
                         (dst as (uint8 *))[0u64 + j] == old((src as (uint8 *))[0u64 + j])
@@ -77,17 +77,17 @@ uint64 label_copy(char* dst, const char* src) {
                         deduce(separate(memory(n), memory((src as (uint8 *))[k])));
                     }
                     have at(region(0).exit, exact((src as (uint8 *))[k])) == old(exact((src as (uint8 *))[k])) by {
-                        preserve(memory((src as (uint8 *))[k]), region(0));
+                        close();
                     }
                     have separate(region(3).footprint, memory((src as (uint8 *))[k])) by {
                         deduce(separate(memory(n), memory((src as (uint8 *))[k])));
                     }
                     have at(region(3).exit, exact((src as (uint8 *))[k])) == at(region(3).entry, exact((src as (uint8 *))[k])) by {
-                        preserve(memory((src as (uint8 *))[k]), region(3));
+                        close();
                     }
                     have at(region(3).entry, exact((src as (uint8 *))[k])) == at(region(0).exit, exact((src as (uint8 *))[k])) by { close(); }
                     have at(copied, exact((src as (uint8 *))[k])) == at(region(3).exit, exact((src as (uint8 *))[k])) by {
-                        preserve(memory((src as (uint8 *))[k]), statement(1));
+                        close();
                     }
                     apply(separation::contains_refl(memory((dst as (uint8 *))[n])));
                     apply(separation::separate_restrict(
@@ -98,7 +98,7 @@ uint64 label_copy(char* dst, const char* src) {
                         deduce(separate(memory((dst as (uint8 *))[n]), memory((src as (uint8 *))[k])));
                     }
                     have (src as (uint8 *))[k] == at(copied, exact((src as (uint8 *))[k])) by {
-                        preserve(memory((src as (uint8 *))[k]), statement(2));
+                        close();
                     }
                     rewrite((src as (uint8 *))[k], at(copied, exact((src as (uint8 *))[k])));
                     rewrite(at(copied, exact((src as (uint8 *))[k])), at(region(3).exit, exact((src as (uint8 *))[k])));

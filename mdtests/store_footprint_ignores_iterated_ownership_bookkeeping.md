@@ -31,7 +31,7 @@ void claim(int32 *data, int32 *occupied, int32 **kept) {
         deduce(separate(memory(occupied[0]), memory(kept[0])));
     }
     have kept[0] == at(statement(0).entry, kept[0]) by {
-        preserve(memory(kept[0]), statement(0));
+        close();
     }
     fold(available(data, occupied));
     step();

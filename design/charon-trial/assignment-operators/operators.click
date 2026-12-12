@@ -145,19 +145,19 @@ impl AddAssign<&U32X4> for U32X4 {
         have separate(statement(0).region(13).footprint, memory(other.0[0..4]));
         have separate(statement(0).region(13).footprint, memory(other.0[0..1]));
         have other.0[0] == at(statement(0).region(13).entry, other.0[0]) by {
-            preserve(memory(other.0[0..1]), statement(0).region(13));
+            close();
         }
         have separate(statement(0).region(13).footprint, memory(other.0[1..2]));
         have other.0[1] == at(statement(0).region(13).entry, other.0[1]) by {
-            preserve(memory(other.0[1..2]), statement(0).region(13));
+            close();
         }
         have separate(statement(0).region(13).footprint, memory(other.0[2..3]));
         have other.0[2] == at(statement(0).region(13).entry, other.0[2]) by {
-            preserve(memory(other.0[2..3]), statement(0).region(13));
+            close();
         }
         have separate(statement(0).region(13).footprint, memory(other.0[3..4]));
         have other.0[3] == at(statement(0).region(13).entry, other.0[3]) by {
-            preserve(memory(other.0[3..4]), statement(0).region(13));
+            close();
         }
         step_until(statement(1).region(8).entry);
         have statement(1).region(3).result == old(self.0[1]);
@@ -176,19 +176,19 @@ impl AddAssign<&U32X4> for U32X4 {
         have separate(statement(1).region(13).footprint, memory(other.0[0..4]));
         have separate(statement(1).region(13).footprint, memory(other.0[0..1]));
         have other.0[0] == at(statement(1).region(13).entry, other.0[0]) by {
-            preserve(memory(other.0[0..1]), statement(1).region(13));
+            close();
         }
         have separate(statement(1).region(13).footprint, memory(other.0[1..2]));
         have other.0[1] == at(statement(1).region(13).entry, other.0[1]) by {
-            preserve(memory(other.0[1..2]), statement(1).region(13));
+            close();
         }
         have separate(statement(1).region(13).footprint, memory(other.0[2..3]));
         have other.0[2] == at(statement(1).region(13).entry, other.0[2]) by {
-            preserve(memory(other.0[2..3]), statement(1).region(13));
+            close();
         }
         have separate(statement(1).region(13).footprint, memory(other.0[3..4]));
         have other.0[3] == at(statement(1).region(13).entry, other.0[3]) by {
-            preserve(memory(other.0[3..4]), statement(1).region(13));
+            close();
         }
         step_until(statement(2).region(8).entry);
         have statement(2).region(3).result == old(self.0[2]);
@@ -207,19 +207,19 @@ impl AddAssign<&U32X4> for U32X4 {
         have separate(statement(2).region(13).footprint, memory(other.0[0..4]));
         have separate(statement(2).region(13).footprint, memory(other.0[0..1]));
         have other.0[0] == at(statement(2).region(13).entry, other.0[0]) by {
-            preserve(memory(other.0[0..1]), statement(2).region(13));
+            close();
         }
         have separate(statement(2).region(13).footprint, memory(other.0[1..2]));
         have other.0[1] == at(statement(2).region(13).entry, other.0[1]) by {
-            preserve(memory(other.0[1..2]), statement(2).region(13));
+            close();
         }
         have separate(statement(2).region(13).footprint, memory(other.0[2..3]));
         have other.0[2] == at(statement(2).region(13).entry, other.0[2]) by {
-            preserve(memory(other.0[2..3]), statement(2).region(13));
+            close();
         }
         have separate(statement(2).region(13).footprint, memory(other.0[3..4]));
         have other.0[3] == at(statement(2).region(13).entry, other.0[3]) by {
-            preserve(memory(other.0[3..4]), statement(2).region(13));
+            close();
         }
         step_until(statement(3).region(8).entry);
         have statement(3).region(3).result == old(self.0[3]);
@@ -238,19 +238,19 @@ impl AddAssign<&U32X4> for U32X4 {
         have separate(statement(3).region(13).footprint, memory(other.0[0..4]));
         have separate(statement(3).region(13).footprint, memory(other.0[0..1]));
         have other.0[0] == at(statement(3).region(13).entry, other.0[0]) by {
-            preserve(memory(other.0[0..1]), statement(3).region(13));
+            close();
         }
         have separate(statement(3).region(13).footprint, memory(other.0[1..2]));
         have other.0[1] == at(statement(3).region(13).entry, other.0[1]) by {
-            preserve(memory(other.0[1..2]), statement(3).region(13));
+            close();
         }
         have separate(statement(3).region(13).footprint, memory(other.0[2..3]));
         have other.0[2] == at(statement(3).region(13).entry, other.0[2]) by {
-            preserve(memory(other.0[2..3]), statement(3).region(13));
+            close();
         }
         have separate(statement(3).region(13).footprint, memory(other.0[3..4]));
         have other.0[3] == at(statement(3).region(13).entry, other.0[3]) by {
-            preserve(memory(other.0[3..4]), statement(3).region(13));
+            close();
         }
         step_until(function.exit);
         have to_integer(self.0[0]) == to_integer(old(self.0[0]) + old(other.0[0]));

@@ -40,7 +40,7 @@ int32 read_right(int32 value, int32* external) {
         deduce(separate(memory(pair.left), memory(pair.right)));
     }
     have pair.right == at(statement(2).entry, pair.right) by {
-        preserve(memory(pair.right), statement(2));
+        close();
     }
     fold(cell(external));
     fold(wrapped(external));

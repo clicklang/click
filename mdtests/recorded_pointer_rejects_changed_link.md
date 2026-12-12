@@ -47,7 +47,7 @@ void call(struct node* p, struct node* q, int32* anchor) {
     have p->left == 0;
     have separate(statement(1).footprint, at(stored, memory(p->right))) by close();
     have p->right == at(stored, p->right) by {
-        preserve(at(stored, memory(p->right)), statement(1));
+        close();
     }
     have at(stored, p->right) == 0 by { deduce(old(q->left) == 0); }
     have p->right == 0 by { close(); }
@@ -67,7 +67,7 @@ void call(struct node* p, struct node* q, int32* anchor) {
     apply(separation::separate_restrict(at(before, c) * memory(p->tag) * memory(q->tag),
         memory(p->left), call(retarget, 0).footprint, memory(p->left)));
     have p->left == at(before, p->left) by {
-        preserve(memory(p->left), call(retarget, 0));
+        close();
     }
     have p->left == 0;
     have separate(at(before, c) * memory(p->tag) * memory(q->tag), memory(p->right)) by close();
@@ -75,7 +75,7 @@ void call(struct node* p, struct node* q, int32* anchor) {
     apply(separation::separate_restrict(at(before, c) * memory(p->tag) * memory(q->tag),
         memory(p->right), call(retarget, 0).footprint, memory(p->right)));
     have p->right == at(before, p->right) by {
-        preserve(memory(p->right), call(retarget, 0));
+        close();
     }
     have p->right == 0 by {
         deduce(p->right == at(before, p->right), at(before, p->right) == 0);

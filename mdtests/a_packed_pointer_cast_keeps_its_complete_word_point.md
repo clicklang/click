@@ -21,7 +21,7 @@ void probe(unsigned long *node, unsigned long *child, uint64 *out) {
         deduce(separate(memory(out[0]), memory(*node)));
     }
     have load<uint64 *>(node) == at(statement(0).entry, load<uint64 *>(node)) by {
-        preserve(memory(*node), statement(0));
+        close();
     }
     have ((load<uint64>(node) & ~1u64) as (uint64 *)) == child by { close(); }
     step();

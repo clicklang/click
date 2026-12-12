@@ -33,7 +33,7 @@ void caller(struct node* child, int32* slot) {
     apply(separation::contains_refl(memory(*slot)));
     apply(separation::separate_restrict(at(statement(0).entry, b), memory(*slot), statement(0).footprint, memory(*slot)));
     have *slot == at(statement(0).entry, *slot) by {
-        preserve(memory(*slot), statement(0));
+        close();
     }
 }
 ```

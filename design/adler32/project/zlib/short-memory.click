@@ -147,7 +147,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step();
    have separate(statement(6).statement(0).statement(0).assignment(adler, 0).footprint, memory(at(before_decrement, buf)[0u64..at(before_decrement, len)])) by close();
    have viewable(memory(at(before_decrement, buf)[0u64..at(before_decrement, len)])) by {
-    preserve(memory(at(before_decrement, buf)[0u64..at(before_decrement, len)]), statement(6).statement(0).statement(0).assignment(adler, 0));
+    close();
    }
    have adler == at(before_add, adler + at(before_decrement, buf)[0] as uint32 as uint64) by close();
    have to_integer(adler) == at(before_add, to_integer(adler + at(before_decrement, buf)[0] as uint32 as uint64)) by deduce(adler == at(before_add, adler + at(before_decrement, buf)[0] as uint32 as uint64));
@@ -181,7 +181,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    step_until(loop.back_edge);
    have separate(statement(6).statement(0).statement(1).footprint, memory(at(before_decrement, buf)[0u64..at(before_decrement, len)])) by close();
    have viewable(memory(at(before_decrement, buf)[0u64..at(before_decrement, len)])) by {
-    preserve(memory(at(before_decrement, buf)[0u64..at(before_decrement, len)]), statement(6).statement(0).statement(1));
+    close();
    }
    have to_integer(sum2) == at(before_sum, to_integer(sum2)) + to_integer(adler) by close();
    have 0 <= to_integer(sum2);

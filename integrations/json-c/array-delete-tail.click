@@ -87,7 +87,7 @@ int32 array_list_del_idx(struct array_list *arr, uint64 idx, uint64 count) {
             apply(separation::separate_restrict(memory(arr->length), memory(arr->array[0u64..arr->length]), memory(arr->length), memory(arr->array[observed])));
             have separate(loop(0).footprint, memory(arr->array[observed])) by { close(); }
             have at(loop(0).exit, arr->array[observed]) == at(loop(0).entry, arr->array[observed]) by {
-                preserve(memory(arr->array[observed]), loop(0));
+                close();
             }
             close();
         }

@@ -53,7 +53,6 @@ impl SourceContext {
                     | ProofTactic::CheckTerminationCallbacks
                     | ProofTactic::CloseByFact
                     | ProofTactic::ArithmeticUsing(_)
-                    | ProofTactic::Preserve(_)
                     | ProofTactic::Intro
                     | ProofTactic::IntroAs(_)
                     | ProofTactic::IntroBinder(_)
@@ -103,7 +102,6 @@ impl SourceContext {
                     | ProofTactic::CloseByFact
                     | ProofTactic::Enumerate
                     | ProofTactic::ArithmeticUsing(_)
-                    | ProofTactic::Preserve(_)
                     | ProofTactic::Rewrite(_)
             ),
         }
@@ -161,7 +159,6 @@ impl SourceContext {
             ProofTactic::CloseByFact
             | ProofTactic::ArithmeticUsing(_)
             | ProofTactic::Rewrite(_)
-            | ProofTactic::Preserve(_)
             | ProofTactic::Witness(_)
             | ProofTactic::Intro
             | ProofTactic::IntroAs(_)

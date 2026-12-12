@@ -112,10 +112,10 @@ struct tree_node* rotate_left(struct tree_node* root) {
                         deduce(separate(memory(root->left), memory(result->left)));
                     }
                     have at(statement(4).exit, root->left) == at(statement(4).entry, root->left) by {
-                        preserve(memory(root->left), statement(4));
+                        close();
                     }
                     have at(statement(5).exit, root->left) == at(statement(5).entry, root->left) by {
-                        preserve(memory(root->left), statement(5));
+                        close();
                     }
                     have root->left == old(root->left) by {
                         rewrite(at(statement(5).exit, root->left), at(statement(5).entry, root->left));
@@ -128,7 +128,7 @@ struct tree_node* rotate_left(struct tree_node* root) {
                         deduce(separate(memory(root->right), memory(result->left)));
                     }
                     have at(statement(5).exit, root->right) == at(statement(5).entry, root->right) by {
-                        preserve(memory(root->right), statement(5));
+                        close();
                     }
                     have root->right == old(root->right->left) by {
                         rewrite(at(statement(5).exit, root->right), at(statement(5).entry, root->right));
@@ -144,10 +144,10 @@ struct tree_node* rotate_left(struct tree_node* root) {
                         deduce(separate(memory((&root->value)[0..1]), memory(result->left)));
                     }
                     have at(statement(4).exit, root->value) == at(statement(4).entry, root->value) by {
-                        preserve(memory((&root->value)[0..1]), statement(4));
+                        close();
                     }
                     have at(statement(5).exit, root->value) == at(statement(5).entry, root->value) by {
-                        preserve(memory((&root->value)[0..1]), statement(5));
+                        close();
                     }
                     have root->value == old(root->value) by {
                         rewrite(at(statement(5).exit, root->value), at(statement(5).entry, root->value));
@@ -163,14 +163,14 @@ struct tree_node* rotate_left(struct tree_node* root) {
                         deduce(separate(memory(result->right), memory(root->right)));
                     }
                     have at(statement(4).exit, pivot->right) == at(statement(4).entry, pivot->right) by {
-                        preserve(memory(result->right), statement(4));
+                        close();
                     }
                     have separate(memory(result->right), memory(result->left)) by { close(); }
                     have separate(statement(5).footprint, memory(result->right)) by {
                         deduce(separate(memory(result->right), memory(result->left)));
                     }
                     have at(statement(5).exit, pivot->right) == at(statement(5).entry, pivot->right) by {
-                        preserve(memory(result->right), statement(5));
+                        close();
                     }
                     have result->right == old(root->right->right) by {
                         rewrite(at(statement(5).exit, pivot->right), at(statement(5).entry, pivot->right));
@@ -186,10 +186,10 @@ struct tree_node* rotate_left(struct tree_node* root) {
                         deduce(separate(memory((&result->value)[0..1]), memory(result->left)));
                     }
                     have at(statement(4).exit, pivot->value) == at(statement(4).entry, pivot->value) by {
-                        preserve(memory((&result->value)[0..1]), statement(4));
+                        close();
                     }
                     have at(statement(5).exit, pivot->value) == at(statement(5).entry, pivot->value) by {
-                        preserve(memory((&result->value)[0..1]), statement(5));
+                        close();
                     }
                     have result->value == old(root->right->value) by {
                         rewrite(at(statement(5).exit, pivot->value), at(statement(5).entry, pivot->value));

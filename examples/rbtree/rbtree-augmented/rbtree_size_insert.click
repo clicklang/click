@@ -81,7 +81,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
             step(); step();
             have separate(loop(0).statement(0).statement(0).footprint, memory(root->rb_node)) by close();
             have root->rb_node == at(loop(0).statement(0).statement(0).entry, root->rb_node) by {
-                preserve(memory(root->rb_node), loop(0).statement(0).statement(0));
+                close();
             }
             have root->rb_node == node by close();
             have node->__rb_parent_color == 1 by close();

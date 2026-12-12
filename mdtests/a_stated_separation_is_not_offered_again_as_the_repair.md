@@ -5,7 +5,7 @@ This is `mutex_use_mixed`'s program, which fails while the modeled
 `*out` is not carried across it. `run` already requires
 `separate(memory(out[0..1]), memory(holder->mu))`, so the report does not ask
 for it again: it says the separation is stated, that the history check does
-not read stated facts, and names `preserve` as the way to carry the read. When
+not read stated facts, and names `close()` as the way to carry the read. When
 the destroy step records its bound, this program verifies and this test
 changes with `mutex_use_mixed`.
 
@@ -64,5 +64,5 @@ int32 run(struct holder *holder, int32 *out, int32 *value) {
 ```
 
 ```expect
-fail: `separate(memory(out[0..1]), memory(holder->mu))` is already stated, and this check does not read stated facts; prove the read unchanged across the step with `preserve(memory(out[0..1]), ...)`.
+fail: `separate(memory(out[0..1]), memory(holder->mu))` is already stated, and this check does not read stated facts; prove the read unchanged across the step with `close()` after proving footprint separation.
 ```

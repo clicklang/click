@@ -72,19 +72,19 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     have separate(memory(output[0..1]), memory(input_buffer->content)) by { close(); }
     have separate(statement(8).footprint, memory(input_buffer->content)) by { close(); }
     have input_buffer->content == at(statement(8).entry, input_buffer->content) by {
-        preserve(memory(input_buffer->content), statement(8));
+        close();
     }
     step();
     have separate(memory((item as (int32 *))[6..7]), memory(input_buffer->content)) by { close(); }
     have separate(statement(9).footprint, memory(input_buffer->content)) by { close(); }
     have input_buffer->content == at(statement(9).entry, input_buffer->content) by {
-        preserve(memory(input_buffer->content), statement(9));
+        close();
     }
     step();
     have separate(memory((item as (uint8 *))[32..40]), memory(input_buffer->content)) by { close(); }
     have separate(statement(10).footprint, memory(input_buffer->content)) by { close(); }
     have input_buffer->content == at(statement(10).entry, input_buffer->content) by {
-        preserve(memory(input_buffer->content), statement(10));
+        close();
     }
     have same_allocation(program::input_end, input_buffer->content) by { close(); }
     have address(program::input_end) == ((address(old(input_buffer->content)) + (old(input_buffer->offset) + 1u64) * 1u64) as uint64) by { close(); }

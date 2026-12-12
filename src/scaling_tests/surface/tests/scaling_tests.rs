@@ -6813,7 +6813,7 @@ fn step_preserving_first_ordered_cell(
     have separate(statement({statement}).footprint, memory({array}[{first}])) by
         deduce(separate(memory({array}[{first}]), memory({array}[{written}])));
     have {array}[{first}] == at(before_{index}, {array}[{first}]) by {{
-        preserve(memory({array}[{first}]), statement({statement}));
+        close();
     }}
     have {array}[{first}] == {first_value} by {{
         rewrite({array}[{first}], at(before_{index}, {array}[{first}]));
@@ -9089,12 +9089,7 @@ fn explicit_frame_refusal_scales_with_unrelated_facts() {
             )
         });
         let error = result.expect_err("a missing frame is still refused");
-        assert!(
-            error
-                .message()
-                .contains("preserve separation is not exactly available"),
-            "{size}: {error:?}"
-        );
+        assert!(error.message().contains("close()"), "{size}: {error:?}");
         samples.push(sample);
     }
     assert_near_linear_scaling_with_increment_bound(
@@ -9528,7 +9523,7 @@ with(callbacks0(cb)) {
         deduce(separate(memory(cb->invoke), memory(p->value)));
     }
     have cb->invoke == at(before, cb->invoke) by {
-        preserve(memory(cb->invoke), statement(0));
+        close();
     }
     step_until(function.exit);
 }
@@ -11218,7 +11213,7 @@ fn explicit_claim_closers_have_near_linear_finishing_work() {
 fn written_preservation_links(stores: usize, read: &str) -> String {
     (0..stores)
         .map(|i| format!(
-            "have at(statement({i}).exit, {read}) == at(statement({i}).entry, {read}) by {{ preserve(memory({read}), statement({i})); }}\n"
+            "have at(statement({i}).exit, {read}) == at(statement({i}).entry, {read}) by {{ close(); }}\n"
         ))
         .collect()
 }
@@ -11262,7 +11257,7 @@ fn multi_statement_transport_replay_scales_with_explicit_links() {
             &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
         )
         .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), size);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11318,7 +11313,7 @@ fn inequality_transport_replay_scales_with_explicit_links() {
             &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
         )
         .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), size);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11374,7 +11369,7 @@ fn known_value_transport_replay_scales_with_explicit_links() {
             &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
         )
         .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), size);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11430,7 +11425,7 @@ fn state_comparison_transport_replay_scales_with_explicit_links() {
             &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
         )
         .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), size);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11508,7 +11503,7 @@ fn two_read_transport_replay_cost(indexed: bool) {
             &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
         )
         .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), 2 * size);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), 2 * size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11570,7 +11565,7 @@ fn conjunction_transport_replay_scales_with_explicit_links() {
             &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
         )
         .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), 2 * size);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), 2 * size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11663,7 +11658,7 @@ fn nested_conjunction_transport_scaling(balanced: bool) {
         let expanded = expanded.unwrap();
         planning.push(work);
         assert_eq!(expanded.matches("have *q0 == 0 and").count(), 1);
-        assert_eq!(expanded.matches("preserve(").count(), size);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11735,7 +11730,7 @@ fn conjunction_projection_transport_scales_with_written_source() {
         });
         let expanded = expanded.unwrap();
         expansion.push(work);
-        assert_eq!(expanded.matches("preserve(").count(), 1);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), 1);
         assert!(!expanded.contains("all {"));
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -11816,7 +11811,7 @@ fn conjunction_selection_transport_scales_with_sources_targets_and_premises() {
         });
         let expanded = expanded.unwrap();
         expansion.push(work);
-        assert_eq!(expanded.matches("preserve(").count(), size / 2);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), size / 2);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11877,7 +11872,7 @@ fn implication_transport_replay_scales_with_explicit_links() {
             &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
         )
         .unwrap();
-        assert_eq!(expanded.matches("preserve(").count(), 2 * size);
+        assert_eq!(expanded.matches(".footprint, memory(").count(), 2 * size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
         let (verified, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11980,7 +11975,7 @@ fn compound_implication_transport_scales_with_reads_and_logical_depth() {
             });
             let expanded = expanded.unwrap();
             expansion.push(work);
-            assert_eq!(expanded.matches("preserve(").count(), read_count);
+            assert_eq!(expanded.matches(".footprint, memory(").count(), read_count);
             assert!(!expanded.contains("rewrite("));
             assert!(!expanded.contains("transport("));
             assert!(!expanded.contains("transport_certificate"));
@@ -12540,7 +12535,7 @@ int32 probe() {{
         close();
     }}
     have at(after, g[0]) == at(before, g[0]) by {{
-        preserve(memory(g[0]), statement({calls}));
+        close();
     }}
     step();
     step();

@@ -34,14 +34,14 @@ void rb_link_node(struct rb_node* node, struct rb_node* parent, struct rb_node**
         deduce(separate(memory(rb_link[0]), memory(node->rb_left)));
     }
     have node->rb_left == at(statement(2).entry, node->rb_left) by {
-        preserve(memory(node->rb_left), statement(2));
+        close();
     }
     have separate(memory(rb_link[0]), memory(node->rb_right)) by { close(); }
     have separate(statement(2).footprint, memory(node->rb_right)) by {
         deduce(separate(memory(rb_link[0]), memory(node->rb_right)));
     }
     have node->rb_right == at(statement(2).entry, node->rb_right) by {
-        preserve(memory(node->rb_right), statement(2));
+        close();
     }
     step();
     unfold(linked_parent(node, parent));

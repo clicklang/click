@@ -47,7 +47,7 @@ void mark(uint64 *values, int32 *visited, int32 n, int32 cur, uint64 stamp) {
                     deduce(separate(memory(visited[cur]), memory(values[k])));
                 }
                 have values[k] == at(statement(0).entry, values[k]) by {
-                    preserve(memory(values[k]), statement(0));
+                    close();
                 }
                 instantiate(at(statement(0).entry, forall (j: int32) { 0 <= j and j < n implies values[j] == stamp }), k);
                 rewrite(values[k], at(statement(0).entry, values[k]));

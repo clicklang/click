@@ -38,7 +38,7 @@ void zap(int32 *v, int32 n) {
         intro() {
             intro() {
                 have separate(statement(2).footprint, memory(v[k])) by { close(); }
-                preserve(memory(v[k]), statement(2));
+                close();
             }
         }
     }

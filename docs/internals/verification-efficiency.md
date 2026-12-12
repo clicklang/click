@@ -725,7 +725,7 @@ Terms have one canonical identity and state changes are explicit:
   write set contains through one alias and a constant displacement is decided
   before any separation search runs.
 - **Explicit proof steps remain the completeness escape hatch.** `rewrite`
-  uses a proved equality and `preserve` uses checked frame evidence. Both
+  uses a proved equality and `close()` uses checked frame evidence. Both
   steps apply outside canonical comparison.
 
 ## Indexed contradiction and premise search
@@ -1020,7 +1020,7 @@ callers move to point-named reads.
 - Complete-pointer equality and provenance comparison ask the touch index for
   each endpoint's version of the cell and use no proof-context facts. A write
   to either pointer half gives a new version, and an undecided comparison
-  refuses equality. An explicit `preserve(...)` of the complete pointer read
+  refuses equality. An explicit `close()` of the complete pointer read
   supplies a fact-based crossing. Controls in
   `src/scaling_tests/kernel/tests/memory_scaling_tests.rs`:
   `cold_pointer_frame_refusals_do_not_scan_history` and
@@ -1036,7 +1036,7 @@ callers move to point-named reads.
   alias reasoning. `read_identity` is not initialization or lifetime
   authority.
 
-The explicit route across a separated transition is `preserve(...)` of the
+The explicit route across a separated transition is `close()` of the
 complete observation. A numeric word equality does not connect pointer
 provenance. Resource descriptors support `A * B` and `separation::emp`, with
 containment and separation laws in `library/separation.click`. A preserving

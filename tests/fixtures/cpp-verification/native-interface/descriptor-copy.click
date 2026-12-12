@@ -22,7 +22,7 @@ int32 probe(struct View& input) {
     step();
     have separate(region(5).footprint, memory(input.data[0])) by close();
     have input.data[0] == at(region(5).entry, input.data[0]) by {
-        preserve(memory(input.data[0]), region(5));
+        close();
     }
     have input.data[0] == 9 by {
         rewrite(input.data[0], at(region(5).entry, input.data[0]));

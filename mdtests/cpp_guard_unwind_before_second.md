@@ -101,11 +101,11 @@ int32 guarded_before_second(
             ) by { close(); }
             have separate(memory(first.pointer), call(4).footprint) by { close(); }
             have first.pointer == at(call(4).entry, first.pointer) by {
-                preserve(memory(first.pointer), call(4));
+                close();
             }
             have separate(memory((first as (int32 *))[2..3]), call(4).footprint) by { close(); }
             have first.saved == at(call(4).entry, first.saved) by {
-                preserve(memory((first as (int32 *))[2..3]), call(4));
+                close();
             }
             step_until(function.exit);
             have first_cell == old(first_cell);

@@ -56,7 +56,7 @@ parse_buffer *buffer_skip_whitespace(parse_buffer * const buffer) {
                         have separate(memory((&buffer->offset)[0..1]), memory((buffer->content + k)[0..1])) by { close(); }
                         have separate(statement(2).statement(0).footprint, memory((buffer->content + k)[0..1])) by { close(); }
                         have buffer->content[k] == at(statement(2).statement(0).entry, buffer->content[k]) by {
-                            preserve(memory((buffer->content + k)[0..1]), statement(2).statement(0));
+                            close();
                         }
                         close();
                     } else {
@@ -97,7 +97,7 @@ parse_buffer *buffer_skip_whitespace(parse_buffer * const buffer) {
                     have separate(memory((&buffer->offset)[0..1]), memory((buffer->content + k)[0..1])) by { close(); }
                     have separate(statement(3).statement(0).footprint, memory((buffer->content + k)[0..1])) by { close(); }
                     have at(statement(3).statement(0).exit, buffer->content[k]) == at(statement(3).statement(0).entry, buffer->content[k]) by {
-                        preserve(memory((buffer->content + k)[0..1]), statement(3).statement(0));
+                        close();
                     }
                     have buffer->content[k] == at(statement(3).statement(0).exit, buffer->content[k]) by { close(); }
                     close();

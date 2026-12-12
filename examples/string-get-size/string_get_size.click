@@ -1044,11 +1044,11 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                         close();
                     }
                     have (tmp as (uint8*))[0u64] == at(statement(22).statement(1).entry, (tmp as (uint8*))[0u64]) by {
-                        preserve(memory((tmp as (uint8*))[0u64]), statement(22).statement(1));
+                        close();
                     }
                     have (tmp as (uint8*))[0u64] != 0u8 by { close(); }
                     have defined((tmp as (uint8*))[0u64]) by {
-                        preserve(memory((tmp as (uint8*))[0u64]), statement(22).statement(1));
+                        close();
                     }
                     have ((j + 1) as int32) != 1 by { rewrite(j, 1); close(); }
                     have separate(memory((tmp as (uint8*))[j + 1]), memory((tmp as (uint8*))[1u64])) by {
@@ -1058,11 +1058,11 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                         close();
                     }
                     have (tmp as (uint8*))[1u64] == at(statement(22).statement(1).entry, (tmp as (uint8*))[1u64]) by {
-                        preserve(memory((tmp as (uint8*))[1u64]), statement(22).statement(1));
+                        close();
                     }
                     have (tmp as (uint8*))[1u64] != 0u8 by { close(); }
                     have defined((tmp as (uint8*))[1u64]) by {
-                        preserve(memory((tmp as (uint8*))[1u64]), statement(22).statement(1));
+                        close();
                     }
                     have &(tmp as (uint8*))[j + 1] == &(tmp as (uint8*))[2u64] by { rewrite(j, 1); close(); }
                     have defined((tmp as (uint8*))[2u64]) by {
@@ -1111,11 +1111,11 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                         close();
                     }
                     have (tmp as (uint8*))[0u64] == at(fmt, (tmp as (uint8*))[0u64]) by {
-                        preserve(memory((tmp as (uint8*))[0u64]), statement(22).statement(1));
+                        close();
                     }
                     have (tmp as (uint8*))[0u64] != 0u8 by { close(); }
                     have defined((tmp as (uint8*))[0u64]) by {
-                        preserve(memory((tmp as (uint8*))[0u64]), statement(22).statement(1));
+                        close();
                     }
                     have ((j + 1) as int32) != 1 by { rewrite(j, 2); close(); }
                     have separate(memory((tmp as (uint8*))[j + 1]), memory((tmp as (uint8*))[1u64])) by {
@@ -1125,11 +1125,11 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                         close();
                     }
                     have (tmp as (uint8*))[1u64] == at(fmt, (tmp as (uint8*))[1u64]) by {
-                        preserve(memory((tmp as (uint8*))[1u64]), statement(22).statement(1));
+                        close();
                     }
                     have (tmp as (uint8*))[1u64] != 0u8 by { close(); }
                     have defined((tmp as (uint8*))[1u64]) by {
-                        preserve(memory((tmp as (uint8*))[1u64]), statement(22).statement(1));
+                        close();
                     }
                     have ((j + 1) as int32) != 2 by { rewrite(j, 2); close(); }
                     have separate(memory((tmp as (uint8*))[j + 1]), memory((tmp as (uint8*))[2u64])) by {
@@ -1139,11 +1139,11 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                         close();
                     }
                     have (tmp as (uint8*))[2u64] == at(fmt, (tmp as (uint8*))[2u64]) by {
-                        preserve(memory((tmp as (uint8*))[2u64]), statement(22).statement(1));
+                        close();
                     }
                     have (tmp as (uint8*))[2u64] != 0u8 by { close(); }
                     have defined((tmp as (uint8*))[2u64]) by {
-                        preserve(memory((tmp as (uint8*))[2u64]), statement(22).statement(1));
+                        close();
                     }
                     have &(tmp as (uint8*))[j + 1] == &(tmp as (uint8*))[3u64] by { rewrite(j, 2); close(); }
                     have defined((tmp as (uint8*))[3u64]) by {

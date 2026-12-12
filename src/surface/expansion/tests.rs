@@ -120,7 +120,7 @@ void check_span(uint8 *p, uint64 len) {
                     have at(statement(0).statement(0).entry, viewable(memory(at(start, p)[0u64..at(start, len)]))) by close();
                     have separate(statement(0).statement(0).footprint, memory(at(start, p)[0u64..at(start, len)])) by close();
                     have viewable(memory(at(start, p)[0u64..at(start, len)])) by {
-                        preserve(memory(at(start, p)[0u64..at(start, len)]), statement(0).statement(0));
+                        close();
                     }
                     have contains(memory(at(start, p)[0u64..at(start, len)]), memory(at(start, p)[0u64..16u64 + len])) by {
                         rewrite(to_integer(16u64 + len), to_integer(at(start, len)));

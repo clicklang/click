@@ -104,31 +104,31 @@ void clear_run(struct region* region) {
                 deduce(at(opened, separate(memory(region->arena), memory(arena->occupied[i]))));
             }
             have region->arena == at(opened, region->arena) by {
-                preserve(memory(region->arena), loop(0).statement(0));
+                close();
             }
             have separate(loop(0).statement(0).footprint, memory(region->start)) by {
                 deduce(at(opened, separate(memory(region->start), memory(arena->occupied[i]))));
             }
             have region->start == at(opened, region->start) by {
-                preserve(memory(region->start), loop(0).statement(0));
+                close();
             }
             have separate(loop(0).statement(0).footprint, memory(region->end)) by {
                 deduce(at(opened, separate(memory(region->end), memory(arena->occupied[i]))));
             }
             have region->end == at(opened, region->end) by {
-                preserve(memory(region->end), loop(0).statement(0));
+                close();
             }
             have separate(loop(0).statement(0).footprint, memory(arena->occupied)) by {
                 deduce(at(opened, separate(memory(arena->occupied), memory(arena->occupied[i]))));
             }
             have arena->occupied == at(opened, arena->occupied) by {
-                preserve(memory(arena->occupied), loop(0).statement(0));
+                close();
             }
             have separate(loop(0).statement(0).footprint, memory(arena->capacity)) by {
                 deduce(at(opened, separate(memory(arena->capacity), memory(arena->occupied[i]))));
             }
             have arena->capacity == at(loop(0).statement(0).entry, arena->capacity) by {
-                preserve(memory(arena->capacity), loop(0).statement(0));
+                close();
             }
         }
     }

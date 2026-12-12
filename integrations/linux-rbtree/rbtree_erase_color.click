@@ -1646,14 +1646,14 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         close();
                                                     }
                                                     have id->rb_left == at(red_flip, id->rb_left) by {
-                                                        preserve(memory(id->rb_left), statement(1).statement(1).statement(14).statement(1).statement(1).statement(0));
+                                                        close();
                                                     }
                                                     have id->rb_left == sid by { rewrite(id->rb_left, at(red_flip, id->rb_left)); close(); }
                                                     have separate(statement(1).statement(1).statement(14).statement(1).statement(1).statement(0).footprint, memory(id->rb_right)) by {
                                                         close();
                                                     }
                                                     have id->rb_right == at(red_flip, id->rb_right) by {
-                                                        preserve(memory(id->rb_right), statement(1).statement(1).statement(14).statement(1).statement(1).statement(0));
+                                                        close();
                                                     }
                                                     have id->rb_right == node by { rewrite(id->rb_right, at(red_flip, id->rb_right)); close(); }
                                                     // State the C word addition first, then its exact value.
@@ -2533,13 +2533,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 close();
                                             }
                                             have tmp1->rb_left == at(statement(1).statement(1).statement(12).statement(3).entry, tmp1->rb_left) by {
-                                                preserve(memory(tmp1->rb_left), statement(1).statement(1).statement(12).statement(3));
+                                                close();
                                             }
                                             have separate(statement(1).statement(1).statement(12).statement(3).footprint, memory(tmp1->rb_right)) by {
                                                 close();
                                             }
                                             have tmp1->rb_right == at(statement(1).statement(1).statement(12).statement(3).entry, tmp1->rb_right) by {
-                                                preserve(memory(tmp1->rb_right), statement(1).statement(1).statement(12).statement(3));
+                                                close();
                                             }
                                             have tmp1 == zid by { close(); }
                                             have tmp1->__rb_parent_color == (address(parent) | 1) by deduce(tmp1->__rb_parent_color == (address(parent) | 1));
@@ -2586,7 +2586,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             apply(separation::contains_refl(memory(tmp1->rb_left)));
                                             apply(separation::separate_restrict((at(red_rotation, u) * memory(parent->__rb_parent_color)) * memory(at(iteration, id->rb_left as (uint64 *))[0]), memory(tmp1->rb_left), statement(1).statement(1).statement(12).statement(4).footprint, memory(tmp1->rb_left)));
                                             have tmp1->rb_left == at(red_rotation, tmp1->rb_left) by {
-                                                preserve(memory(tmp1->rb_left), statement(1).statement(1).statement(12).statement(4));
+                                                close();
                                             }
                                             have contains((at(red_rotation, u) * memory(parent->__rb_parent_color)) * memory(at(iteration, id->rb_left as (uint64 *))[0]), statement(1).statement(1).statement(12).statement(4).footprint) by close();
                                             apply(separation::separate_star(at(red_rotation, u), memory(parent->__rb_parent_color), memory(tmp1->rb_right)));
@@ -2594,7 +2594,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             apply(separation::contains_refl(memory(tmp1->rb_right)));
                                             apply(separation::separate_restrict((at(red_rotation, u) * memory(parent->__rb_parent_color)) * memory(at(iteration, id->rb_left as (uint64 *))[0]), memory(tmp1->rb_right), statement(1).statement(1).statement(12).statement(4).footprint, memory(tmp1->rb_right)));
                                             have tmp1->rb_right == at(red_rotation, tmp1->rb_right) by {
-                                                preserve(memory(tmp1->rb_right), statement(1).statement(1).statement(12).statement(4));
+                                                close();
                                             }
                                             step(); // The callback preserves all tree resources.
                                             have tmp1->rb_left == at(statement(1).statement(1).statement(12).statement(5).entry, tmp1->rb_left) by close();
@@ -2626,13 +2626,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 close();
                                             }
                                             have tmp1->rb_left == at(statement(1).statement(1).statement(12).statement(6).entry, tmp1->rb_left) by {
-                                                preserve(memory(tmp1->rb_left), statement(1).statement(1).statement(12).statement(6));
+                                                close();
                                             }
                                             have separate(statement(1).statement(1).statement(12).statement(6).footprint, memory(tmp1->rb_right)) by {
                                                 close();
                                             }
                                             have tmp1->rb_right == at(statement(1).statement(1).statement(12).statement(6).entry, tmp1->rb_right) by {
-                                                preserve(memory(tmp1->rb_right), statement(1).statement(1).statement(12).statement(6));
+                                                close();
                                             }
                                             have sibling == zid by { close(); }
                                             let red_deficit_tag = fold(rb_context_tag(parent, sid), { color: Color::Red });
@@ -2644,13 +2644,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 close();
                                             }
                                             have sibling->rb_left == at(statement(1).statement(1).statement(13).entry, sibling->rb_left) by {
-                                                preserve(memory(sibling->rb_left), statement(1).statement(1).statement(13));
+                                                close();
                                             }
                                             have separate(statement(1).statement(1).statement(13).footprint, memory(sibling->rb_right)) by {
                                                 close();
                                             }
                                             have sibling->rb_right == at(statement(1).statement(1).statement(13).entry, sibling->rb_right) by {
-                                                preserve(memory(sibling->rb_right), statement(1).statement(1).statement(13));
+                                                close();
                                             }
                                             if rb_root_black(zlm) == 1 {
                                                 if rb_root_black(zrm) == 1 {
@@ -2693,13 +2693,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         close();
                                                     }
                                                     have sibling->rb_left == at(statement(1).statement(1).statement(14).statement(0).entry, sibling->rb_left) by {
-                                                        preserve(memory(sibling->rb_left), statement(1).statement(1).statement(14).statement(0));
+                                                        close();
                                                     }
                                                     have separate(statement(1).statement(1).statement(14).statement(0).footprint, memory(sibling->rb_right)) by {
                                                         close();
                                                     }
                                                     have sibling->rb_right == at(statement(1).statement(1).statement(14).statement(0).entry, sibling->rb_right) by {
-                                                        preserve(memory(sibling->rb_right), statement(1).statement(1).statement(14).statement(0));
+                                                        close();
                                                     }
                                                     match zr.model ensuring {
                                                         owns ls: rb_at(tmp2);
@@ -2736,13 +2736,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         close();
                                                     }
                                                     have sibling->rb_left == at(statement(1).statement(1).statement(14).statement(1).statement(0).entry, sibling->rb_left) by {
-                                                        preserve(memory(sibling->rb_left), statement(1).statement(1).statement(14).statement(1).statement(0));
+                                                        close();
                                                     }
                                                     have separate(statement(1).statement(1).statement(14).statement(1).statement(0).footprint, memory(sibling->rb_right)) by {
                                                         close();
                                                     }
                                                     have sibling->rb_right == at(statement(1).statement(1).statement(14).statement(1).statement(0).entry, sibling->rb_right) by {
-                                                        preserve(memory(sibling->rb_right), statement(1).statement(1).statement(14).statement(1).statement(0));
+                                                        close();
                                                     }
                                                     have zid->__rb_parent_color == address(id) by { rewrite(id, parent); close(); }
                                                     have (zid->__rb_parent_color & 1) == 0 by { rewrite(zid->__rb_parent_color, address(id)); deduce(aligned(id, 8)); }
@@ -2763,14 +2763,14 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         close();
                                                     }
                                                     have parent->rb_left == at(red_flip, parent->rb_left) by {
-                                                        preserve(memory(parent->rb_left), statement(1).statement(1).statement(14).statement(1).statement(1).statement(0));
+                                                        close();
                                                     }
                                                     have parent->rb_left == zid by { rewrite(parent->rb_left, at(red_flip, parent->rb_left)); close(); }
                                                     have separate(statement(1).statement(1).statement(14).statement(1).statement(1).statement(0).footprint, memory(parent->rb_right)) by {
                                                         close();
                                                     }
                                                     have parent->rb_right == at(red_flip, parent->rb_right) by {
-                                                        preserve(memory(parent->rb_right), statement(1).statement(1).statement(14).statement(1).statement(1).statement(0));
+                                                        close();
                                                     }
                                                     have parent->rb_right == node by { rewrite(parent->rb_right, at(red_flip, parent->rb_right)); close(); }
                                                     // State the C word addition first, then its exact value.
@@ -2847,13 +2847,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         close();
                                                     }
                                                     have sibling->rb_left == at(statement(1).statement(1).statement(14).statement(0).entry, sibling->rb_left) by {
-                                                        preserve(memory(sibling->rb_left), statement(1).statement(1).statement(14).statement(0));
+                                                        close();
                                                     }
                                                     have separate(statement(1).statement(1).statement(14).statement(0).footprint, memory(sibling->rb_right)) by {
                                                         close();
                                                     }
                                                     have sibling->rb_right == at(statement(1).statement(1).statement(14).statement(0).entry, sibling->rb_right) by {
-                                                        preserve(memory(sibling->rb_right), statement(1).statement(1).statement(14).statement(0));
+                                                        close();
                                                     }
                                                     match zr.model {
                                                         RbTree::Empty => {
@@ -3564,14 +3564,14 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         close();
                                                     }
                                                     have id->rb_right == at(red_flip, id->rb_right) by {
-                                                        preserve(memory(id->rb_right), statement(1).statement(1).statement(2).statement(1).statement(1).statement(0));
+                                                        close();
                                                     }
                                                     have id->rb_right == sid by { rewrite(id->rb_right, at(red_flip, id->rb_right)); close(); }
                                                     have separate(statement(1).statement(1).statement(2).statement(1).statement(1).statement(0).footprint, memory(id->rb_left)) by {
                                                         close();
                                                     }
                                                     have id->rb_left == at(red_flip, id->rb_left) by {
-                                                        preserve(memory(id->rb_left), statement(1).statement(1).statement(2).statement(1).statement(1).statement(0));
+                                                        close();
                                                     }
                                                     have id->rb_left == node by { rewrite(id->rb_left, at(red_flip, id->rb_left)); close(); }
                                                     // State the C word addition first, then its exact value.
@@ -4433,13 +4433,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 close();
                                             }
                                             have tmp1->rb_right == at(statement(1).statement(1).statement(0).statement(3).entry, tmp1->rb_right) by {
-                                                preserve(memory(tmp1->rb_right), statement(1).statement(1).statement(0).statement(3));
+                                                close();
                                             }
                                             have separate(statement(1).statement(1).statement(0).statement(3).footprint, memory(tmp1->rb_left)) by {
                                                 close();
                                             }
                                             have tmp1->rb_left == at(statement(1).statement(1).statement(0).statement(3).entry, tmp1->rb_left) by {
-                                                preserve(memory(tmp1->rb_left), statement(1).statement(1).statement(0).statement(3));
+                                                close();
                                             }
                                             have tmp1 == zid by { close(); }
                                             have tmp1->__rb_parent_color == (address(parent) | 1) by deduce(tmp1->__rb_parent_color == (address(parent) | 1));
@@ -4486,7 +4486,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             apply(separation::contains_refl(memory(tmp1->rb_right)));
                                             apply(separation::separate_restrict((at(red_rotation, u) * memory(parent->__rb_parent_color)) * memory(at(iteration, id->rb_right as (uint64 *))[0]), memory(tmp1->rb_right), statement(1).statement(1).statement(0).statement(4).footprint, memory(tmp1->rb_right)));
                                             have tmp1->rb_right == at(red_rotation, tmp1->rb_right) by {
-                                                preserve(memory(tmp1->rb_right), statement(1).statement(1).statement(0).statement(4));
+                                                close();
                                             }
                                             have contains((at(red_rotation, u) * memory(parent->__rb_parent_color)) * memory(at(iteration, id->rb_right as (uint64 *))[0]), statement(1).statement(1).statement(0).statement(4).footprint) by close();
                                             apply(separation::separate_star(at(red_rotation, u), memory(parent->__rb_parent_color), memory(tmp1->rb_left)));
@@ -4494,7 +4494,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             apply(separation::contains_refl(memory(tmp1->rb_left)));
                                             apply(separation::separate_restrict((at(red_rotation, u) * memory(parent->__rb_parent_color)) * memory(at(iteration, id->rb_right as (uint64 *))[0]), memory(tmp1->rb_left), statement(1).statement(1).statement(0).statement(4).footprint, memory(tmp1->rb_left)));
                                             have tmp1->rb_left == at(red_rotation, tmp1->rb_left) by {
-                                                preserve(memory(tmp1->rb_left), statement(1).statement(1).statement(0).statement(4));
+                                                close();
                                             }
                                             step(); // The callback preserves all tree resources.
                                             have tmp1->rb_right == at(statement(1).statement(1).statement(0).statement(5).entry, tmp1->rb_right) by close();
@@ -4526,13 +4526,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 close();
                                             }
                                             have tmp1->rb_right == at(statement(1).statement(1).statement(0).statement(6).entry, tmp1->rb_right) by {
-                                                preserve(memory(tmp1->rb_right), statement(1).statement(1).statement(0).statement(6));
+                                                close();
                                             }
                                             have separate(statement(1).statement(1).statement(0).statement(6).footprint, memory(tmp1->rb_left)) by {
                                                 close();
                                             }
                                             have tmp1->rb_left == at(statement(1).statement(1).statement(0).statement(6).entry, tmp1->rb_left) by {
-                                                preserve(memory(tmp1->rb_left), statement(1).statement(1).statement(0).statement(6));
+                                                close();
                                             }
                                             have sibling == zid by { close(); }
                                             let red_deficit_tag = fold(rb_context_tag(parent, sid), { color: Color::Red });
@@ -4544,13 +4544,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 close();
                                             }
                                             have sibling->rb_right == at(statement(1).statement(1).statement(1).entry, sibling->rb_right) by {
-                                                preserve(memory(sibling->rb_right), statement(1).statement(1).statement(1));
+                                                close();
                                             }
                                             have separate(statement(1).statement(1).statement(1).footprint, memory(sibling->rb_left)) by {
                                                 close();
                                             }
                                             have sibling->rb_left == at(statement(1).statement(1).statement(1).entry, sibling->rb_left) by {
-                                                preserve(memory(sibling->rb_left), statement(1).statement(1).statement(1));
+                                                close();
                                             }
                                             if rb_root_black(zrm) == 1 {
                                                 if rb_root_black(zlm) == 1 {
@@ -4592,13 +4592,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         close();
                                                     }
                                                     have sibling->rb_right == at(statement(1).statement(1).statement(2).statement(0).entry, sibling->rb_right) by {
-                                                        preserve(memory(sibling->rb_right), statement(1).statement(1).statement(2).statement(0));
+                                                        close();
                                                     }
                                                     have separate(statement(1).statement(1).statement(2).statement(0).footprint, memory(sibling->rb_left)) by {
                                                         close();
                                                     }
                                                     have sibling->rb_left == at(statement(1).statement(1).statement(2).statement(0).entry, sibling->rb_left) by {
-                                                        preserve(memory(sibling->rb_left), statement(1).statement(1).statement(2).statement(0));
+                                                        close();
                                                     }
                                                     match zl.model ensuring {
                                                         owns ls: rb_at(tmp2);
@@ -4635,13 +4635,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         close();
                                                     }
                                                     have sibling->rb_right == at(statement(1).statement(1).statement(2).statement(1).statement(0).entry, sibling->rb_right) by {
-                                                        preserve(memory(sibling->rb_right), statement(1).statement(1).statement(2).statement(1).statement(0));
+                                                        close();
                                                     }
                                                     have separate(statement(1).statement(1).statement(2).statement(1).statement(0).footprint, memory(sibling->rb_left)) by {
                                                         close();
                                                     }
                                                     have sibling->rb_left == at(statement(1).statement(1).statement(2).statement(1).statement(0).entry, sibling->rb_left) by {
-                                                        preserve(memory(sibling->rb_left), statement(1).statement(1).statement(2).statement(1).statement(0));
+                                                        close();
                                                     }
                                                     have zid->__rb_parent_color == address(id) by { rewrite(id, parent); close(); }
                                                     have (zid->__rb_parent_color & 1) == 0 by { rewrite(zid->__rb_parent_color, address(id)); deduce(aligned(id, 8)); }
@@ -4662,14 +4662,14 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         close();
                                                     }
                                                     have parent->rb_right == at(red_flip, parent->rb_right) by {
-                                                        preserve(memory(parent->rb_right), statement(1).statement(1).statement(2).statement(1).statement(1).statement(0));
+                                                        close();
                                                     }
                                                     have parent->rb_right == zid by { rewrite(parent->rb_right, at(red_flip, parent->rb_right)); close(); }
                                                     have separate(statement(1).statement(1).statement(2).statement(1).statement(1).statement(0).footprint, memory(parent->rb_left)) by {
                                                         close();
                                                     }
                                                     have parent->rb_left == at(red_flip, parent->rb_left) by {
-                                                        preserve(memory(parent->rb_left), statement(1).statement(1).statement(2).statement(1).statement(1).statement(0));
+                                                        close();
                                                     }
                                                     have parent->rb_left == node by { rewrite(parent->rb_left, at(red_flip, parent->rb_left)); close(); }
                                                     // State the C word addition first, then its exact value.
@@ -4746,13 +4746,13 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         close();
                                                     }
                                                     have sibling->rb_right == at(statement(1).statement(1).statement(2).statement(0).entry, sibling->rb_right) by {
-                                                        preserve(memory(sibling->rb_right), statement(1).statement(1).statement(2).statement(0));
+                                                        close();
                                                     }
                                                     have separate(statement(1).statement(1).statement(2).statement(0).footprint, memory(sibling->rb_left)) by {
                                                         close();
                                                     }
                                                     have sibling->rb_left == at(statement(1).statement(1).statement(2).statement(0).entry, sibling->rb_left) by {
-                                                        preserve(memory(sibling->rb_left), statement(1).statement(1).statement(2).statement(0));
+                                                        close();
                                                     }
                                                     match zl.model {
                                                         RbTree::Empty => {

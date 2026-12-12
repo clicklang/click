@@ -2,7 +2,7 @@
 
 The loop reads a symbolic `next[cur]` after writing the disjoint `visited`
 array. For each guarded index, explicit containment restricts the array
-separation to the read cell and the written cell. A `preserve` step carries
+separation to the read cell and the written cell. A `close()` step carries
 that read across the store's footprint. Instantiating the saved bounded-value
 invariant and rewriting with the preserved equality restores the invariant
 before the next iteration. An unrelated existential fact remains in scope.
@@ -81,7 +81,7 @@ void traverse(int32 *next, int32 *visited, int32 n, int32 from, int32 to) diverg
                                 deduce(separate(memory(visited[cur]), memory(next[k])));
                             }
                             have next[k] == at(iter, next[k]) by {
-                                preserve(memory(next[k]), loop(0).statement(1));
+                                close();
                             }
                             close();
                         }

@@ -69,10 +69,10 @@ void overwrite(struct node* p, struct node* q) {
         deduce();
     }
     have p->word == at(before_word_0, p->word) by {
-        preserve(memory(p->word), statement(0).region(0));
+        close();
     }
     have *((&p->word) as (int32 **)) == at(before_word_0, *((&p->word) as (int32 **))) by {
-        preserve(memory(p->word), statement(0).region(0));
+        close();
     }
     let before_word_1 = region(1).entry;
     step();
@@ -80,10 +80,10 @@ void overwrite(struct node* p, struct node* q) {
         deduce();
     }
     have p->word == at(before_word_1, p->word) by {
-        preserve(memory(p->word), statement(0).region(1));
+        close();
     }
     have *((&p->word) as (int32 **)) == at(before_word_1, *((&p->word) as (int32 **))) by {
-        preserve(memory(p->word), statement(0).region(1));
+        close();
     }
     let before_word_2 = region(2).entry;
     have separate(memory((&next->value)[0..1]), memory(p->word));
@@ -92,10 +92,10 @@ void overwrite(struct node* p, struct node* q) {
         close();
     }
     have p->word == at(before_word_2, p->word) by {
-        preserve(memory(p->word), statement(1));
+        close();
     }
     have *((&p->word) as (int32 **)) == at(before_word_2, *((&p->word) as (int32 **))) by {
-        preserve(memory(p->word), statement(1));
+        close();
     }
 
     have aligned(saved_next, 8) by close();
@@ -128,10 +128,10 @@ int32 caller(struct node* p, struct node* q) {
         deduce();
     }
     have p->word == at(before_word_0, p->word) by {
-        preserve(memory(p->word), statement(0).region(0));
+        close();
     }
     have *((&p->word) as (int32 **)) == at(before_word_0, *((&p->word) as (int32 **))) by {
-        preserve(memory(p->word), statement(0).region(0));
+        close();
     }
     let before_word_1 = region(1).entry;
     step();
@@ -139,10 +139,10 @@ int32 caller(struct node* p, struct node* q) {
         deduce();
     }
     have p->word == at(before_word_1, p->word) by {
-        preserve(memory(p->word), statement(0).region(1));
+        close();
     }
     have *((&p->word) as (int32 **)) == at(before_word_1, *((&p->word) as (int32 **))) by {
-        preserve(memory(p->word), statement(0).region(1));
+        close();
     }
     let before_word_2 = region(2).entry;
     have separate(memory((&next->value)[0..1]), memory(p->word));
@@ -151,10 +151,10 @@ int32 caller(struct node* p, struct node* q) {
         close();
     }
     have p->word == at(before_word_2, p->word) by {
-        preserve(memory(p->word), statement(1));
+        close();
     }
     have *((&p->word) as (int32 **)) == at(before_word_2, *((&p->word) as (int32 **))) by {
-        preserve(memory(p->word), statement(1));
+        close();
     }
 
     have next->value == 0 by close();

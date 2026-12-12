@@ -89,7 +89,7 @@ int32 copy3(int32 dst[3], int32 src[3]) {
                             deduce(separate(memory(dst[i]), memory(src[k])));
                         }
                         have src[k] == at(iteration, src[k]) by {
-                            preserve(memory(src[k]), statement(2).statement(0));
+                            close();
                         }
                         close();
                     }
@@ -110,11 +110,11 @@ int32 copy3(int32 dst[3], int32 src[3]) {
                                 deduce(at(iteration, separate(memory(dst[i]), memory(dst[k]))));
                             }
                             have at(statement(2).statement(0).exit, dst[k]) == at(iteration, dst[k]) by {
-                                preserve(memory(dst[k]), statement(2).statement(0));
+                                close();
                             }
                             have separate(statement(2).statement(1).footprint, memory(dst[k])) by { deduce(); }
                             have dst[k] == at(statement(2).statement(1).entry, dst[k]) by {
-                                preserve(memory(dst[k]), statement(2).statement(1));
+                                close();
                             }
                             close();
                         } else {

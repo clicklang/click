@@ -1833,7 +1833,7 @@ fn explicit_store_step_with_unfolded_resource_facts_verifies() {
                 );
             }
             have owner->data[owner->len] == at(before_write, owner->data[owner->len]) by {
-                preserve(memory(owner->data[owner->len]), statement(0));
+                close();
             }
             have owner->data[owner->len] == 0 by {
                 rewrite(owner->data[owner->len], at(before_write, owner->data[owner->len]));

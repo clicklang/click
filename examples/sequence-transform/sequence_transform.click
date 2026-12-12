@@ -15,13 +15,13 @@ void sequence_copy3(int32 destination[], int32 source[]) {
         deduce(separate(memory(destination[0]), memory(source[1])));
     }
     have at(statement(0).exit, source[1]) == at(statement(0).entry, source[1]) by {
-        preserve(memory(source[1]), statement(0));
+        close();
     }
     have separate(statement(0).footprint, memory(source[2])) by {
         deduce(separate(memory(destination[0]), memory(source[2])));
     }
     have at(statement(0).exit, source[2]) == at(statement(0).entry, source[2]) by {
-        preserve(memory(source[2]), statement(0));
+        close();
     }
     have separate(memory(destination[1]), memory(source[2])) by { close(); }
     step();
@@ -29,7 +29,7 @@ void sequence_copy3(int32 destination[], int32 source[]) {
         deduce(separate(memory(destination[1]), memory(source[2])));
     }
     have at(statement(1).exit, source[2]) == at(statement(1).entry, source[2]) by {
-        preserve(memory(source[2]), statement(1));
+        close();
     }
     step();
     step();
@@ -59,19 +59,19 @@ void sequence_concatenate2(
         deduce(separate(memory(destination[0]), memory(left[1])));
     }
     have at(statement(0).exit, left[1]) == at(statement(0).entry, left[1]) by {
-        preserve(memory(left[1]), statement(0));
+        close();
     }
     have separate(statement(0).footprint, memory(right[0])) by {
         deduce(separate(memory(destination[0]), memory(right[0])));
     }
     have at(statement(0).exit, right[0]) == at(statement(0).entry, right[0]) by {
-        preserve(memory(right[0]), statement(0));
+        close();
     }
     have separate(statement(0).footprint, memory(right[1])) by {
         deduce(separate(memory(destination[0]), memory(right[1])));
     }
     have at(statement(0).exit, right[1]) == at(statement(0).entry, right[1]) by {
-        preserve(memory(right[1]), statement(0));
+        close();
     }
     have separate(memory(destination[1]), memory(right[0])) by { close(); }
     have separate(memory(destination[1]), memory(right[1])) by { close(); }
@@ -80,13 +80,13 @@ void sequence_concatenate2(
         deduce(separate(memory(destination[1]), memory(right[0])));
     }
     have at(statement(1).exit, right[0]) == at(statement(1).entry, right[0]) by {
-        preserve(memory(right[0]), statement(1));
+        close();
     }
     have separate(statement(1).footprint, memory(right[1])) by {
         deduce(separate(memory(destination[1]), memory(right[1])));
     }
     have at(statement(1).exit, right[1]) == at(statement(1).entry, right[1]) by {
-        preserve(memory(right[1]), statement(1));
+        close();
     }
     have separate(memory(destination[2]), memory(right[1])) by { close(); }
     step();
@@ -94,7 +94,7 @@ void sequence_concatenate2(
         deduce(separate(memory(destination[2]), memory(right[1])));
     }
     have at(statement(2).exit, right[1]) == at(statement(2).entry, right[1]) by {
-        preserve(memory(right[1]), statement(2));
+        close();
     }
     step();
     step();

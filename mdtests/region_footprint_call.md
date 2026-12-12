@@ -27,7 +27,7 @@ void beside_call(int *p, int *q, int *r) {
         );
     }
     have *r == at(statement(0).entry, *r) by {
-        preserve(memory(*r), statement(0));
+        close();
     }
     step();
     close(); close(); close();

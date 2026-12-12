@@ -186,7 +186,7 @@ int32 vector_copy(
                                 deduce(separate(memory(dst[i]), memory(src[k])));
                             }
                             have at(loop(0).statement(0).exit, src[k]) == at(loop(0).statement(0).entry, src[k]) by {
-                                preserve(memory(src[k]), loop(0).statement(0));
+                                close();
                             }
                             close();
                         }
@@ -234,7 +234,7 @@ int32 vector_copy(
                                 deduce(at(region(3).entry, separate(memory(dst[k]), memory(dst[i]))));
                             }
                             have at(loop(0).statement(0).exit, dst[k]) == at(loop(0).statement(0).entry, dst[k]) by {
-                                preserve(memory(dst[k]), loop(0).statement(0));
+                                close();
                             }
                             close();
                         } else {
@@ -547,19 +547,19 @@ int32 vector_grow(struct vector* owner) {
                         deduce(separate(memory(owner->data), memory(new_data[k])));
                     }
                     have at(statement(11).exit, new_data[k]) == at(statement(11).entry, new_data[k]) by {
-                        preserve(memory(new_data[k]), statement(11));
+                        close();
                     }
                     have separate(statement(12).footprint, memory(new_data[k])) by {
                         deduce(separate(memory(owner->cap), memory(new_data[k])));
                     }
                     have at(statement(12).exit, new_data[k]) == at(statement(12).entry, new_data[k]) by {
-                        preserve(memory(new_data[k]), statement(12));
+                        close();
                     }
                     have separate(statement(13).footprint, memory(new_data[k])) by {
                         deduce(separate(memory(owner->data[k]), memory(old(owner->data)[0..old(owner->cap)])), owner->data == new_data);
                     }
                     have at(statement(13).exit, new_data[k]) == at(statement(13).entry, new_data[k]) by {
-                        preserve(memory(new_data[k]), statement(13));
+                        close();
                     }
                     have owner->data == new_data by { close(); }
                     have new_data[k] == at(statement(10).call(vector_copy, 0).exit, new_data[k]) by { close(); }
@@ -651,7 +651,7 @@ int32 vector_push(struct vector* owner, int32 value) {
                     deduce(separate(memory(old(owner->data)[old(owner->len)]), memory(old(owner->data)[k])));
                 }
                 have at(statement(4).exit, owner->data[k]) == at(statement(4).entry, owner->data[k]) by {
-                    preserve(memory(old(owner->data)[k]), statement(4));
+                    close();
                 }
                 have k < old(owner->cap) by {
                     apply(click::integer::int32_lt_of_lt_of_le(k, old(owner->len), old(owner->cap)));
@@ -667,7 +667,7 @@ int32 vector_push(struct vector* owner, int32 value) {
                     deduce(separate(memory(owner->len), memory(old(owner->data)[k])));
                 }
                 have at(statement(5).exit, owner->data[k]) == at(statement(5).entry, owner->data[k]) by {
-                    preserve(memory(old(owner->data)[k]), statement(5));
+                    close();
                 }
                 close();
             }

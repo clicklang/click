@@ -18,7 +18,7 @@ void inspect(int32** link) {
     have defined(*link) by close();
     step();
     have separate(region(2).footprint, memory(*link)) by close();
-    have defined(*link) by { preserve(memory(*link), region(2)); }
+    have defined(*link) by { close(); }
     close();
 }
 ```

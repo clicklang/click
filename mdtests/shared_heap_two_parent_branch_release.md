@@ -199,7 +199,7 @@ void parent_detach(struct parent* p) {
                 have separate(statement(2).footprint, memory(kid->refs)) by {
                     deduce(at(before_clear, separate(memory(kid->refs), memory(p->kid))));
                 }
-                have kid->refs == at(before_clear, kid->refs) by { preserve(memory(kid->refs), statement(2)); }
+                have kid->refs == at(before_clear, kid->refs) by { close(); }
                 have to_integer(old(p->kid)->refs) == to_integer(old(p->kid->refs)) - 1 by {
                     rewrite(old(p->kid), kid);
                     rewrite(kid->refs, at(before_clear, kid->refs));

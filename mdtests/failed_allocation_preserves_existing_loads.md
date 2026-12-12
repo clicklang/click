@@ -34,7 +34,7 @@ int32 failed_allocation_preserves_existing_loads(int32 data[], int32 length) {
             intro() {
                 have separate(statement(1).footprint, memory(data[k])) by { deduce(); }
                 have data[k] == at(statement(1).entry, data[k]) by {
-                    preserve(memory(data[k]), statement(1));
+                    close();
                 }
                 rewrite(data[k], at(statement(1).entry, data[k]));
                 close();
@@ -54,7 +54,7 @@ int32 failed_allocation_preserves_existing_loads(int32 data[], int32 length) {
                         deduce(separate(memory(fresh[0..length]), memory(data[0..length])), 0 <= k, k < length);
                     }
                     have data[k] == at(statement(3).entry, data[k]) by {
-                        preserve(memory(data[k]), statement(3));
+                        close();
                     }
                     instantiate(forall (k: int32) { 0 <= k and k < length implies at(statement(3).entry, data[k]) == old(data[k]) }, k);
                     rewrite(data[k], at(statement(3).entry, data[k]));

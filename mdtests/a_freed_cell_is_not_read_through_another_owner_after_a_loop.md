@@ -74,7 +74,7 @@ int32 f(struct holder* h, struct holder* g) {
                 deduce(separate(memory(h->ptr), memory(g->ptr)));
             }
             have h->ptr == at(before_second_store, h->ptr) by {
-                preserve(memory(h->ptr), loop(0).statement(2));
+                close();
             }
             fold(holder(h));
             have g->ptr == saved by close();

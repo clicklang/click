@@ -42,7 +42,7 @@ fn proof_step_supports_explicit_preservation() {
                 reveal(first_is_seven(p));
                 step();
                 have separate(statement(0).footprint, memory(p[0])) by { close(); }
-                have p[0] == old(p[0]) by { preserve(memory(p[0]), statement(0)); }
+                have p[0] == old(p[0]) by { close(); }
                 have p[0] == 7 by {
                     rewrite(p[0], old(p[0]));
                     close();
@@ -58,12 +58,12 @@ fn proof_step_supports_explicit_preservation() {
         "have separate(statement(0).footprint, memory(p[0])) by { close(); }",
         "",
     );
-    let error = verify_c_sources(&missing_separation, &[("transport.c", c_source)])
-        .expect_err("preserve requires its exact footprint separation");
+    let error = crate::surface::proof::without_implicit_solve(|| {
+        verify_c_sources(&missing_separation, &[("transport.c", c_source)])
+    })
+    .expect_err("checked replay requires footprint separation");
     assert!(
-        error
-            .message()
-            .contains("preserve separation is not exactly available"),
+        error.message().contains("available semantic fact"),
         "{}",
         error.message()
     );
@@ -96,7 +96,7 @@ fn explicit_preservation_can_use_a_derived_source() {
                     deduce(0 <= old(p[0]), old(p[0]) <= old(p[1]));
                 }
                 have separate(statement(0).footprint, memory(p[1])) by { close(); }
-                have p[1] == old(p[1]) by { preserve(memory(p[1]), statement(0)); }
+                have p[1] == old(p[1]) by { close(); }
                 have 0 <= p[1] by {
                     rewrite(p[1], old(p[1]));
                     close();
@@ -252,7 +252,7 @@ fn clone_field_stores_with_observed_source_resource_verify() {
                 deduce(separate(memory(target->pos), memory(source->pos)));
             }
             have source->pos == old(source->pos) by {
-                preserve(memory(source->pos), statement(0));
+                close();
             }
             let before_len = statement(1).entry;
             step();
@@ -260,7 +260,7 @@ fn clone_field_stores_with_observed_source_resource_verify() {
                 deduce(separate(memory(target->len), memory(source->pos)));
             }
             have source->pos == at(before_len, source->pos) by {
-                preserve(memory(source->pos), statement(1));
+                close();
             }
             let before_data = statement(2).entry;
             step();
@@ -268,7 +268,7 @@ fn clone_field_stores_with_observed_source_resource_verify() {
                 deduce(separate(memory(target->data), memory(source->pos)));
             }
             have source->pos == at(before_data, source->pos) by {
-                preserve(memory(source->pos), statement(2));
+                close();
             }
             step();
             close();
@@ -1396,7 +1396,7 @@ void change(struct node *g, struct node *source, struct node *t) {
         deduce(separate(memory(g->right), memory(p->tag)));
     }
     have g->right == at(before_tag, g->right) by {
-        preserve(memory(g->right), statement(2));
+        close();
     }
     have g->right == p by {
         rewrite(g->right, at(before_tag, g->right));

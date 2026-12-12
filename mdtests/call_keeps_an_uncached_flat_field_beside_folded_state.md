@@ -73,7 +73,7 @@ int32 keep(int32* flags, int32* data, int32 n, struct box* b) {
             statement(1).call(touch, 0).footprint, memory(b->v)));
     }
     have b->v == at(statement(1).entry, b->v) by {
-        preserve(memory(b->v), statement(1).call(touch, 0));
+        close();
     }
 }
 ```

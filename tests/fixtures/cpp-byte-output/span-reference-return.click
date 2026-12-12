@@ -23,13 +23,13 @@ std::span<std::byte> probe(const std::span<int>& span) {
         deduce(separate(memory(at(call(0).exit, call(0).result)[0..8]), memory(at(region(0).exit, region(0).result)[0..16])));
     }
     have std_span_data(result) == at(region(3).entry, load<uint8*>(call(0).result)) by {
-        preserve(memory(at(call(0).exit, call(0).result)[0..8]), region(3));
+        close();
     }
     have separate(region(3).footprint, memory(at(call(0).exit, call(0).result)[8..16])) by {
         deduce(separate(memory(at(call(0).exit, call(0).result)[8..16]), memory(at(region(0).exit, region(0).result)[0..16])));
     }
     have std_span_size(result) == at(region(3).entry, load<uint64>(byte_offset(call(0).result, 8))) by {
-        preserve(memory(at(call(0).exit, call(0).result)[8..16]), region(3));
+        close();
     }
     close();
 }

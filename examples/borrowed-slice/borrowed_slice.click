@@ -182,7 +182,7 @@ int32 borrowed_slice_buffer_pipeline(
         deduce(separate(memory(*owner), memory(data[start])));
     }
     have at(statement(5).call(0).exit, data[start]) == at(statement(5).call(0).entry, data[start]) by {
-        preserve(memory(data[start]), statement(5).call(0));
+        close();
     }
     fold(owned_borrowable_buffer(owner, data, length));
     step();

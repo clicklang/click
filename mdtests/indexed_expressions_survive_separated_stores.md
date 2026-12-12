@@ -4,7 +4,7 @@ The global store leaves `a[0]` unchanged, including in a bitwise expression
 or an upper bound. The symbolic store leaves `p[j]` unchanged in an `if`
 condition written with the indexed read on either side. The stated separation
 covers the containing range. Expansion restricts that separation to the
-indexed cell and uses `preserve` to justify the read across the store.
+indexed cell and uses `close()` to justify the read across the store.
 
 ```c filename=indexed_expressions_survive_separated_stores.c
 int32 g[4];
@@ -94,7 +94,7 @@ void keep_positive_flag(int32 p[], int32 i, int32 j, int32 n) {
             statement(0).footprint, memory(p[j])));
     }
     have p[j] == old(p[j]) by {
-        preserve(memory(p[j]), statement(0));
+        close();
     }
     have (if p[j] > 0 { 1 } else { 0 }) == 1 by close();
 }
@@ -172,7 +172,7 @@ void keep_reversed_condition(int32 p[], int32 i, int32 j, int32 n) {
             statement(0).footprint, memory(p[j])));
     }
     have p[j] == old(p[j]) by {
-        preserve(memory(p[j]), statement(0));
+        close();
     }
     have (if 0 < p[j] { 1 } else { 0 }) == 1 by close();
 }

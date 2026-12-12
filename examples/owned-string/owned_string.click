@@ -189,7 +189,7 @@ int32 owned_string_set(
         );
     }
     have owner->data[owner->len] == at(statement(0).entry, owner->data[owner->len]) by {
-        preserve(memory(owner->data[owner->len]), statement(0));
+        close();
     }
     have owner->data[owner->len] == 0 by {
         rewrite(owner->data[owner->len], at(statement(0).entry, owner->data[owner->len]));
@@ -233,7 +233,7 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
         deduce(separate(memory(owner->len), memory(owner->data[index])));
     }
     have owner->data[index] == at(statement(3).entry, owner->data[index]) by {
-        preserve(memory(owner->data[index]), statement(3));
+        close();
     }
     have owner->data[index] == value by { close(); }
     have 0 <= to_integer(index + 1);
@@ -247,7 +247,7 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
         deduce(separate(memory(owner->data[index + 1]), memory(owner->data[index])));
     }
     have owner->data[index] == at(statement(4).entry, owner->data[index]) by {
-        preserve(memory(owner->data[index]), statement(4));
+        close();
     }
     have owner->data[index] == value by { close(); }
     step();
@@ -277,7 +277,7 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
             }
             have at(statement(4).entry, separate(statement(4).footprint, memory(owner->data[0]))) by { close(); }
             have at(statement(4).exit, owner->data[0]) == at(statement(4).entry, owner->data[0]) by {
-                preserve(at(statement(4).entry, memory(owner->data[0])), statement(4));
+                close();
             }
             have separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len)])) by {
                 apply(click::separation::separate_elements(old(owner->data), 0, old(owner->len)));
@@ -286,14 +286,14 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
                 deduce(separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len)])));
             }
             have at(statement(2).exit, owner->data[0]) == at(statement(2).entry, owner->data[0]) by {
-                preserve(at(statement(2).entry, memory(owner->data[0])), statement(2));
+                close();
             }
             have at(statement(3).entry, separate(memory(owner->len), memory(owner->data[0]))) by close();
             have at(statement(3).entry, separate(statement(3).footprint, memory(owner->data[0]))) by {
                 deduce(at(statement(3).entry, separate(memory(owner->len), memory(owner->data[0]))));
             }
             have at(statement(3).exit, owner->data[0]) == at(statement(3).entry, owner->data[0]) by {
-                preserve(at(statement(3).entry, memory(owner->data[0])), statement(3));
+                close();
             }
             rewrite(at(statement(4).exit, owner->data[0]), at(statement(4).entry, owner->data[0]));
             rewrite(at(statement(3).exit, owner->data[0]), at(statement(3).entry, owner->data[0]));
@@ -370,14 +370,14 @@ int32 owned_string_pop(struct owned_string* owner) {
                 deduce(separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len) - 1])));
             }
             have at(statement(4).exit, owner->data[0]) == at(statement(4).entry, owner->data[0]) by {
-                preserve(at(statement(4).entry, memory(owner->data[0])), statement(4));
+                close();
             }
             have at(statement(5).entry, separate(memory(owner->len), memory(owner->data[0]))) by close();
             have at(statement(5).entry, separate(statement(5).footprint, memory(owner->data[0]))) by {
                 deduce(at(statement(5).entry, separate(memory(owner->len), memory(owner->data[0]))));
             }
             have at(statement(5).exit, owner->data[0]) == at(statement(5).entry, owner->data[0]) by {
-                preserve(at(statement(5).entry, memory(owner->data[0])), statement(5));
+                close();
             }
             rewrite(at(statement(5).exit, owner->data[0]), at(statement(5).entry, owner->data[0]));
             rewrite(at(statement(4).exit, owner->data[0]), at(statement(4).entry, owner->data[0]));

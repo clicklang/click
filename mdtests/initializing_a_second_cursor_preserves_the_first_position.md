@@ -106,7 +106,7 @@ int32 init_pair(
             statement(2).call(input_cursor_init, 0).footprint, memory(left->pos)));
     }
     have left->pos == at(statement(2).entry, left->pos) by {
-        preserve(memory(left->pos), statement(2).call(input_cursor_init, 0));
+        close();
     }
 }
 ```
