@@ -3869,7 +3869,7 @@ fn synthesize_surface_bool_unaudited(
             return Some(name.reference());
         }
         return raise_old_word(
-            None,
+            Some(MachineIntegerType::UInt8),
             &OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
                 crate::kernel::StoredConditionTerm::variable(*variable),
@@ -4959,7 +4959,17 @@ fn synthesize_surface_atomic_proposition(
         if let Some((widening, (narrow, unsigned))) = narrow_operand
             && std::ptr::eq(widening, term)
         {
-            let narrow = raise_old_word(None, narrow, parameter_binding, state, bound_variables)?;
+            let narrow = raise_old_word(
+                Some(if unsigned {
+                    MachineIntegerType::UInt32
+                } else {
+                    MachineIntegerType::Int32
+                }),
+                narrow,
+                parameter_binding,
+                state,
+                bound_variables,
+            )?;
             return if unsigned {
                 synthesize_uint32_operand(narrow)
             } else {
@@ -8859,7 +8869,13 @@ fn synthesize_unsigned_wide_operand(
         // where the read itself is spelled is it decoded at `uint64`.
         OldMachineTerm::MemoryLoad(_, pointer, _) => {
             let _unsigned = UnsignedWideReadScope::enter(pointer);
-            raise_old_word(None, term, parameter_binding, state, bound_variables)
+            raise_old_word(
+                Some(MachineIntegerType::UInt64),
+                term,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
         }
         OldMachineTerm::IntegerAddress(..) => {
             raise_old_word(None, term, parameter_binding, state, bound_variables)
@@ -11996,7 +12012,14 @@ fn raise_integer_address_pointer(
 /// the written-slot arm's remaining fallback cannot re-enter itself. The
 /// `omt-census` build counts each call at its call site
 /// (`scripts/omt-census.sh`): these callers still hold an old word.
-#[cfg_attr(feature = "omt-census", track_caller)]
+fn dbg_log(line: String) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/claude-0/s/418398925590/scratchpad/dbg.log") {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+#[track_caller]
 fn raise_old_word(
     format: Option<MachineIntegerType>,
     term: &OldMachineTerm,
@@ -12005,6 +12028,15 @@ fn raise_old_word(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     crate::omt_census::count_call("raise_old_word");
+    // A holding names the word first, as the retired old-word chain did.
+    if let Some(held) = synthesize_bitvector_holding(
+        MachineOperandView::Old(term),
+        parameter_binding,
+        state,
+        |cell_state| raise_old_word(format, term, parameter_binding, cell_state, bound_variables),
+    ) {
+        return held;
+    }
     let format = format
         .or_else(|| term.written_format_hint())
         .unwrap_or(MachineIntegerType::Int64);
@@ -12013,9 +12045,12 @@ fn raise_old_word(
         root.node(),
         crate::kernel::KernelTermNode::WrittenMachine(_)
     ) {
+        dbg_log(format!("DBG {} {} fmt={format:?} WRITTEN-REFUSED", std::thread::current().name().unwrap_or("?").rsplit("::").next().unwrap_or("?"), std::panic::Location::caller()));
         return None;
     }
-    raise_kernel_term(&root, parameter_binding, state, bound_variables)
+    let out = raise_kernel_term(&root, parameter_binding, state, bound_variables);
+    dbg_log(format!("DBG {} {} fmt={format:?} -> {:?}", std::thread::current().name().unwrap_or("?").rsplit("::").next().unwrap_or("?"), std::panic::Location::caller(), out.as_ref().map(crate::surface::diagnostics::describe_contract_expression)));
+    out
 }
 
 /// The holding that names a machine integer before its structure is
