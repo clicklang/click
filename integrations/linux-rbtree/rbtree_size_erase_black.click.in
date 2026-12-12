@@ -1,0 +1,91 @@
+// Remove either black leaf from a black three-node tree.
+verifying "inputs/lib/rbtree.c" as insert;
+verifying "rbtree/rbtree-augmented/rbtree_size_propagate.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_compute.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
+import "rbtree_size_erase_splice_leaf.click";
+import "rbtree_size_erase_bridge.click";
+
+function repair_leaf(pair: RepairPair) -> struct rb_node* {
+    match pair { RepairPair::Pair(top, leaf) => leaf, }
+}
+
+resource black_leaf_path(node: struct rb_node*, root: struct rb_root*) {
+    field model: RepairPair;
+    field side: int32;
+    field path: SizedPath;
+    match model {
+        RepairPair::Pair(top, leaf) => {
+            owns before: sized_path_at(node, 0, 1);
+            owns root->rb_node;
+            fact before.model == path;
+            fact side == 0 or side == 1;
+            fact root->rb_node == sized_path_root(path);
+            fact sized_context_parent(sized_path_context(path), 0) == top;
+            fact top != 0;
+        },
+    }
+}
+
+void insert::rb_erase_augmented(struct rb_node* node, struct rb_root* root,
+                                const struct rb_augment_callbacks* augment) {
+    consumes initial: black_leaf_path(node, root);
+    views leaf_callbacks(augment);
+    owns node->__rb_parent_color;
+    owns node->rb_left;
+    owns node->rb_right;
+    owns victim: size_metadata(node);
+    requires node != 0;
+    requires node->rb_left == 0;
+    requires node->rb_right == 0;
+    requires victim.value == 1;
+    requires (node->__rb_parent_color & 1) == 1;
+    requires ((node->__rb_parent_color & ~3) as (struct rb_node *)) == sized_context_parent(sized_path_context(initial.path), 0);
+    requires sized_shape(sized_plug(sized_path_context(initial.path), SizedTree::Empty)) == sized_shape(remaining_pair(repair_parent(initial.model), repair_leaf(initial.model), initial.side));
+    produces pair: repair_pair(root);
+    ensures victim.value == 1;
+    ensures pair.model == old(initial.model);
+    ensures pair.side == old(initial.side);
+    ensures pair.bit == 0;
+    ensures pair.total == 2;
+    ensures pair.single == 1;
+} by {
+    match initial.model {
+        RepairPair::Pair(top, leaf) => {
+            reveal(repair_parent(RepairPair::Pair(top, leaf)));
+            reveal(repair_leaf(RepairPair::Pair(top, leaf)));
+            apply(remaining_counts(top, leaf, old(initial.side)));
+            apply(sized_valid_value_matches_size(remaining_pair(top, leaf, old(initial.side))));
+            have sized_shape(sized_plug(sized_path_context(old(initial.path)), SizedTree::Empty)) ==
+                 sized_shape(remaining_pair(top, leaf, old(initial.side))) by close();
+            have rb_subtree_size(sized_shape(sized_plug(sized_path_context(old(initial.path)), SizedTree::Empty))) <= 2147483647 by {
+                rewrite(sized_shape(sized_plug(sized_path_context(old(initial.path)), SizedTree::Empty)),
+                        sized_shape(remaining_pair(top, leaf, old(initial.side))));
+                rewrite(rb_subtree_size(sized_shape(remaining_pair(top, leaf, old(initial.side)))),
+                        to_integer(sized_value(remaining_pair(top, leaf, old(initial.side)))));
+                rewrite(sized_value(remaining_pair(top, leaf, old(initial.side))), 2);
+                close();
+            }
+            step();
+            let { before: before } = unfold(initial);
+            with(leaf_callbacks(augment)) {
+                have separate(before, memory(*augment)) by close();
+                have separate(victim, memory(*augment)) by close();
+            }
+            let { whole: whole } = step(insert::__rb_erase_augmented, { before: before, victim: victim });
+            have (old(node->__rb_parent_color) & 1u64) != 0u64 by {
+                rewrite(old(node->__rb_parent_color) & 1u64, 1u64); close();
+            }
+            reveal(repair_start(old(node->__rb_parent_color), sized_context_parent(sized_path_context(old(initial.path)), 0)));
+            have repair_start(old(node->__rb_parent_color), sized_context_parent(sized_path_context(old(initial.path)), 0)) == top by close();
+            step();
+            have rebalance == top by close();
+            let { pair: pair } = prepare_repair(root, top, leaf, old(initial.side), { whole: whole });
+            reveal(repair_parent(RepairPair::Pair(top, leaf)));
+            step();
+            step(insert::__rb_erase_color, { pair: pair });
+            step_until(function.exit);
+            close();
+        },
+    }
+}

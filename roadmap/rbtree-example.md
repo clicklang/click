@@ -95,6 +95,10 @@ The [writable callback checks](../integrations/linux-rbtree/README.md#writable-s
 cover ten rotation cases, insertion stops and erasure of a black root with
 zero, one or two red leaves on the pinned bodies. Below the root they cover
 removing a red leaf or a black node with one red leaf at arbitrary depth.
+The internal splice also handles a black leaf and names the parent where
+repair starts. The public wrapper checks both orientations of erasing
+a black leaf from a three-node all-black tree, including propagation and
+the sibling color flip at the root.
 Arbitrary insertion color-flip chains can end at the root, at a black
 parent, or in a single or double rotation in either direction when the
 uncle and all transferred subtrees have nonempty black roots.
@@ -104,9 +108,9 @@ The general [rotation](../integrations/linux-rbtree/rbtree_insert.click) and
 contracts still establish structural results with non-writing callbacks.
 
 Cover the remaining empty and mixed subtree cases for rotations, including
-after flips. Extend writable erasure to non-root black leaves, general
-successor splices and color repair. Return the structural and metadata guarantees
-together from each general public contract.
+after flips. Extend writable erasure to general successor splices, deficit
+propagation beyond the parent and rotations during color repair. Return the
+structural and metadata guarantees together from each general public contract.
 
 The pinned bodies impose the following obligations on a subtree-size instance.
 
