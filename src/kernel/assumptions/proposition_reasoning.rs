@@ -3931,33 +3931,22 @@ impl PureFactContext {
             if let Some(right) = widen(target) {
                 return self.stored_condition_matches(fact, right.producer_view());
             }
-            let (Some((fact_op, [fact_left, fact_right])), Some((target_op, target_operands))) = (
-                fact.written_machine_predicate_operands(),
-                target.machine_predicate(),
-            ) else {
+            let (
+                Some((fact_op, [fact_left, fact_right])),
+                Some((target_op, [target_left, target_right])),
+            ) = (view.machine_predicate(), target.machine_predicate())
+            else {
                 return false;
             };
-            let target_operands =
-                target_operands.map(MachineOperandView::written_predicate_operand);
-            let [target_left, target_right] = target_operands.each_ref().map(|v| v.as_ref());
+            let same = |fact, target| self.bitvector_terms_equal_for_transport_views(fact, target);
             use CompareRelation::{Equal, GreaterEqual, GreaterThan, LessEqual, LessThan};
             return match (fact_op, target_op) {
                 (
                     Op::Compare(MachineIntegerType::Int32 | MachineIntegerType::UInt32, Equal),
                     Op::Compare(MachineIntegerType::Int32 | MachineIntegerType::UInt32, Equal),
                 ) => {
-                    fact_right == target_right
-                        && self.bitvector_terms_equal_for_transport(fact_left, target_left)
-                        || fact_right == target_left
-                            && self.bitvector_terms_equal_for_transport(fact_left, target_right)
-                        || fact_left == target_right
-                            && self.bitvector_terms_equal_for_transport(fact_right, target_left)
-                        || fact_left == target_left
-                            && self.bitvector_terms_equal_for_transport(fact_right, target_right)
-                        || self.bitvector_terms_equal_for_transport(fact_left, target_left)
-                            && self.bitvector_terms_equal_for_transport(fact_right, target_right)
-                        || self.bitvector_terms_equal_for_transport(fact_left, target_right)
-                            && self.bitvector_terms_equal_for_transport(fact_right, target_left)
+                    same(fact_left, target_left) && same(fact_right, target_right)
+                        || same(fact_left, target_right) && same(fact_right, target_left)
                 }
                 (
                     Op::Compare(format, fact_relation),
@@ -3976,7 +3965,19 @@ impl PureFactContext {
                     } else {
                         return false;
                     };
-                    self.comparison_sides_equal_for_transport(fact_left, fact_right, left, right)
+                    // Check a literal bound first: a mismatched bound makes
+                    // visiting the other, possibly large, side unnecessary.
+                    let literal_bound = fact_right.written_literal().is_some_and(|literal| {
+                        matches!(
+                            literal.written_bits().0,
+                            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                        )
+                    });
+                    if literal_bound {
+                        same(fact_right, right) && same(fact_left, left)
+                    } else {
+                        same(fact_left, left) && same(fact_right, right)
+                    }
                 }
                 _ => false,
             };
@@ -4049,32 +4050,6 @@ impl PureFactContext {
             && self.bitvector_terms_equal_for_transport(left_b, right_b)
             || self.bitvector_terms_equal_for_transport(left_a, right_b)
                 && self.bitvector_terms_equal_for_transport(left_b, right_a)
-    }
-
-    fn comparison_sides_equal_for_transport(
-        &self,
-        fact_left: &OldMachineTerm,
-        fact_right: &OldMachineTerm,
-        target_left: &OldMachineTerm,
-        target_right: &OldMachineTerm,
-    ) -> bool {
-        // Check a literal bound before registering a possibly large model
-        // getter on the other side. The equality judgments are unchanged;
-        // a mismatched bound makes visiting that payload unnecessary.
-        let (first_fact, first_target, second_fact, second_target) = if matches!(
-            fact_right.written_literal_bits(),
-            Some((
-                crate::kernel::MachineIntegerType::Int32
-                    | crate::kernel::MachineIntegerType::UInt32,
-                _
-            ))
-        ) {
-            (fact_right, target_right, fact_left, target_left)
-        } else {
-            (fact_left, target_left, fact_right, target_right)
-        };
-        self.bitvector_terms_equal_for_transport(first_fact, first_target)
-            && self.bitvector_terms_equal_for_transport(second_fact, second_target)
     }
 
     /// Broader expression reasoning, including conditionals, folds, and

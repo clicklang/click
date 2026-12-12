@@ -3112,6 +3112,66 @@ fn a_loop_state_is_one_entry_under_every_spelling() {
     assert!(!retained_states.contains_key(&exit(CodeRegionRef::Label("inner".to_string()))));
 }
 
+/// The following entry can disappear at a join while the preceding exit
+/// still names the same version point. Changing an older spelling in one
+/// arm must also withdraw it from the alternatives in that arm only.
+#[test]
+fn a_join_keeps_the_surviving_name_of_a_recorded_point() {
+    let state = ExecutionState::new();
+    let id = state.program_point_id().unwrap();
+    let point = |index, kind| {
+        ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind,
+        })
+    };
+    let exit = point(0, ProgramPointKind::Exit);
+    let entry = point(1, ProgramPointKind::Entry);
+    let mut base = RecordedStates::new();
+    base.insert(exit.clone(), state.clone());
+    base.insert(entry.clone(), state);
+    let mut left = base.clone();
+    left.remove(&entry);
+    let mut joined = left.common_descendant(&base, &base).unwrap();
+    assert_eq!(base.point_name(id), Some(&entry));
+    assert_eq!(joined.point_name(id), Some(&exit));
+    joined.remove(&exit);
+    assert!(joined.point_name(id).is_none());
+
+    let mut right = base.clone();
+    let replacement = ExecutionState::new();
+    let other = replacement.program_point_id().unwrap();
+    right.insert(exit.clone(), replacement);
+    right.remove(&entry);
+    assert!(right.point_name(id).is_none());
+    assert_eq!(right.point_name(other), Some(&exit));
+}
+
+#[test]
+fn dropping_a_point_name_uses_indexed_work() {
+    let name = |n| ProgramPointSelector::Mark(format!("alias_{n}"));
+    for size in [8, 64, 512] {
+        let mut points = RecordedStates::new();
+        let shared = ExecutionState::new();
+        let id = shared.program_point_id().unwrap();
+        for n in 0..size {
+            points.insert(name(n), shared.clone());
+            points.insert(
+                ProgramPointSelector::Mark(format!("other_{n}")),
+                ExecutionState::new(),
+            );
+        }
+        let (((), work), tree_work) = crate::persistent::measure_persistent_work(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                points.remove(&name(size / 2));
+                points.remove(&name(size - 1));
+                assert_eq!(points.point_name(id), Some(&name(size - 2)));
+            })
+        });
+        assert!(work < 256 && tree_work < 512, "{size}: {work}, {tree_work}");
+    }
+}
+
 /// Recorded states find the point whose memory reads given bytes: each
 /// recorded memory answers with its own point, a newer point recording the
 /// same bytes takes over, and a removed point no longer answers.

@@ -2761,7 +2761,11 @@ pub(in crate::kernel) fn collect_boolean_bitvector_variables(
                 crate::kernel::machine_integer::comparison::written_integer_comparison(leaf)
         {
             for operand in &operands {
-                collect_integer_variables(operand, variables);
+                collect_integer_root_variables(
+                    operand.root(),
+                    variables,
+                    &mut SeenTerms::default(),
+                );
             }
         } else if let Some((_, _, operands)) = leaf.comparison() {
             collect_comparison_variables(operands, variables);
@@ -3720,35 +3724,7 @@ fn collect_integer_variables_seen(
     match term {
         IntegerTerm::Constant(_) => {}
         IntegerTerm::PureFunctionApplication(application) => {
-            for argument in application.arguments() {
-                match argument {
-                    PureFunctionArgument::SharedMachine(value) => {
-                        collect_machine_bitvector_variables(value, variables)
-                    }
-                    PureFunctionArgument::Value(value) => {
-                        collect_program_value_bitvector_variables(value, variables)
-                    }
-                    PureFunctionArgument::Integer(value) => {
-                        collect_shared_integer_variables(value, variables, seen)
-                    }
-                    PureFunctionArgument::Algebraic(value) => {
-                        collect_algebraic_term_bitvector_variables(value, variables)
-                    }
-                    PureFunctionArgument::ArrayRef {
-                        point: memory,
-                        pointer,
-                        ..
-                    } => {
-                        // The array's point names where it is read; it is
-                        // no term, so it contributes only its mark to a
-                        // freshness ceiling.
-                        if let Some(point) = memory {
-                            collect_read_point(&point.seen_memory(), variables);
-                        }
-                        collect_program_value_bitvector_variables(pointer, variables);
-                    }
-                }
-            }
+            collect_integer_call_argument_variables(application.arguments(), variables, seen)
         }
         IntegerTerm::Machine(value) => collect_machine_term_variables(
             value.operand_view_preserving_casts(),
@@ -3811,6 +3787,99 @@ fn collect_integer_variables_seen(
             body_variables.remove(item);
             variables.extend(body_variables);
         }
+    }
+}
+
+fn collect_integer_call_argument_variables(
+    arguments: &[PureFunctionArgument],
+    variables: &mut BTreeSet<Variable>,
+    seen: &mut SeenTerms,
+) {
+    for argument in arguments {
+        match argument {
+            PureFunctionArgument::SharedMachine(value) => {
+                collect_machine_bitvector_variables(value, variables)
+            }
+            PureFunctionArgument::Value(value) => {
+                collect_program_value_bitvector_variables(value, variables)
+            }
+            PureFunctionArgument::Integer(value) => {
+                collect_shared_integer_variables(value, variables, seen)
+            }
+            PureFunctionArgument::Algebraic(value) => {
+                collect_algebraic_term_bitvector_variables(value, variables)
+            }
+            PureFunctionArgument::ArrayRef {
+                point: memory,
+                pointer,
+                ..
+            } => {
+                // The array's point names where it is read; it is no term,
+                // so it contributes only its mark to a freshness ceiling.
+                if let Some(point) = memory {
+                    collect_read_point(&point.seen_memory(), variables);
+                }
+                collect_program_value_bitvector_variables(pointer, variables);
+            }
+        }
+    }
+}
+
+/// The variables of an Integer root, read from its nodes with the native
+/// walk's arms (`collect_integer_variables_seen`) and never through a native
+/// reading of the root. Each node is visited once per `seen`.
+fn collect_integer_root_variables(
+    root: &KernelTerm,
+    variables: &mut BTreeSet<Variable>,
+    seen: &mut SeenTerms,
+) {
+    if !seen.insert(SharedIntegerTerm::from_root(root.clone()).id()) {
+        return;
+    }
+    if retained_folds::collect_integer_scope_variables(
+        root,
+        retained_folds::FoldVariableRead::ExpressionFree,
+        variables,
+    ) {
+        return;
+    }
+    crate::instrumentation::record_deterministic_work(1);
+    match root.node() {
+        KernelTermNode::Variable(variable) => {
+            variables.insert(*variable);
+        }
+        KernelTermNode::IntegerOperation { arguments, .. } => {
+            for argument in arguments.iter() {
+                collect_integer_root_variables(argument, variables, seen);
+            }
+        }
+        KernelTermNode::MachineObservation { .. } => {
+            let observation = root
+                .exact_shared_integer_observation()
+                .expect("Integer observation operand");
+            collect_machine_term_variables(
+                observation.operand_view_preserving_casts(),
+                EXECUTION_CEILING_ONLY.with(std::cell::Cell::get),
+                variables,
+            );
+        }
+        KernelTermNode::IntegerIf {
+            arguments: [guard, yes, no],
+        } => {
+            let condition =
+                StoredConditionTerm::from_root(guard.clone()).expect("Integer conditional guard");
+            collect_stored_condition_bitvector_variables(&condition, variables);
+            collect_integer_root_variables(yes, variables, seen);
+            collect_integer_root_variables(no, variables, seen);
+        }
+        KernelTermNode::Call { .. } => {
+            if root.integer_application().is_some()
+                && let Some(application) = root.captured_machine_application()
+            {
+                collect_integer_call_argument_variables(application.arguments(), variables, seen);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -8833,5 +8902,60 @@ mod expression_pointer_value_tests {
             walked += usize::from(value.pointer().is_some());
         }
         assert!(walked > 0, "no retained pointer was walked");
+    }
+}
+
+#[cfg(test)]
+mod integer_root_tests {
+    use super::*;
+    use crate::kernel::{IntegerComparisonOperator, KernelIntegerOperator, KernelType};
+
+    /// An Integer comparison's operands, built as kernel roots, give their
+    /// variables and their overflow query without a native reading.
+    #[test]
+    fn integer_roots_are_read_by_node_without_a_native_reading() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let integer = Variable(1_019_001);
+        let word = Variable(1_019_002);
+        let format = MachineIntegerType::Int32;
+        let observed = SharedIntegerTerm::from(
+            IntegerTerm::from_machine(format, OldMachineTerm::var(word)).unwrap(),
+        )
+        .root()
+        .clone();
+        let sum = KernelTerm::integer_operation(
+            KernelIntegerOperator::Add,
+            vec![
+                KernelTerm::variable(KernelType::Integer, integer),
+                observed.clone(),
+            ],
+        )
+        .unwrap();
+        let condition = StoredConditionTerm::integer_comparison(
+            IntegerComparisonOperator::LessEqual,
+            SharedIntegerTerm::from_root(sum.clone()),
+            SharedIntegerTerm::from_root(KernelTerm::integer_literal(7.into())),
+        );
+        let mut variables = BTreeSet::new();
+        collect_boolean_bitvector_variables(condition.operand_view(), &mut variables);
+        assert_eq!(variables, BTreeSet::from([integer, word]));
+        assert!(!sum.has_cached_native_argument());
+
+        let observed_sum = KernelTerm::integer_operation(
+            KernelIntegerOperator::Add,
+            vec![observed, KernelTerm::integer_literal(1.into())],
+        )
+        .unwrap();
+        let [upper, _] = crate::kernel::machine_integer::definedness::ordinary_bounds(
+            format,
+            SharedIntegerTerm::from_root(observed_sum.clone()),
+        );
+        let query = crate::kernel::machine_integer::definedness::overflow_query_of_integer_bound(
+            &upper,
+            std::iter::once(format),
+        )
+        .expect("an addition's overflow query");
+        assert_eq!(query.format, format);
+        assert!(!observed_sum.has_cached_native_argument());
     }
 }

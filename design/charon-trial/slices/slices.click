@@ -81,7 +81,7 @@ fn guarded_read(value: &mut i32, bytes: &[u8], index: usize) -> u32 {
         rewrite(guard.slot, value);
         close();
     }
-    mark write_entry;
+    let write_entry = statement(2).entry;
     step_until(statement(3).entry);
     have separate(statement(2).region(2).footprint, memory(bytes[index])) by {
         deduce(at(write_entry, separate(memory(guard.slot[0..1]), memory(bytes[index]))));

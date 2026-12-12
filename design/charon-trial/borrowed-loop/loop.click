@@ -44,7 +44,7 @@ fn guarded_walk(value: &mut i32, n: i32) -> i32 {
                 apply(separation::separate_restrict(memory(guard.saved), memory(value[0..1]), memory((&guard.saved)[0..1]), memory(value[0..1])));
                 close();
             }
-            mark before_write;
+            let before_write = region(31).entry;
             step();
             have separate(region(31).footprint, memory(guard.slot)) by {
                 deduce(at(before_write, separate(memory(*slot), memory(guard.slot))));

@@ -498,6 +498,11 @@ impl OldMachineTerm {
                 Self::IntegerToMachine { destination, .. } => Some(*destination),
                 Self::MemoryLoad(_, _, kind) => kind.written_integer_format(),
                 Self::IntegerAddress(..) => Some(MachineIntegerType::UInt64),
+                Self::PureFunctionApplication { name, arguments }
+                    if crate::kernel::layout_term_spelling(name, arguments.len()).is_some() =>
+                {
+                    Some(MachineIntegerType::UInt64)
+                }
                 Self::If { then_term, .. } => {
                     term = then_term;
                     continue;

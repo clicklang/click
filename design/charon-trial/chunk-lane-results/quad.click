@@ -58,11 +58,11 @@ fn quad::walk(bytes: &[u8]) -> u32 {
                 have to_integer(16u64 - iter.v.len()) < 16;
                 have to_integer(16u64 - iter.v.len()) + 4 <= 18446744073709551615;
                 have (bytes.as_ptr() + (16u64 - iter.v.len())) + 4u64 == bytes.as_ptr() + ((16u64 - iter.v.len()) + 4u64);
-                mark taken;
+                let taken = loop(0).head;
                 step_until(assignment(chunk, 0).entry); step(); step();
                 have chunk.as_ptr() == bytes.as_ptr() + (16u64 - at(taken, iter.v.len()));
                 have chunk.len() == 4u64;
-                mark before;
+                let before = loop(0).statement(0).entry;
                 step_until(statement(1).statement(0).region(7).entry);
                 step();
                 step_until(assignment(_byte, 0).entry);

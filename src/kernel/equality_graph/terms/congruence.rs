@@ -724,16 +724,24 @@ impl TermClasses {
         }
         // Mathematical literals, variables and operations are hash-consed, so
         // interning their native reading returns the same root: read them
-        // from the root. Every other root takes its native reading. Choosing
-        // here keeps one work item, and one work unit, per Integer node.
+        // from the root. So is an observation of an exact written input or of
+        // a shared machine word, whose word the root holds. Every other root
+        // takes its native reading. Choosing here keeps one work item, and
+        // one work unit, per Integer node.
         fn integer_work(root: &crate::kernel::KernelTerm) -> Work<'_> {
             use crate::kernel::KernelTermNode as K;
-            if root.is_mathematical_integer()
+            let mathematical = root.is_mathematical_integer()
                 && matches!(
                     root.node(),
                     K::IntegerLiteral(_) | K::Variable(_) | K::IntegerOperation { .. }
-                )
-            {
+                );
+            let observed_word = matches!(
+                root.node(),
+                K::MachineObservation { operand, .. }
+                    if matches!(operand.node(), K::MachineObservationInput { exact: true, .. })
+                        || operand.is_shared_machine_operand()
+            );
+            if mathematical || observed_word {
                 Work::IntegerRoot(root)
             } else {
                 Work::Integer(root.integer_native_compat().expect("Integer root"))
@@ -926,6 +934,35 @@ impl TermClasses {
                                 self.record_integer_unit_literal(literal, IntegerUnit::One);
                             }
                             values.push(literal);
+                            continue;
+                        }
+                        // As the native `Machine` arm: the observation applied
+                        // to its word, a shared word interned directly and a
+                        // written word walked.
+                        K::MachineObservation { format, operand } => {
+                            let input = match operand.node() {
+                                K::MachineObservationInput { observation, .. } => Some(observation),
+                                _ => None,
+                            };
+                            let ty = input.map_or(*format, |observation| observation.ty());
+                            let head = self
+                                .intern_node(Node::IntegerOperation(IntegerOperation::Observe(ty)));
+                            let width = W::of_machine_type(ty);
+                            match input {
+                                Some(observation) => {
+                                    if let Some(term) = observation.shared_operand() {
+                                        let word = self.intern_shared_machine(term, width);
+                                        values.push(self.intern_node(Node::Apply(head, word)));
+                                    } else {
+                                        pending.push(Work::Call(head, 1));
+                                        pending.push(Work::Machine(observation.value(), width));
+                                    }
+                                }
+                                None => {
+                                    let word = self.intern_shared_machine(operand, width);
+                                    values.push(self.intern_node(Node::Apply(head, word)));
+                                }
+                            }
                             continue;
                         }
                         _ => Node::IntegerAtom(shared),

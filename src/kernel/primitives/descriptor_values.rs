@@ -3425,17 +3425,26 @@ impl StoredConditionTerm {
                 ))
             }
             KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
+                // A side orders as its view when it is a predicate word or a
+                // keyed leaf chain, and as its retained written input when it
+                // has one. A condition with another side keeps its memoized
+                // written operands unless a predicate word needs the views.
+                let word = |root: &KernelTerm| {
+                    PredicateWord::from_predicate_view(MachineOperandView::Shared(root)).is_some()
+                };
+                let keyed =
+                    |root: &KernelTerm| word(root) || PredicateWord::is_exact_leaf_chain(root);
                 if let Some((operator, operands)) = root.machine_predicate_roots()
-                    && operands.iter().any(|root| {
-                        PredicateWord::from_predicate_view(MachineOperandView::Shared(root))
-                            .is_some()
-                    })
+                    && (operands.iter().copied().any(word)
+                        || operands.iter().copied().any(keyed)
+                            && operands
+                                .iter()
+                                .copied()
+                                .all(|root| keyed(root) || root.retained_machine_input().is_some()))
                 {
                     let written = operands.map(|root| {
-                        let view = MachineOperandView::Shared(root);
-                        PredicateWord::from_predicate_view(view)
-                            .is_none()
-                            .then(|| view.written_predicate_operand())
+                        (!keyed(root))
+                            .then(|| MachineOperandView::Shared(root).written_predicate_operand())
                     });
                     let operands = [0, 1].map(|index| match &written[index] {
                         Some(word) => MachineOperandView::Old(word.as_ref()),
@@ -5383,5 +5392,69 @@ mod checked_uint64_constructor_tests {
             .expect("already projected numeric word");
         assert_eq!(hash(&projected), hash(&address_word));
         assert_eq!(projected.export_written_word(), Some(address_word));
+    }
+}
+
+#[cfg(test)]
+mod leaf_identity_tests {
+    use super::*;
+    use crate::kernel::VerificationSession;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    /// A stored comparison of literal and variable sides orders and hashes
+    /// as its written operands do, and reading its identity never builds
+    /// those operands.
+    #[test]
+    fn a_leaf_comparison_orders_and_hashes_as_its_written_operands() {
+        use CompareRelation as Rel;
+        use MachineIntegerType as Ty;
+        let _session = VerificationSession::enter();
+        let x = || OldMachineTerm::var(Variable(10_994_100));
+        let y = || OldMachineTerm::var(Variable(10_994_101));
+        let samples = [
+            (Ty::Int32, Rel::LessThan, x(), OldMachineTerm::constant(5)),
+            (Ty::Int32, Rel::LessThan, y(), OldMachineTerm::constant(5)),
+            (Ty::Int32, Rel::LessEqual, OldMachineTerm::constant(6), x()),
+            (Ty::Int32, Rel::Equal, x(), y()),
+            (Ty::UInt32, Rel::Equal, y(), x()),
+            (
+                Ty::UInt32,
+                Rel::LessThan,
+                x(),
+                OldMachineTerm::uint32_constant(9),
+            ),
+            (Ty::UInt32, Rel::GreaterEqual, y(), x()),
+        ];
+        let conditions = samples.map(|(format, relation, left, right)| {
+            StoredConditionTerm::from_written_machine_comparison(format, relation, [&left, &right])
+        });
+        let hash = |condition: &StoredConditionTerm| {
+            let mut state = DefaultHasher::new();
+            condition.hash(&mut state);
+            state.finish()
+        };
+        let roots = conditions
+            .each_ref()
+            .map(|condition| condition.root().expect("comparison root").clone());
+        assert!(roots.iter().all(|root| !root.has_machine_leaf_output()));
+        let orders = conditions
+            .each_ref()
+            .map(|left| conditions.each_ref().map(|right| left.cmp(right)));
+        let hashes = conditions.each_ref().map(hash);
+        assert!(roots.iter().all(|root| !root.has_machine_leaf_output()));
+        let written = conditions.each_ref().map(|condition| {
+            let (operator, operands) = condition
+                .written_machine_predicate_operands()
+                .expect("machine predicate");
+            ConditionIdentity::machine_predicate(operator, operands)
+        });
+        for (index, identity) in written.iter().enumerate() {
+            let mut state = DefaultHasher::new();
+            identity.hash(&mut state);
+            assert_eq!(hashes[index], state.finish());
+            for (other, expected) in written.iter().zip(orders[index]) {
+                assert_eq!(identity.cmp(other), expected);
+            }
+        }
     }
 }

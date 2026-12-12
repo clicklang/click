@@ -28,7 +28,7 @@ fn guarded_increment(x: u16, value: &mut i32, early: bool) -> u16 {
         step_until(call(Guard_drop, 1).entry);
         have guard.slot == value by { close(); }
         have guard.saved == old(value[0]) by { close(); }
-        mark before_drop;
+        let before_drop = call(Guard_drop, 1).entry;
         step(Guard_drop);
         have guard.slot == value by { close(); }
         have guard.slot[0] == at(before_drop, guard.saved) by { close(); }
@@ -46,7 +46,7 @@ fn guarded_increment(x: u16, value: &mut i32, early: bool) -> u16 {
         step_until(call(Guard_drop, 0).entry);
         have moved.slot == value by { close(); }
         have moved.saved == old(value[0]) by { close(); }
-        mark before_drop;
+        let before_drop = call(Guard_drop, 0).entry;
         step(Guard_drop);
         have moved.slot == value by { close(); }
         have moved.slot[0] == at(before_drop, moved.saved) by { close(); }

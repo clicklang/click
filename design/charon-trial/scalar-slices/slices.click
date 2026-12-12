@@ -79,7 +79,7 @@ fn last(xs: &[i64]) -> i64 {
         invariant iter.as_slice().as_ptr() == xs.as_ptr() + (xs.len() - iter.len());
         maintain by {
             if 0u64 < iter.len() {
-                mark iteration;
+                let iteration = loop(0).head;
                 have to_integer(xs.len() - iter.len()) < 18446744073709551615;
                 have to_integer(xs.len() - iter.len()) < to_integer(xs.len());
                 have to_integer(xs.len() - iter.len()) + 1 <= to_integer(xs.len());
