@@ -1284,12 +1284,28 @@ pub(in crate::kernel) fn freed_pointer_use(
     let ProgramValue::Pointer(pointer) = value else {
         return None;
     };
-    if pointer.is_null() || pointer.base.is_function() {
+    freed_shared_pointer_use(state, pointer.shared(), assumptions)
+}
+
+/// [`freed_pointer_use`] for a retained pointer handle, read in place.
+pub(in crate::kernel) fn freed_shared_pointer_use(
+    state: &ExecutionState,
+    pointer: &crate::kernel::SharedPointer,
+    assumptions: &PureFactContext,
+) -> Option<UndefinedBehavior> {
+    let address = &pointer.node().address;
+    if address.is_null()
+        || address.atom().is_function()
+        || state.memory().heap_has_no_deallocations()
+    {
         return None;
     }
+    // The freed bases are written addresses; an observation key's inline
+    // call block takes its written identity here, as the pointer's export did.
+    let address = address.export().expect("retained pointer address");
     state
         .memory()
-        .deallocated_heap_allocation_holding(pointer.address(), assumptions)?;
+        .deallocated_heap_allocation_holding(&address, assumptions)?;
     Some(UndefinedBehavior::FreedPointerUse)
 }
 

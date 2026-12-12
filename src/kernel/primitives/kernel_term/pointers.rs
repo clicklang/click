@@ -210,6 +210,20 @@ impl SharedPointer {
     pub(crate) fn node(&self) -> &KernelPointer {
         &self.0
     }
+    /// [`Pointer::supports_object_class`], read in place: a null pointer,
+    /// or checked evidence of `class` for the designated object.
+    pub(in crate::kernel) fn supports_object_class(
+        &self,
+        class: &crate::kernel::effective_type::CAccessClass,
+    ) -> bool {
+        let value = self.node();
+        value.address.is_null()
+            || value
+                .qualifiers
+                .as_deref()
+                .and_then(|qualifiers| qualifiers.object_type_evidence.as_ref())
+                .is_some_and(|evidence| evidence.checked && evidence.has_class(class))
+    }
     pub(in crate::kernel) fn retained_nonaddress_metadata(&self) -> RetainedPointerMetadata<'_> {
         let value = self.node();
         let qualifiers = value.qualifiers.as_deref();

@@ -214,6 +214,9 @@ pub(in crate::surface) fn retained_value_matches_click_type(
     value: &crate::kernel::ExecutionValue,
     interface_type: InterfaceType,
 ) -> bool {
+    if let Some(ty) = value.pointer_type() {
+        return fixed_value_type_matches(ty, true, interface_type);
+    }
     if let Some(native) = value.native_payload() {
         return program_value_matches_click_type(native, interface_type);
     }
