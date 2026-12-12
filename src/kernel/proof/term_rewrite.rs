@@ -7628,6 +7628,18 @@ impl<'a> TermRewrite<'a> {
                     return exhausted_pointer();
                 };
                 let word = rewritten.integer_address_operand();
+                // A displaced direct projection keeps the underlying
+                // binder address and adds the written byte displacement.
+                if !matches!(offset.view(), OffsetView::Constant(0))
+                    && let Some(address) = rewritten
+                        .integer_address_word()
+                        .and_then(MachineOperandView::integer_address)
+                        .and_then(|address| address.borrow_written_address())
+                    && matches!(address.base, AddressBase::Symbolic(variable) if variable.algebraic_binder_index().is_some())
+                {
+                    self.changed = true;
+                    return address.with_offset(AddressOffset::add(address.offset.clone(), offset));
+                }
                 Some(
                     if let Some((MachineIntegerType::UInt64, read)) =
                         word.and_then(RetainedProgramValue::written_machine_read)
