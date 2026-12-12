@@ -21290,14 +21290,14 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                 ResourceStateSource::Entry => entry_state,
                 _ => state,
             };
-            let value = evaluate_loop_effect_segment_value(
+            let Some(pointer) = super::loops::evaluate_loop_effect_segment_pointer(
                 selected,
                 mutex,
                 assumptions,
                 "mutex guard pointer",
                 budget,
-            )?;
-            let Ok(ProgramValue::Pointer(pointer)) = value else {
+            )?
+            else {
                 return Ok(Err(RuntimeError::FunctionContract(
                     "mutex_guard expects a mutex pointer".into(),
                 )));
@@ -21329,14 +21329,14 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                 ResourceStateSource::Entry => entry_state,
                 _ => state,
             };
-            let value = evaluate_loop_effect_segment_value(
+            let Some(pointer) = super::loops::evaluate_loop_effect_segment_pointer(
                 selected,
                 mutex,
                 assumptions,
                 "mutex lifetime pointer",
                 budget,
-            )?;
-            let Ok(ProgramValue::Pointer(pointer)) = value else {
+            )?
+            else {
                 return Ok(Err(RuntimeError::FunctionContract(
                     "mutex_live expects a mutex pointer".into(),
                 )));
@@ -21369,14 +21369,14 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                 ResourceStateSource::Entry => entry_state,
                 _ => state,
             };
-            let value = evaluate_loop_effect_segment_value(
+            let Some(pointer) = super::loops::evaluate_loop_effect_segment_pointer(
                 selected,
                 mutex,
                 assumptions,
                 "mutex lifetime pointer",
                 budget,
-            )?;
-            let Ok(ProgramValue::Pointer(pointer)) = value else {
+            )?
+            else {
                 return Ok(Err(RuntimeError::FunctionContract(
                     "mutex_use expects a mutex pointer".into(),
                 )));
@@ -21420,14 +21420,14 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                 ResourceStateSource::Entry => entry_state,
                 _ => state,
             };
-            let value = evaluate_loop_effect_segment_value(
+            let Some(pointer) = super::loops::evaluate_loop_effect_segment_pointer(
                 selected,
                 flag,
                 assumptions,
                 "publication flag pointer",
                 budget,
-            )?;
-            let Ok(ProgramValue::Pointer(pointer)) = value else {
+            )?
+            else {
                 return Ok(Err(RuntimeError::FunctionContract(format!(
                     "{} expects an atomic flag pointer",
                     side.keyword()
@@ -22046,16 +22046,14 @@ fn evaluate_function_declared_resource_spec(
             ..
         } = argument
         {
-            match evaluate_loop_effect_segment_value(
+            match super::loops::evaluate_loop_effect_segment_pointer(
                 argument_state,
                 pointer,
                 assumptions,
                 "selected resource field address",
                 budget,
             )? {
-                Ok(ProgramValue::Pointer(address))
-                    if !argument_state.memory().has_known_cell_at(address.address()) =>
-                {
+                Some(address) if !argument_state.memory().has_known_cell_at(address.address()) => {
                     selected_load_values.get(&(address.address().clone(), *value_type))
                 }
                 _ => None,
