@@ -1,9 +1,8 @@
 # Click library
 
-The Click library is the public Surface Click API in the
-[`library/`](https://github.com/clicklang/click/tree/master/library) modules.
-It isn't the Rust crate's internal `pub` API. This page lists it one module
-per section.
+This page covers the modules you can use in a proof and the contracts
+Click supplies for calls to C, C++ and Rust libraries. The declarations live
+in [`library/`](https://github.com/clicklang/click/tree/master/library).
 
 ## Layers
 
@@ -16,39 +15,43 @@ how far it is trusted:
   Their declarations sit in `library/primitives.click` and are documented under
   [verifier primitives](../language/index.md#verifier-primitives) in the
   language reference, not here.
-- **Language library interfaces** state what the C, C++ or Rust library the
-  verified code calls does, designed as
-  [library interfaces](../../concepts/library-interfaces.md) describes. Each
-  is an assumed `extern` contract, listed in
-  [trust](../../concepts/trust.md#library-interfaces), and it comes with the
-  code that uses it, not with a sidecar import. `click::c::string` is written
-  in Click below. The C front end builds in the allocator family
-  ([heap allocation](../language/c.md#heap-allocation)) and loads the Click
-  `snprintf` interface ([formatted output](../language/c.md#formatted-output)),
-  and the C++ and Rust importers append the generic contracts of
-  `library/cpp/` and `library/rust/core.interface.click`, written out at each called
-  instance, and the Rust integer-method contracts of
-  `library/rust/integers.interface.click` an import calls. The Rust core-method
-  contracts state their results with the `click::rust::` modules below.
-- **The specification library** is checked Click: types, pure functions,
-  predicates and theorems. A theorem is either proved or a kernel standard
-  theorem whose declaration is checked against its kernel builder. The
-  `click::rust::vec` axioms are trusted, not proved.
+- **Language library interfaces** describe calls to C, C++ and Rust
+  libraries. Click assumes their contracts and checks the caller's
+  obligations. A module can also export proof helpers. For example,
+  `click::c::string` supplies the contract for `strlen` and the predicate
+  `string::len`. The C front end handles
+  [heap allocation](../language/c.md#heap-allocation) directly. See
+  [library interfaces](../../concepts/library-interfaces.md) for how
+  contracts are selected and [trust](../../concepts/trust.md#library-interfaces)
+  for the assumptions.
+- **The specification library** supplies types, pure functions, predicates,
+  theorems and axioms. Click checks theorem proofs or matches declarations
+  against kernel builders. Axioms, including the floating-point order laws
+  and the `click::rust::vec` axioms, are trusted. See
+  [the Click library](../../concepts/trust.md#the-click-library).
 
 ## Modules
 
 | Module | Seen | Layer |
 | --- | --- | --- |
+| [`click::primitives`](../language/index.md#verifier-primitives) | implicit | verifier primitives |
 | [`click::nat`](#clicknat) | implicit | specification |
 | [`click::list`](#clicklist) | implicit | specification |
 | [`click::option`](#clickoption) | implicit | specification |
 | [`click::result`](#clickresult) | implicit | specification |
 | [`click::integer`](#clickinteger) | `import click::integer;` | specification |
+| [`click::float_order`](#floating-point-order) | `import click::float_order;` | specification, with trusted axioms |
 | [`click::permutation`](#clickpermutation) | `import click::permutation;` | specification |
 | [`click::bytes`](#clickbytes) | `import click::bytes;`, or with `click::c::string` | specification |
 | [`click::c::stdarg`](#clickcstdarg) | `import click::c::stdarg;`, or when a contract declares `...args` | C language interface |
 | [`click::c::stdio`](#clickcstdio) | `import click::c::stdio;`, or with the projected `<stdio.h>` | C library interface |
+| [Formatted output contracts](#formatted-output-contracts) | C calls to `fprintf`, `printf` or `snprintf` | C library interface |
+| [`click::c::assert`](#clickcassert) | C declaration or call of `__builtin_abort` | C library interface |
+| [`click::c::errno`](#clickcerrno) | C declaration or call of `__errno_location` | C library interface |
+| [`click::c::math`](#clickcmath) | C declaration or call of a modeled math function | C library interface |
 | [`click::c::string`](#clickcstring) | `import click::c::string;`, or when the C declares or calls a modeled string function | C library interface and specification |
+| [`click::cpp::vector_state`](#c-standard-library-interfaces) | `import click::cpp::vector_state;` | specification |
+| [`click::cpp::span_state`](#c-standard-library-interfaces) | `import click::cpp::span_state;` | specification |
 | [C++ standard library interfaces](#c-standard-library-interfaces), `library/cpp/` (not a module) | when a C++ import calls one of its functions | C++ library interface |
 | [`click::rust::i8` ... `click::rust::usize`](#clickrusti8-through-clickrustusize) | `import click::rust::u32;`; named by path in Rust core-method contracts | specification |
 | [`click::rust::option`](#clickrustoption) | `import click::rust::option;` | specification |
@@ -57,12 +60,13 @@ how far it is trusted:
 | [`click::rust::slice`](#clickrustslice) | `import click::rust::slice;` | specification |
 | [`click::rust::str`](#clickruststr) | `import click::rust::str;`, or with a Rust sidecar's `&str` value | specification |
 | [Rust core interfaces](#rust-core-interfaces), `library/rust/core.interface.click` (not a module) | when a Rust import calls one of its methods | Rust library interface |
+| [Rust integer methods](#rust-integer-methods), `library/rust/integers.interface.click` | when a Rust import calls one of its methods | Rust library interface |
 | [Rust string slice methods](#rust-string-slice-methods), `library/rust/str.interface.click` (not a module) | when a Rust import calls one of its methods | Rust library interface |
 | [`click::separation`](#clickseparation) | `import click::separation;` | specification |
 
-`click::primitives` and `click::c::builtins` are implicit too; they hold the
-verifier primitives. Any module not marked implicit needs its
-`import click::...;` line; see
+A full path such as `click::integer::le_of_lt` works without an import. Write `import click::integer;`
+to use `integer::le_of_lt`, or `import click::integer::{le_of_lt};` to
+use `le_of_lt` alone. See
 [Click library imports](../../concepts/sidecars.md#click-library-imports).
 
 ## Checking this page
@@ -689,6 +693,26 @@ for `Option`, the importer lays the Rust value out itself.
 
 Source: `library/integer.click`, `import click::integer;`. Width-specific order, definedness and `to_integer` lemmas, unsigned wrapping operations, round trips through the `to_*` conversions, and `Integer` truncating-division laws. [Trust](../../concepts/trust.md#the-click-library) says which theorems are kernel standard theorems.
 
+See also [additional integer laws](#additional-integer-laws) for order,
+arithmetic, address and pointer lemmas.
+
+### Reading order theorem names
+
+Read `lt_of_le_of_ne` as “prove `a < b` from `a <= b` and `a != b`.”
+Each `of` introduces a premise. A width prefix selects the machine
+version, as in `int32_lt_of_le_of_ne`. In mixed chains the order matters.
+`int32_lt_of_lt_of_le` takes the strict comparison first and
+`int32_lt_of_le_of_lt` takes it second.
+
+| Given | To prove | Apply |
+| --- | --- | --- |
+| `a < b` | `a + 1 <= b` | `integer::add_one_le_of_lt` |
+| `a + 1 <= b` | `a < b` | `integer::lt_of_add_one_le` |
+| `x <= y` | `to_integer(x) <= to_integer(y)` | `integer::int32_to_integer_le` |
+| `to_integer(x) <= to_integer(y)` | `x <= y` | `integer::int32_le_of_to_integer_le` |
+
+Here `a` and `b` are mathematical integers and `x` and `y` are `int32`.
+
 ### Foundational integer order axioms
 
 These trusted laws expose addition of inequalities, nonnegative scaling, and
@@ -729,10 +753,10 @@ axiom le_antisymmetric(a: Integer, b: Integer) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::lt_step_le`
+### `integer::add_one_le_of_lt`
 
 ```click
-axiom lt_step_le(a: Integer, b: Integer) {
+axiom add_one_le_of_lt(a: Integer, b: Integer) {
     requires a < b;
     ensures a + 1 <= b;
 }
@@ -742,10 +766,10 @@ axiom lt_step_le(a: Integer, b: Integer) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::step_le_lt`
+### `integer::lt_of_add_one_le`
 
 ```click
-theorem step_le_lt(a: Integer, b: Integer) {
+theorem lt_of_add_one_le(a: Integer, b: Integer) {
     requires a + 1 <= b;
     ensures a < b by {
         if a < b {
@@ -767,10 +791,10 @@ theorem step_le_lt(a: Integer, b: Integer) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::le_ne_lt`
+### `integer::lt_of_le_of_ne`
 
 ```click
-theorem le_ne_lt(a: Integer, b: Integer) {
+theorem lt_of_le_of_ne(a: Integer, b: Integer) {
     requires a <= b;
     requires a != b;
     ensures a < b by {
@@ -940,10 +964,10 @@ evaluate to `true`.
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::equal_le`
+### `integer::le_of_eq`
 
 ```click
-theorem equal_le(a: Integer, b: Integer) {
+theorem le_of_eq(a: Integer, b: Integer) {
     requires a == b;
     ensures a <= b by { rewrite(a, b); close(); }
 }
@@ -955,16 +979,16 @@ evaluate to `true`.
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::equal_ge`
+### `integer::ge_of_eq`
 
 ```click
-theorem equal_ge(a: Integer, b: Integer) {
+theorem ge_of_eq(a: Integer, b: Integer) {
     requires a == b;
     ensures b <= a by { rewrite(a, b); close(); }
 }
 ```
 
-**Kind:** proved theorem. The reverse direction of `equal_le`. A signed
+**Kind:** proved theorem. The reverse direction of `le_of_eq`. A signed
 arithmetic certificate uses it to read an equality premise as the bound
 `b <= a` without first moving it to difference form.
 
@@ -989,10 +1013,10 @@ axiom round_down_le(value: Integer, bound: Integer, divisor: Integer, remainder:
 
 ### Order, definedness and conversion lemmas
 
-### `integer::int32_add_defined_by_integer_bounds`
+### `integer::int32_add_defined_of_integer_bounds`
 
 ```click
-theorem int32_add_defined_by_integer_bounds(left: int32, right: int32) {
+theorem int32_add_defined_of_integer_bounds(left: int32, right: int32) {
     requires to_integer(left) + to_integer(right) >= -2147483648;
     requires to_integer(left) + to_integer(right) <= 2147483647;
     ensures defined(left + right) by {
@@ -1159,7 +1183,7 @@ theorem uint32_multiply_to_integer(left: uint32, right: uint32) {
                 close();
             }
             have (to_integer(left) * to_integer(right)) <= 4294967295 by {
-                apply(integer::le_transitive((to_integer(left) * to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 4294967295));
+                apply(integer::le_trans((to_integer(left) * to_integer(right)), (truncating_quotient(4294967295, to_integer(right)) * to_integer(right)), 4294967295));
                 close();
             }
             close();
@@ -1172,19 +1196,19 @@ Unsigned multiplication agrees with Integer multiplication under the native no-o
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::uint32_multiply_guard_by_integer_bound`
+### `integer::uint32_mul_guard_of_integer_bound`
 
 ```click
-theorem uint32_multiply_guard_by_integer_bound(left: uint32, right: uint32) {
+theorem uint32_mul_guard_of_integer_bound(left: uint32, right: uint32) {
     requires to_integer(left) * to_integer(right) <= 4294967295;
     ensures right == 0u32 or left <= 4294967295u32 / right by {
         if right != 0u32 {
             have to_integer(right) != 0 by close();
             have 0 <= to_integer(right) by close();
             have 0 < to_integer(right) by {
-                apply(integer::le_ne_lt(0, to_integer(right)));
+                apply(integer::lt_of_le_of_ne(0, to_integer(right)));
             }
-            apply(integer::lt_step_le(0, to_integer(right)));
+            apply(integer::add_one_le_of_lt(0, to_integer(right)));
             have 1 <= to_integer(right) by close();
             apply(integer::positive_divisor_quotient_lower(4294967295, to_integer(right), to_integer(left)));
             apply(integer::uint32_divide_to_integer(4294967295u32, right));
@@ -1228,10 +1252,10 @@ Unsigned addition agrees with Integer addition when the sum fits uint64. Native 
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::int32_increment_lower_bound`
+### `integer::int32_le_add_one_of_le_of_lt`
 
 ```click
-theorem int32_increment_lower_bound(value: int32, lower: int32, upper: int32) {
+theorem int32_le_add_one_of_le_of_lt(value: int32, lower: int32, upper: int32) {
     requires lower <= value;
     requires value < upper;
 
@@ -1239,21 +1263,21 @@ theorem int32_increment_lower_bound(value: int32, lower: int32, upper: int32) {
         have -2147483648 <= to_integer(value) by close();
         have to_integer(value) <= to_integer(value) + 1 by close();
         have -2147483648 <= to_integer(value) + 1 by {
-            apply(integer::le_transitive(-2147483648, to_integer(value), to_integer(value) + 1));
+            apply(integer::le_trans(-2147483648, to_integer(value), to_integer(value) + 1));
             close();
         }
         have to_integer(value) + 1 <= to_integer(upper) by {
-            apply(integer::lt_step_le(to_integer(value), to_integer(upper)));
+            apply(integer::add_one_le_of_lt(to_integer(value), to_integer(upper)));
             close();
         }
         have to_integer(upper) <= 2147483647 by close();
         have to_integer(value) + 1 <= 2147483647 by {
-            apply(integer::le_transitive(to_integer(value) + 1, to_integer(upper), 2147483647));
+            apply(integer::le_trans(to_integer(value) + 1, to_integer(upper), 2147483647));
             close();
         }
         have defined(value + 1) by close();
         apply(integer::int32_add_to_integer(value, 1));
-        apply(integer::le_transitive(to_integer(lower), to_integer(value), to_integer(value) + 1));
+        apply(integer::le_trans(to_integer(lower), to_integer(value), to_integer(value) + 1));
         close();
     }
 }
@@ -1265,26 +1289,26 @@ theorem int32_increment_lower_bound(value: int32, lower: int32, upper: int32) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::int32_increment_upper_bound`
+### `integer::int32_add_one_le_of_lt`
 
 ```click
-theorem int32_increment_upper_bound(value: int32, upper: int32) {
+theorem int32_add_one_le_of_lt(value: int32, upper: int32) {
     requires value < upper;
 
     ensures to_integer(value + 1) <= to_integer(upper) by {
         have -2147483648 <= to_integer(value) by close();
         have to_integer(value) <= to_integer(value) + 1 by close();
         have -2147483648 <= to_integer(value) + 1 by {
-            apply(integer::le_transitive(-2147483648, to_integer(value), to_integer(value) + 1));
+            apply(integer::le_trans(-2147483648, to_integer(value), to_integer(value) + 1));
             close();
         }
         have to_integer(value) + 1 <= to_integer(upper) by {
-            apply(integer::lt_step_le(to_integer(value), to_integer(upper)));
+            apply(integer::add_one_le_of_lt(to_integer(value), to_integer(upper)));
             close();
         }
         have to_integer(upper) <= 2147483647 by close();
         have to_integer(value) + 1 <= 2147483647 by {
-            apply(integer::le_transitive(to_integer(value) + 1, to_integer(upper), 2147483647));
+            apply(integer::le_trans(to_integer(value) + 1, to_integer(upper), 2147483647));
             close();
         }
         have defined(value + 1) by close();
@@ -1300,26 +1324,26 @@ theorem int32_increment_upper_bound(value: int32, upper: int32) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::int32_increment_strictly_increases`
+### `integer::int32_lt_add_one_of_lt`
 
 ```click
-theorem int32_increment_strictly_increases(value: int32, upper: int32) {
+theorem int32_lt_add_one_of_lt(value: int32, upper: int32) {
     requires value < upper;
 
     ensures to_integer(value) < to_integer(value + 1) by {
         have -2147483648 <= to_integer(value) by close();
         have to_integer(value) <= to_integer(value) + 1 by close();
         have -2147483648 <= to_integer(value) + 1 by {
-            apply(integer::le_transitive(-2147483648, to_integer(value), to_integer(value) + 1));
+            apply(integer::le_trans(-2147483648, to_integer(value), to_integer(value) + 1));
             close();
         }
         have to_integer(value) + 1 <= to_integer(upper) by {
-            apply(integer::lt_step_le(to_integer(value), to_integer(upper)));
+            apply(integer::add_one_le_of_lt(to_integer(value), to_integer(upper)));
             close();
         }
         have to_integer(upper) <= 2147483647 by close();
         have to_integer(value) + 1 <= 2147483647 by {
-            apply(integer::le_transitive(to_integer(value) + 1, to_integer(upper), 2147483647));
+            apply(integer::le_trans(to_integer(value) + 1, to_integer(upper), 2147483647));
             close();
         }
         have defined(value + 1) by close();
@@ -1336,21 +1360,21 @@ theorem int32_increment_strictly_increases(value: int32, upper: int32) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::int32_increment_below_max_is_defined`
+### `integer::int32_add_one_defined_of_lt_max`
 
 ```click
-theorem int32_increment_below_max_is_defined(value: int32) {
+theorem int32_add_one_defined_of_lt_max(value: int32) {
     requires value < 2147483647;
 
     ensures defined(value + 1) by {
         have -2147483648 <= to_integer(value) by close();
         have to_integer(value) <= to_integer(value) + 1 by close();
         have -2147483648 <= to_integer(value) + 1 by {
-            apply(integer::le_transitive(-2147483648, to_integer(value), to_integer(value) + 1));
+            apply(integer::le_trans(-2147483648, to_integer(value), to_integer(value) + 1));
             close();
         }
         have to_integer(value) + 1 <= 2147483647 by {
-            apply(integer::lt_step_le(to_integer(value), 2147483647));
+            apply(integer::add_one_le_of_lt(to_integer(value), 2147483647));
             close();
         }
         close();
@@ -1364,19 +1388,19 @@ theorem int32_increment_below_max_is_defined(value: int32) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::uint64_increment_upper_bound`
+### `integer::uint64_add_one_le_of_lt`
 
 ```click
-theorem uint64_increment_upper_bound(value: uint64, upper: uint64) {
+theorem uint64_add_one_le_of_lt(value: uint64, upper: uint64) {
     requires value < upper;
     ensures to_integer(value + 1u64) <= to_integer(upper) by {
         have to_integer(value) < to_integer(upper) by close();
         have (to_integer(value) + 1) <= to_integer(upper) by {
-            apply(integer::lt_step_le(to_integer(value), to_integer(upper)));
+            apply(integer::add_one_le_of_lt(to_integer(value), to_integer(upper)));
         }
         have to_integer(upper) <= 18446744073709551615 by close();
         have (to_integer(value) + 1) <= 18446744073709551615 by {
-            apply(integer::le_transitive(to_integer(value) + 1, to_integer(upper), 18446744073709551615));
+            apply(integer::le_trans(to_integer(value) + 1, to_integer(upper), 18446744073709551615));
         }
         have (to_integer(value) + to_integer(1u64)) <= 18446744073709551615 by close();
         have to_integer(value + 1u64) == (to_integer(value) + 1) by {
@@ -1520,10 +1544,10 @@ Unsigned remainder agrees with the truncating Integer remainder. Both native and
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::uint64_to_integer_less_equal_implies_less_equal`
+### `integer::uint64_le_of_to_integer_le`
 
 ```click
-theorem uint64_to_integer_less_equal_implies_less_equal(left: uint64, right: uint64) {
+theorem uint64_le_of_to_integer_le(left: uint64, right: uint64) {
     requires to_integer(left) <= to_integer(right);
     ensures left <= right by close();
 }
@@ -1631,10 +1655,10 @@ The kernel issues these exact LP64 word identities only with both 16-bit field
 bounds. They retain all packed bits, including bit 31; the high field uses a
 logical right shift.
 
-### `integer::uint64_less_than_implies_not_greater_equal`
+### `integer::uint64_not_ge_of_lt`
 
 ```click
-theorem uint64_less_than_implies_not_greater_equal(left: uint64, right: uint64) {
+theorem uint64_not_ge_of_lt(left: uint64, right: uint64) {
     requires left < right;
     ensures not (left >= right) by close();
 }
@@ -1644,10 +1668,10 @@ A strict unsigned order excludes the opposite greater-or-equal branch.
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::uint32_less_equal_to_integer`
+### `integer::uint32_to_integer_le`
 
 ```click
-theorem uint32_less_equal_to_integer(left: uint32, right: uint32) {
+theorem uint32_to_integer_le(left: uint32, right: uint32) {
     requires left <= right;
     ensures to_integer(left) <= to_integer(right) by close();
 }
@@ -1657,10 +1681,10 @@ Preserves native unsigned order in exact Integer observations, including values 
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::uint32_to_integer_less_equal_implies_less_equal`
+### `integer::uint32_le_of_to_integer_le`
 
 ```click
-theorem uint32_to_integer_less_equal_implies_less_equal(left: uint32, right: uint32) {
+theorem uint32_le_of_to_integer_le(left: uint32, right: uint32) {
     requires to_integer(left) <= to_integer(right);
     ensures left <= right by close();
 }
@@ -1670,10 +1694,10 @@ Reflects exact Integer observation order into native unsigned order. The mathema
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::uint32_to_integer_equal_implies_equal`
+### `integer::uint32_eq_of_to_integer_eq`
 
 ```click
-theorem uint32_to_integer_equal_implies_equal(left: uint32, right: uint32) {
+theorem uint32_eq_of_to_integer_eq(left: uint32, right: uint32) {
     requires to_integer(left) == to_integer(right);
     ensures left == right by close();
 }
@@ -1685,16 +1709,16 @@ Integer value, so the observation is injective.
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::uint32_remainder_less_than_divisor`
+### `integer::uint32_rem_lt_of_ne_zero`
 
 ```click
-theorem uint32_remainder_less_than_divisor(value: uint32, divisor: uint32) {
+theorem uint32_rem_lt_of_ne_zero(value: uint32, divisor: uint32) {
     requires divisor != 0u32;
     ensures value % divisor < divisor by {
         have to_integer(divisor) != 0 by close();
         have 0 <= to_integer(divisor) by close();
         have 0 < to_integer(divisor) by {
-            apply(integer::le_ne_lt(0, to_integer(divisor)));
+            apply(integer::lt_of_le_of_ne(0, to_integer(divisor)));
         }
         apply(integer::uint32_remainder_to_integer(value, divisor));
         apply(integer::positive_divisor_remainder_upper(to_integer(value), to_integer(divisor)));
@@ -1711,7 +1735,7 @@ theorem uint32_remainder_less_than_divisor(value: uint32, divisor: uint32) {
         have to_integer(value % divisor) + 1 <= to_integer(divisor) by {
             apply(integer::le_substitute(truncating_remainder(to_integer(value), to_integer(divisor)) + 1, to_integer(divisor), to_integer(value % divisor) + 1, to_integer(divisor)));
         }
-        apply(integer::step_le_lt(to_integer(value % divisor), to_integer(divisor)));
+        apply(integer::lt_of_add_one_le(to_integer(value % divisor), to_integer(divisor)));
     }
 }
 ```
@@ -1726,11 +1750,11 @@ The unsigned remainder is below its divisor for any dividend. The nonzero diviso
 theorem uint32_to_integer_bounds(value: uint32) {
     ensures 0 <= to_integer(value) by {
         have 0u32 <= value;
-        apply(integer::uint32_less_equal_to_integer(0u32, value));
+        apply(integer::uint32_to_integer_le(0u32, value));
     }
     ensures to_integer(value) <= 4294967295 by {
         have value <= 4294967295u32;
-        apply(integer::uint32_less_equal_to_integer(value, 4294967295u32));
+        apply(integer::uint32_to_integer_le(value, 4294967295u32));
     }
 }
 ```
@@ -1815,10 +1839,10 @@ The definedness premise excludes overflow; the equality is not unconditional.
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::int32_less_equal_to_integer`
+### `integer::int32_to_integer_le`
 
 ```click
-theorem int32_less_equal_to_integer(left: int32, right: int32) {
+theorem int32_to_integer_le(left: int32, right: int32) {
     requires left <= right;
     ensures to_integer(left) <= to_integer(right) by close();
 }
@@ -1830,10 +1854,10 @@ order between unrelated machine values.
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::int32_to_integer_less_equal_implies_less_equal`
+### `integer::int32_le_of_to_integer_le`
 
 ```click
-theorem int32_to_integer_less_equal_implies_less_equal(left: int32, right: int32) {
+theorem int32_le_of_to_integer_le(left: int32, right: int32) {
     requires to_integer(left) <= to_integer(right);
     ensures left <= right by close();
 }
@@ -1843,10 +1867,10 @@ A proved non-strict order between exact signed observations establishes the nati
 
 **Verified use:** [`mdtests/signed_integer_order_bridges.md`](https://github.com/clicklang/click/blob/master/mdtests/signed_integer_order_bridges.md).
 
-### `integer::int64_to_integer_less_equal_implies_less_equal`
+### `integer::int64_le_of_to_integer_le`
 
 ```click
-theorem int64_to_integer_less_equal_implies_less_equal(left: int64, right: int64) {
+theorem int64_le_of_to_integer_le(left: int64, right: int64) {
     requires to_integer(left) <= to_integer(right);
     ensures left <= right by close();
 }
@@ -1869,10 +1893,10 @@ axiom uint32_difference_decreases_after_increment(value: uint32, bound: uint32) 
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::int32_less_equal_and_not_less_than_implies_equal`
+### `integer::int32_eq_of_le_of_not_lt`
 
 ```click
-theorem int32_less_equal_and_not_less_than_implies_equal(left: int32, right: int32) {
+theorem int32_eq_of_le_of_not_lt(left: int32, right: int32) {
     requires left <= right;
     requires not (left < right);
 
@@ -1890,16 +1914,16 @@ theorem int32_less_equal_and_not_less_than_implies_equal(left: int32, right: int
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::int32_less_equal_and_not_equal_implies_less_than`
+### `integer::int32_lt_of_le_of_ne`
 
 ```click
-theorem int32_less_equal_and_not_equal_implies_less_than(left: int32, right: int32) {
+theorem int32_lt_of_le_of_ne(left: int32, right: int32) {
     requires left <= right;
     requires left != right;
 
     ensures left < right by {
         have to_integer(left) != to_integer(right) by close();
-        apply(integer::le_ne_lt(to_integer(left), to_integer(right)));
+        apply(integer::lt_of_le_of_ne(to_integer(left), to_integer(right)));
         close();
     }
 }
@@ -2354,7 +2378,7 @@ theorem positive_divisor_quotient_lower(n: Integer, d: Integer, bound: Integer) 
             have 0 + 1 <= d by {
                 close();
             }
-            apply(integer::step_le_lt(0, d));
+            apply(integer::lt_of_add_one_le(0, d));
             close();
         }
         have n == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
@@ -2423,7 +2447,7 @@ theorem positive_divisor_quotient_lower(n: Integer, d: Integer, bound: Integer) 
             have 0 + 1 <= d by {
                 close();
             }
-            apply(integer::step_le_lt(0, d));
+            apply(integer::lt_of_add_one_le(0, d));
             close();
         }
         have (d - 1) < d by {
@@ -2462,7 +2486,7 @@ theorem positive_divisor_quotient_upper(n: Integer, d: Integer, bound: Integer) 
             have 0 + 1 <= d by {
                 close();
             }
-            apply(integer::step_le_lt(0, d));
+            apply(integer::lt_of_add_one_le(0, d));
             close();
         }
         have n == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
@@ -2517,7 +2541,7 @@ theorem positive_divisor_quotient_upper(n: Integer, d: Integer, bound: Integer) 
             have 0 + 1 <= d by {
                 close();
             }
-            apply(integer::step_le_lt(0, d));
+            apply(integer::lt_of_add_one_le(0, d));
             close();
         }
         have (d - 1) < d by {
@@ -2749,10 +2773,10 @@ theorem negate_order(a: Integer, b: Integer) {
 }
 ```
 
-### `integer::le_transitive`
+### `integer::le_trans`
 
 ```click
-theorem le_transitive(a: Integer, b: Integer, c: Integer) {
+theorem le_trans(a: Integer, b: Integer, c: Integer) {
     requires a <= b;
     requires b <= c;
     ensures a <= c by {
@@ -2800,16 +2824,16 @@ theorem product_lower_bound(x: Integer, y: Integer, lo_x: Integer, hi_x: Integer
                 have x * lo_y == lo_y * x by { apply(integer::multiply_commutative(x, lo_y)); close(); }
                 have bound <= lo_y * x by {
                     rewrite(lo_y * x, x * lo_y);
-                    apply(integer::le_transitive(bound, lo_x * lo_y, x * lo_y));
+                    apply(integer::le_trans(bound, lo_x * lo_y, x * lo_y));
                     close();
                 }
                 rewrite(x * y, y * x);
-                apply(integer::le_transitive(bound, lo_y * x, y * x));
+                apply(integer::le_trans(bound, lo_y * x, y * x));
                 close();
             } else {
                 have lo_y < 0 by { close(); }
                 have lo_y <= 0 by {
-                    apply(integer::lt_le(lo_y, 0));
+                    apply(integer::le_of_lt(lo_y, 0));
                     close();
                 }
                 have hi_x * lo_y <= x * lo_y by {
@@ -2819,17 +2843,17 @@ theorem product_lower_bound(x: Integer, y: Integer, lo_x: Integer, hi_x: Integer
                 have x * lo_y == lo_y * x by { apply(integer::multiply_commutative(x, lo_y)); close(); }
                 have bound <= lo_y * x by {
                     rewrite(lo_y * x, x * lo_y);
-                    apply(integer::le_transitive(bound, hi_x * lo_y, x * lo_y));
+                    apply(integer::le_trans(bound, hi_x * lo_y, x * lo_y));
                     close();
                 }
                 rewrite(x * y, y * x);
-                apply(integer::le_transitive(bound, lo_y * x, y * x));
+                apply(integer::le_trans(bound, lo_y * x, y * x));
                 close();
             }
         } else {
             have x < 0 by { close(); }
                 have x <= 0 by {
-                    apply(integer::lt_le(x, 0));
+                    apply(integer::le_of_lt(x, 0));
                     close();
                 }
             have hi_y * x <= y * x by {
@@ -2844,16 +2868,16 @@ theorem product_lower_bound(x: Integer, y: Integer, lo_x: Integer, hi_x: Integer
                 have x * hi_y == hi_y * x by { apply(integer::multiply_commutative(x, hi_y)); close(); }
                 have bound <= hi_y * x by {
                     rewrite(hi_y * x, x * hi_y);
-                    apply(integer::le_transitive(bound, lo_x * hi_y, x * hi_y));
+                    apply(integer::le_trans(bound, lo_x * hi_y, x * hi_y));
                     close();
                 }
                 rewrite(x * y, y * x);
-                apply(integer::le_transitive(bound, hi_y * x, y * x));
+                apply(integer::le_trans(bound, hi_y * x, y * x));
                 close();
             } else {
                 have hi_y < 0 by { close(); }
                 have hi_y <= 0 by {
-                    apply(integer::lt_le(hi_y, 0));
+                    apply(integer::le_of_lt(hi_y, 0));
                     close();
                 }
                 have hi_x * hi_y <= x * hi_y by {
@@ -2863,11 +2887,11 @@ theorem product_lower_bound(x: Integer, y: Integer, lo_x: Integer, hi_x: Integer
                 have x * hi_y == hi_y * x by { apply(integer::multiply_commutative(x, hi_y)); close(); }
                 have bound <= hi_y * x by {
                     rewrite(hi_y * x, x * hi_y);
-                    apply(integer::le_transitive(bound, hi_x * hi_y, x * hi_y));
+                    apply(integer::le_trans(bound, hi_x * hi_y, x * hi_y));
                     close();
                 }
                 rewrite(x * y, y * x);
-                apply(integer::le_transitive(bound, hi_y * x, y * x));
+                apply(integer::le_trans(bound, hi_y * x, y * x));
                 close();
             }
         }
@@ -2902,16 +2926,16 @@ theorem product_upper_bound(x: Integer, y: Integer, lo_x: Integer, hi_x: Integer
                 have x * hi_y == hi_y * x by { apply(integer::multiply_commutative(x, hi_y)); close(); }
                 have hi_y * x <= bound by {
                     rewrite(hi_y * x, x * hi_y);
-                    apply(integer::le_transitive(x * hi_y, hi_x * hi_y, bound));
+                    apply(integer::le_trans(x * hi_y, hi_x * hi_y, bound));
                     close();
                 }
                 rewrite(x * y, y * x);
-                apply(integer::le_transitive(y * x, hi_y * x, bound));
+                apply(integer::le_trans(y * x, hi_y * x, bound));
                 close();
             } else {
                 have hi_y < 0 by { close(); }
                 have hi_y <= 0 by {
-                    apply(integer::lt_le(hi_y, 0));
+                    apply(integer::le_of_lt(hi_y, 0));
                     close();
                 }
                 have x * hi_y <= lo_x * hi_y by {
@@ -2921,17 +2945,17 @@ theorem product_upper_bound(x: Integer, y: Integer, lo_x: Integer, hi_x: Integer
                 have x * hi_y == hi_y * x by { apply(integer::multiply_commutative(x, hi_y)); close(); }
                 have hi_y * x <= bound by {
                     rewrite(hi_y * x, x * hi_y);
-                    apply(integer::le_transitive(x * hi_y, lo_x * hi_y, bound));
+                    apply(integer::le_trans(x * hi_y, lo_x * hi_y, bound));
                     close();
                 }
                 rewrite(x * y, y * x);
-                apply(integer::le_transitive(y * x, hi_y * x, bound));
+                apply(integer::le_trans(y * x, hi_y * x, bound));
                 close();
             }
         } else {
             have x < 0 by { close(); }
                 have x <= 0 by {
-                    apply(integer::lt_le(x, 0));
+                    apply(integer::le_of_lt(x, 0));
                     close();
                 }
             have y * x <= lo_y * x by {
@@ -2946,16 +2970,16 @@ theorem product_upper_bound(x: Integer, y: Integer, lo_x: Integer, hi_x: Integer
                 have x * lo_y == lo_y * x by { apply(integer::multiply_commutative(x, lo_y)); close(); }
                 have lo_y * x <= bound by {
                     rewrite(lo_y * x, x * lo_y);
-                    apply(integer::le_transitive(x * lo_y, hi_x * lo_y, bound));
+                    apply(integer::le_trans(x * lo_y, hi_x * lo_y, bound));
                     close();
                 }
                 rewrite(x * y, y * x);
-                apply(integer::le_transitive(y * x, lo_y * x, bound));
+                apply(integer::le_trans(y * x, lo_y * x, bound));
                 close();
             } else {
                 have lo_y < 0 by { close(); }
                 have lo_y <= 0 by {
-                    apply(integer::lt_le(lo_y, 0));
+                    apply(integer::le_of_lt(lo_y, 0));
                     close();
                 }
                 have x * lo_y <= lo_x * lo_y by {
@@ -2965,11 +2989,11 @@ theorem product_upper_bound(x: Integer, y: Integer, lo_x: Integer, hi_x: Integer
                 have x * lo_y == lo_y * x by { apply(integer::multiply_commutative(x, lo_y)); close(); }
                 have lo_y * x <= bound by {
                     rewrite(lo_y * x, x * lo_y);
-                    apply(integer::le_transitive(x * lo_y, lo_x * lo_y, bound));
+                    apply(integer::le_trans(x * lo_y, lo_x * lo_y, bound));
                     close();
                 }
                 rewrite(x * y, y * x);
-                apply(integer::le_transitive(y * x, lo_y * x, bound));
+                apply(integer::le_trans(y * x, lo_y * x, bound));
                 close();
             }
         }
@@ -2977,14 +3001,14 @@ theorem product_upper_bound(x: Integer, y: Integer, lo_x: Integer, hi_x: Integer
 }
 ```
 
-### `integer::int32_positive_is_nonnegative`
+### `integer::int32_nonneg_of_pos`
 
 ```click
-theorem int32_positive_is_nonnegative(value: int32) {
+theorem int32_nonneg_of_pos(value: int32) {
     requires 0 < value;
 
     ensures 0 <= value by {
-        apply(integer::lt_le(0, to_integer(value)));
+        apply(integer::le_of_lt(0, to_integer(value)));
         close();
     }
 }
@@ -3008,43 +3032,43 @@ theorem add_right_order(a: Integer, b: Integer, c: Integer) {
 }
 ```
 
-### `integer::int32_less_than_implies_less_equal`
+### `integer::int32_le_of_lt`
 
 ```click
-theorem int32_less_than_implies_less_equal(first: int32, last: int32) {
+theorem int32_le_of_lt(first: int32, last: int32) {
     requires first < last;
     ensures first <= last by {
-        apply(integer::lt_le(to_integer(first), to_integer(last)));
+        apply(integer::le_of_lt(to_integer(first), to_integer(last)));
         close();
     }
 }
 ```
 
-### `integer::int32_less_than_less_equal_transitive`
+### `integer::int32_lt_of_lt_of_le`
 
 ```click
-theorem int32_less_than_less_equal_transitive(first: int32, middle: int32, last: int32) {
+theorem int32_lt_of_lt_of_le(first: int32, middle: int32, last: int32) {
     requires first < middle;
     requires middle <= last;
     ensures first < last by {
         have to_integer(first) + 1 <= to_integer(middle) by {
-            apply(integer::lt_step_le(to_integer(first), to_integer(middle)));
+            apply(integer::add_one_le_of_lt(to_integer(first), to_integer(middle)));
             close();
         }
         have to_integer(first) + 1 <= to_integer(last) by {
-            apply(integer::le_transitive(to_integer(first) + 1, to_integer(middle), to_integer(last)));
+            apply(integer::le_trans(to_integer(first) + 1, to_integer(middle), to_integer(last)));
             close();
         }
-        apply(integer::step_le_lt(to_integer(first), to_integer(last)));
+        apply(integer::lt_of_add_one_le(to_integer(first), to_integer(last)));
         close();
     }
 }
 ```
 
-### `integer::int32_less_equal_less_than_transitive`
+### `integer::int32_lt_of_le_of_lt`
 
 ```click
-theorem int32_less_equal_less_than_transitive(first: int32, middle: int32, last: int32) {
+theorem int32_lt_of_le_of_lt(first: int32, middle: int32, last: int32) {
     requires first <= middle;
     requires middle < last;
 
@@ -3054,14 +3078,14 @@ theorem int32_less_equal_less_than_transitive(first: int32, middle: int32, last:
             close();
         }
         have (to_integer(middle) + 1) <= to_integer(last) by {
-            apply(integer::lt_step_le(to_integer(middle), to_integer(last)));
+            apply(integer::add_one_le_of_lt(to_integer(middle), to_integer(last)));
             close();
         }
         have (to_integer(first) + 1) <= to_integer(last) by {
-            apply(integer::le_transitive(to_integer(first) + 1, to_integer(middle) + 1, to_integer(last)));
+            apply(integer::le_trans(to_integer(first) + 1, to_integer(middle) + 1, to_integer(last)));
             close();
         }
-        apply(integer::step_le_lt(to_integer(first), to_integer(last)));
+        apply(integer::lt_of_add_one_le(to_integer(first), to_integer(last)));
         close();
     }
 }
@@ -3073,15 +3097,15 @@ theorem int32_less_equal_less_than_transitive(first: int32, middle: int32, last:
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::int32_less_equal_transitive`
+### `integer::int32_le_trans`
 
 ```click
-theorem int32_less_equal_transitive(first: int32, middle: int32, last: int32) {
+theorem int32_le_trans(first: int32, middle: int32, last: int32) {
     requires first <= middle;
     requires middle <= last;
 
     ensures first <= last by {
-        apply(integer::le_transitive(to_integer(first), to_integer(middle), to_integer(last)));
+        apply(integer::le_trans(to_integer(first), to_integer(middle), to_integer(last)));
         close();
     }
 }
@@ -3093,21 +3117,21 @@ theorem int32_less_equal_transitive(first: int32, middle: int32, last: int32) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::uint64_less_than_less_equal_transitive`
+### `integer::uint64_lt_of_lt_of_le`
 
 ```click
-theorem uint64_less_than_less_equal_transitive(first: uint64, middle: uint64, last: uint64) {
+theorem uint64_lt_of_lt_of_le(first: uint64, middle: uint64, last: uint64) {
     requires first < middle;
     requires middle <= last;
 
     ensures first < last by {
         have (to_integer(first) + 1) <= to_integer(middle) by {
-            apply(integer::lt_step_le(to_integer(first), to_integer(middle)));
+            apply(integer::add_one_le_of_lt(to_integer(first), to_integer(middle)));
         }
         have (to_integer(first) + 1) <= to_integer(last) by {
-            apply(integer::le_transitive(to_integer(first) + 1, to_integer(middle), to_integer(last)));
+            apply(integer::le_trans(to_integer(first) + 1, to_integer(middle), to_integer(last)));
         }
-        apply(integer::step_le_lt(to_integer(first), to_integer(last)));
+        apply(integer::lt_of_add_one_le(to_integer(first), to_integer(last)));
         close();
     }
 }
@@ -3117,15 +3141,15 @@ Transitivity of unsigned 64-bit order: `first < middle` and `middle <= last` giv
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md).
 
-### `integer::uint64_less_equal_transitive`
+### `integer::uint64_le_trans`
 
 ```click
-theorem uint64_less_equal_transitive(first: uint64, middle: uint64, last: uint64) {
+theorem uint64_le_trans(first: uint64, middle: uint64, last: uint64) {
     requires first <= middle;
     requires middle <= last;
 
     ensures first <= last by {
-        apply(integer::le_transitive(to_integer(first), to_integer(middle), to_integer(last)));
+        apply(integer::le_trans(to_integer(first), to_integer(middle), to_integer(last)));
         close();
     }
 }
@@ -3157,14 +3181,14 @@ theorem subtract_right_order(a: Integer, b: Integer, c: Integer) {
 }
 ```
 
-### `integer::lt_le_predecessor`
+### `integer::le_sub_one_of_lt`
 
 ```click
-theorem lt_le_predecessor(a: Integer, b: Integer) {
+theorem le_sub_one_of_lt(a: Integer, b: Integer) {
     requires a < b;
     ensures a <= b - 1 by {
         have a + 1 <= b by {
-            apply(integer::lt_step_le(a, b));
+            apply(integer::add_one_le_of_lt(a, b));
         }
         have (a + 1) - 1 <= b - 1 by {
             apply(integer::subtract_right_order(a + 1, b, 1));
@@ -3202,23 +3226,23 @@ theorem subtract_left_order(a: Integer, b: Integer, c: Integer) {
 }
 ```
 
-### `integer::int32_positive_predecessor_is_nonnegative`
+### `integer::int32_sub_one_nonneg_of_pos`
 
 ```click
-theorem int32_positive_predecessor_is_nonnegative(value: int32) {
+theorem int32_sub_one_nonneg_of_pos(value: int32) {
     requires 0 < value;
 
     ensures 0 <= to_integer(value - 1) by {
         have 0 <= to_integer(value) - 1 by {
-            apply(integer::lt_le_predecessor(0, to_integer(value)));
+            apply(integer::le_sub_one_of_lt(0, to_integer(value)));
         }
         have -2147483648 <= to_integer(value) - 1 by {
-            apply(integer::le_transitive(-2147483648, 0, to_integer(value) - 1));
+            apply(integer::le_trans(-2147483648, 0, to_integer(value) - 1));
         }
         have to_integer(value) - 1 <= to_integer(value) by close();
         have to_integer(value) <= 2147483647 by close();
         have to_integer(value) - 1 <= 2147483647 by {
-            apply(integer::le_transitive(to_integer(value) - 1, to_integer(value), 2147483647));
+            apply(integer::le_trans(to_integer(value) - 1, to_integer(value), 2147483647));
         }
         have defined(value - 1) by close();
         apply(integer::int32_subtract_to_integer(value, 1));
@@ -3233,23 +3257,23 @@ theorem int32_positive_predecessor_is_nonnegative(value: int32) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::int32_positive_predecessor_strictly_decreases`
+### `integer::int32_sub_one_lt_of_pos`
 
 ```click
-theorem int32_positive_predecessor_strictly_decreases(value: int32) {
+theorem int32_sub_one_lt_of_pos(value: int32) {
     requires 0 < value;
 
     ensures to_integer(value - 1) < to_integer(value) by {
         have 0 <= to_integer(value) - 1 by {
-            apply(integer::lt_le_predecessor(0, to_integer(value)));
+            apply(integer::le_sub_one_of_lt(0, to_integer(value)));
         }
         have -2147483648 <= to_integer(value) - 1 by {
-            apply(integer::le_transitive(-2147483648, 0, to_integer(value) - 1));
+            apply(integer::le_trans(-2147483648, 0, to_integer(value) - 1));
         }
         have to_integer(value) - 1 <= to_integer(value) by close();
         have to_integer(value) <= 2147483647 by close();
         have to_integer(value) - 1 <= 2147483647 by {
-            apply(integer::le_transitive(to_integer(value) - 1, to_integer(value), 2147483647));
+            apply(integer::le_trans(to_integer(value) - 1, to_integer(value), 2147483647));
         }
         have defined(value - 1) by close();
         apply(integer::int32_subtract_to_integer(value, 1));
@@ -3265,10 +3289,10 @@ theorem int32_positive_predecessor_strictly_decreases(value: int32) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::int32_nonnegative_predecessor_upper_bound`
+### `integer::int32_sub_one_le_of_nonneg_of_le`
 
 ```click
-theorem int32_nonnegative_predecessor_upper_bound(value: int32, bound: int32) {
+theorem int32_sub_one_le_of_nonneg_of_le(value: int32, bound: int32) {
     requires 0 <= value;
     requires value <= bound;
 
@@ -3278,18 +3302,18 @@ theorem int32_nonnegative_predecessor_upper_bound(value: int32, bound: int32) {
             close();
         }
         have -2147483648 <= to_integer(value) - 1 by {
-            apply(integer::le_transitive(-2147483648, 0 - 1, to_integer(value) - 1));
+            apply(integer::le_trans(-2147483648, 0 - 1, to_integer(value) - 1));
             close();
         }
         have to_integer(value) - 1 <= to_integer(value) by close();
         have to_integer(value) <= 2147483647 by close();
         have to_integer(value) - 1 <= 2147483647 by {
-            apply(integer::le_transitive(to_integer(value) - 1, to_integer(value), 2147483647));
+            apply(integer::le_trans(to_integer(value) - 1, to_integer(value), 2147483647));
             close();
         }
         have defined(value - 1) by close();
         apply(integer::int32_subtract_to_integer(value, 1));
-        apply(integer::le_transitive(to_integer(value) - 1, to_integer(value), to_integer(bound)));
+        apply(integer::le_trans(to_integer(value) - 1, to_integer(value), to_integer(bound)));
         close();
     }
 }
@@ -3301,10 +3325,10 @@ theorem int32_nonnegative_predecessor_upper_bound(value: int32, bound: int32) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::int32_nonnegative_subtract_within_value_is_defined`
+### `integer::int32_sub_defined_of_nonneg_of_le`
 
 ```click
-theorem int32_nonnegative_subtract_within_value_is_defined(value: int32, amount: int32) {
+theorem int32_sub_defined_of_nonneg_of_le(value: int32, amount: int32) {
     requires 0 <= amount;
     requires amount <= value;
 
@@ -3318,7 +3342,7 @@ theorem int32_nonnegative_subtract_within_value_is_defined(value: int32, amount:
             close();
         }
         have -2147483648 <= to_integer(value) - to_integer(amount) by {
-            apply(integer::le_transitive(-2147483648, 0, to_integer(value) - to_integer(amount)));
+            apply(integer::le_trans(-2147483648, 0, to_integer(value) - to_integer(amount)));
         }
         have to_integer(value) - to_integer(amount) <= to_integer(value) - 0 by {
             apply(integer::subtract_left_order(0, to_integer(amount), to_integer(value)));
@@ -3329,7 +3353,7 @@ theorem int32_nonnegative_subtract_within_value_is_defined(value: int32, amount:
             close();
         }
         have to_integer(value) - to_integer(amount) <= 2147483647 by {
-            apply(integer::le_transitive(to_integer(value) - to_integer(amount), to_integer(value) - 0, 2147483647));
+            apply(integer::le_trans(to_integer(value) - to_integer(amount), to_integer(value) - 0, 2147483647));
         }
         close();
     }
@@ -3342,10 +3366,10 @@ theorem int32_nonnegative_subtract_within_value_is_defined(value: int32, amount:
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::int32_nonnegative_add_within_max_is_defined`
+### `integer::int32_add_defined_of_nonneg_of_le_max_sub`
 
 ```click
-theorem int32_nonnegative_add_within_max_is_defined(value: int32, amount: int32) {
+theorem int32_add_defined_of_nonneg_of_le_max_sub(value: int32, amount: int32) {
     requires 0 <= amount;
     requires to_integer(value) <= to_integer(2147483647 - amount);
 
@@ -3353,7 +3377,7 @@ theorem int32_nonnegative_add_within_max_is_defined(value: int32, amount: int32)
         have to_integer(amount) <= 2147483647 by close();
         have amount <= 2147483647 by close();
         have defined(2147483647 - amount) by {
-            apply(integer::int32_nonnegative_subtract_within_value_is_defined(2147483647, amount));
+            apply(integer::int32_sub_defined_of_nonneg_of_le(2147483647, amount));
         }
         apply(integer::int32_subtract_to_integer(2147483647, amount));
         have to_integer(value) <= 2147483647 - to_integer(amount) by {
@@ -3388,15 +3412,15 @@ theorem int32_nonnegative_add_within_max_is_defined(value: int32, amount: int32)
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::uint32_positive_predecessor_strictly_decreases`
+### `integer::uint32_sub_one_lt_of_pos`
 
 ```click
-theorem uint32_positive_predecessor_strictly_decreases(value: uint32) {
+theorem uint32_sub_one_lt_of_pos(value: uint32) {
     requires 0u32 < value;
 
     ensures to_integer(value - 1u32) < to_integer(value) by {
         have to_integer(0u32) < to_integer(value) by close();
-        apply(integer::lt_step_le(0, to_integer(value)));
+        apply(integer::add_one_le_of_lt(0, to_integer(value)));
         have to_integer(1u32) <= to_integer(value) by close();
         have 1u32 <= value by close();
         apply(integer::uint32_subtract_to_integer(value, 1u32));
@@ -3413,19 +3437,19 @@ theorem uint32_positive_predecessor_strictly_decreases(value: uint32) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::uint32_increment_upper_bound`
+### `integer::uint32_add_one_le_of_lt`
 
 ```click
-theorem uint32_increment_upper_bound(value: uint32, upper: uint32) {
+theorem uint32_add_one_le_of_lt(value: uint32, upper: uint32) {
     requires value < upper;
 
     ensures to_integer(value + 1u32) <= to_integer(upper) by {
         have to_integer(value) + 1 <= to_integer(upper) by {
-            apply(integer::lt_step_le(to_integer(value), to_integer(upper)));
+            apply(integer::add_one_le_of_lt(to_integer(value), to_integer(upper)));
         }
         have to_integer(upper) <= 4294967295 by close();
         have to_integer(value) + 1 <= 4294967295 by {
-            apply(integer::le_transitive(to_integer(value) + 1, to_integer(upper), 4294967295));
+            apply(integer::le_trans(to_integer(value) + 1, to_integer(upper), 4294967295));
         }
         have to_integer(value) + to_integer(1u32) <= 4294967295 by close();
         apply(integer::uint32_add_to_integer(value, 1u32));
@@ -3441,15 +3465,15 @@ theorem uint32_increment_upper_bound(value: uint32, upper: uint32) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `integer::uint32_less_than_implies_positive_difference`
+### `integer::uint32_sub_pos_of_lt`
 
 ```click
-theorem uint32_less_than_implies_positive_difference(value: uint32, upper: uint32) {
+theorem uint32_sub_pos_of_lt(value: uint32, upper: uint32) {
     requires value < upper;
 
     ensures 0 < to_integer(upper - value) by {
         have to_integer(value) + 1 <= to_integer(upper) by {
-            apply(integer::lt_step_le(to_integer(value), to_integer(upper)));
+            apply(integer::add_one_le_of_lt(to_integer(value), to_integer(upper)));
         }
         have (to_integer(value) + 1) - to_integer(value) <= to_integer(upper) - to_integer(value) by {
             apply(integer::subtract_right_order(to_integer(value) + 1, to_integer(upper), to_integer(value)));
@@ -3459,9 +3483,9 @@ theorem uint32_less_than_implies_positive_difference(value: uint32, upper: uint3
             rewrite(0 + 1, (to_integer(value) + 1) - to_integer(value));
             close();
         }
-        apply(integer::step_le_lt(0, to_integer(upper) - to_integer(value)));
+        apply(integer::lt_of_add_one_le(0, to_integer(upper) - to_integer(value)));
         have to_integer(value) <= to_integer(upper) by {
-            apply(integer::lt_le(to_integer(value), to_integer(upper)));
+            apply(integer::le_of_lt(to_integer(value), to_integer(upper)));
         }
         have value <= upper by close();
         apply(integer::uint32_subtract_to_integer(upper, value));
@@ -3490,7 +3514,7 @@ theorem subtract_le(a: Integer, b: Integer, c: Integer, d: Integer) {
         have b - c <= b - d by {
             apply(integer::subtract_left_order(d, c, b));
         }
-        apply(integer::le_transitive(a - c, b - c, b - d));
+        apply(integer::le_trans(a - c, b - c, b - d));
     }
 }
 ```
@@ -3631,14 +3655,14 @@ theorem positive_divisor_quotient_upper_rounded(n: Integer, d: Integer, bound: I
             close();
         }
         have (truncating_quotient(n, d) * d) <= (bound * d) + (d - 1) by {
-            apply(integer::le_transitive((truncating_quotient(n, d) * d), n, (bound * d) + (d - 1)));
+            apply(integer::le_trans((truncating_quotient(n, d) * d), n, (bound * d) + (d - 1)));
             close();
         }
         have 0 < d by {
             have 0 + 1 <= d by {
                 close();
             }
-            apply(integer::step_le_lt(0, d));
+            apply(integer::lt_of_add_one_le(0, d));
             close();
         }
         have (d - 1) < d by {
@@ -3694,7 +3718,7 @@ theorem positive_divisor_quotient_lower_rounded(n: Integer, d: Integer, bound: I
             close();
         }
         have (bound * d) - (d - 1) <= (truncating_quotient(n, d) * d) by {
-            apply(integer::le_transitive((bound * d) - (d - 1), n, (truncating_quotient(n, d) * d)));
+            apply(integer::le_trans((bound * d) - (d - 1), n, (truncating_quotient(n, d) * d)));
             close();
         }
         have -(truncating_quotient(n, d) * d) <= -((bound * d) - (d - 1)) by {
@@ -3725,7 +3749,7 @@ theorem positive_divisor_quotient_lower_rounded(n: Integer, d: Integer, bound: I
             have 0 + 1 <= d by {
                 close();
             }
-            apply(integer::step_le_lt(0, d));
+            apply(integer::lt_of_add_one_le(0, d));
             close();
         }
         have (d - 1) < d by {
@@ -3763,11 +3787,11 @@ theorem nonnegative_dividend_remainder_upper(n: Integer, d: Integer) {
             have 0 + 1 <= d by {
                 close();
             }
-            apply(integer::step_le_lt(0, d));
+            apply(integer::lt_of_add_one_le(0, d));
             close();
         }
         have 0 <= d by {
-            apply(integer::lt_le(0, d));
+            apply(integer::le_of_lt(0, d));
             close();
         }
         have n == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
@@ -3833,11 +3857,11 @@ theorem nonpositive_dividend_remainder_lower(n: Integer, d: Integer) {
             have 0 + 1 <= d by {
                 close();
             }
-            apply(integer::step_le_lt(0, d));
+            apply(integer::lt_of_add_one_le(0, d));
             close();
         }
         have 0 <= d by {
-            apply(integer::lt_le(0, d));
+            apply(integer::le_of_lt(0, d));
             close();
         }
         have n == (truncating_quotient(n, d) * d) + truncating_remainder(n, d) by {
@@ -3935,11 +3959,11 @@ theorem quotient_upper_interval_nonnegative(n: Integer, d: Integer, numerator_bo
             close();
         }
         have numerator_bound <= bound * d + (d - 1) by {
-            apply(integer::le_transitive(numerator_bound, bound * endpoint + (endpoint - 1), bound * d + (d - 1)));
+            apply(integer::le_trans(numerator_bound, bound * endpoint + (endpoint - 1), bound * d + (d - 1)));
             close();
         }
         have n <= bound * d + (d - 1) by {
-            apply(integer::le_transitive(n, numerator_bound, bound * d + (d - 1)));
+            apply(integer::le_trans(n, numerator_bound, bound * d + (d - 1)));
             close();
         }
         if n <= 0 {
@@ -3954,14 +3978,14 @@ theorem quotient_upper_interval_nonnegative(n: Integer, d: Integer, numerator_bo
                 apply(integer::positive_divisor_quotient_upper(n, d, 0));
                 close();
             }
-            apply(integer::le_transitive(truncating_quotient(n, d), 0, bound));
+            apply(integer::le_trans(truncating_quotient(n, d), 0, bound));
             close();
         } else {
             have 0 < n by {
                 close();
             }
             have 0 <= n by {
-                apply(integer::lt_le(0, n));
+                apply(integer::le_of_lt(0, n));
                 close();
             }
             apply(integer::positive_divisor_quotient_upper_rounded(n, d, bound));
@@ -4029,11 +4053,11 @@ theorem quotient_lower_interval_nonpositive(n: Integer, d: Integer, numerator_bo
             close();
         }
         have bound * d - (d - 1) <= numerator_bound by {
-            apply(integer::le_transitive(bound * d - (d - 1), bound * endpoint - (endpoint - 1), numerator_bound));
+            apply(integer::le_trans(bound * d - (d - 1), bound * endpoint - (endpoint - 1), numerator_bound));
             close();
         }
         have bound * d - (d - 1) <= n by {
-            apply(integer::le_transitive(bound * d - (d - 1), numerator_bound, n));
+            apply(integer::le_trans(bound * d - (d - 1), numerator_bound, n));
             close();
         }
         if 0 <= n {
@@ -4048,14 +4072,14 @@ theorem quotient_lower_interval_nonpositive(n: Integer, d: Integer, numerator_bo
                 apply(integer::positive_divisor_quotient_lower(n, d, 0));
                 close();
             }
-            apply(integer::le_transitive(bound, 0, truncating_quotient(n, d)));
+            apply(integer::le_trans(bound, 0, truncating_quotient(n, d)));
             close();
         } else {
             have n < 0 by {
                 close();
             }
             have n <= 0 by {
-                apply(integer::lt_le(n, 0));
+                apply(integer::le_of_lt(n, 0));
                 close();
             }
             apply(integer::positive_divisor_quotient_lower_rounded(n, d, bound));
@@ -4101,11 +4125,11 @@ theorem quotient_upper_interval_negative(n: Integer, d: Integer, numerator_bound
             close();
         }
         have n <= bound * endpoint by {
-            apply(integer::le_transitive(n, numerator_bound, bound * endpoint));
+            apply(integer::le_trans(n, numerator_bound, bound * endpoint));
             close();
         }
         have n <= bound * d by {
-            apply(integer::le_transitive(n, bound * endpoint, bound * d));
+            apply(integer::le_trans(n, bound * endpoint, bound * d));
             close();
         }
         apply(integer::positive_divisor_quotient_upper(n, d, bound));
@@ -4150,11 +4174,11 @@ theorem quotient_lower_interval_positive(n: Integer, d: Integer, numerator_bound
             close();
         }
         have bound * d <= numerator_bound by {
-            apply(integer::le_transitive(bound * d, bound * endpoint, numerator_bound));
+            apply(integer::le_trans(bound * d, bound * endpoint, numerator_bound));
             close();
         }
         have bound * d <= n by {
-            apply(integer::le_transitive(bound * d, numerator_bound, n));
+            apply(integer::le_trans(bound * d, numerator_bound, n));
             close();
         }
         apply(integer::positive_divisor_quotient_lower(n, d, bound));
@@ -4179,24 +4203,24 @@ theorem remainder_lower_from_dividend(n: Integer, d: Integer, numerator_bound: I
                 close();
             }
             have bound <= n by {
-                apply(integer::le_transitive(bound, numerator_bound, n));
+                apply(integer::le_trans(bound, numerator_bound, n));
                 close();
             }
-            apply(integer::le_transitive(bound, n, truncating_remainder(n, d)));
+            apply(integer::le_trans(bound, n, truncating_remainder(n, d)));
             close();
         } else {
             have 0 < n by {
                 close();
             }
             have 0 <= n by {
-                apply(integer::lt_le(0, n));
+                apply(integer::le_of_lt(0, n));
                 close();
             }
             have 0 <= truncating_remainder(n, d) by {
                 apply(integer::nonnegative_dividend_remainder(n, d));
                 close();
             }
-            apply(integer::le_transitive(bound, 0, truncating_remainder(n, d)));
+            apply(integer::le_trans(bound, 0, truncating_remainder(n, d)));
             close();
         }
     }
@@ -4216,7 +4240,7 @@ theorem remainder_lower_from_divisor(n: Integer, d: Integer, endpoint: Integer, 
             have 0 + 1 <= d by {
                 close();
             }
-            apply(integer::step_le_lt(0, d));
+            apply(integer::lt_of_add_one_le(0, d));
             close();
         }
         have 1 - d <= truncating_remainder(n, d) by {
@@ -4228,10 +4252,10 @@ theorem remainder_lower_from_divisor(n: Integer, d: Integer, endpoint: Integer, 
             close();
         }
         have bound <= 1 - d by {
-            apply(integer::le_transitive(bound, 1 - endpoint, 1 - d));
+            apply(integer::le_trans(bound, 1 - endpoint, 1 - d));
             close();
         }
-        apply(integer::le_transitive(bound, 1 - d, truncating_remainder(n, d)));
+        apply(integer::le_trans(bound, 1 - d, truncating_remainder(n, d)));
         close();
     }
 }
@@ -4253,24 +4277,24 @@ theorem remainder_upper_from_dividend(n: Integer, d: Integer, numerator_bound: I
                 close();
             }
             have n <= bound by {
-                apply(integer::le_transitive(n, numerator_bound, bound));
+                apply(integer::le_trans(n, numerator_bound, bound));
                 close();
             }
-            apply(integer::le_transitive(truncating_remainder(n, d), n, bound));
+            apply(integer::le_trans(truncating_remainder(n, d), n, bound));
             close();
         } else {
             have n < 0 by {
                 close();
             }
             have n <= 0 by {
-                apply(integer::lt_le(n, 0));
+                apply(integer::le_of_lt(n, 0));
                 close();
             }
             have truncating_remainder(n, d) <= 0 by {
                 apply(integer::nonpositive_dividend_remainder(n, d));
                 close();
             }
-            apply(integer::le_transitive(truncating_remainder(n, d), 0, bound));
+            apply(integer::le_trans(truncating_remainder(n, d), 0, bound));
             close();
         }
     }
@@ -4290,7 +4314,7 @@ theorem remainder_upper_from_divisor(n: Integer, d: Integer, endpoint: Integer, 
             have 0 + 1 <= d by {
                 close();
             }
-            apply(integer::step_le_lt(0, d));
+            apply(integer::lt_of_add_one_le(0, d));
             close();
         }
         have truncating_remainder(n, d) <= d - 1 by {
@@ -4302,10 +4326,10 @@ theorem remainder_upper_from_divisor(n: Integer, d: Integer, endpoint: Integer, 
             close();
         }
         have truncating_remainder(n, d) <= endpoint - 1 by {
-            apply(integer::le_transitive(truncating_remainder(n, d), d - 1, endpoint - 1));
+            apply(integer::le_trans(truncating_remainder(n, d), d - 1, endpoint - 1));
             close();
         }
-        apply(integer::le_transitive(truncating_remainder(n, d), endpoint - 1, bound));
+        apply(integer::le_trans(truncating_remainder(n, d), endpoint - 1, bound));
         close();
     }
 }
@@ -4366,10 +4390,10 @@ theorem small_remainder_interval(n: Integer, d: Integer, lo_n: Integer, hi_n: In
 }
 ```
 
-### `integer::nonzero_from_one`
+### `integer::ne_zero_of_one_le`
 
 ```click
-theorem nonzero_from_one(d: Integer) {
+theorem ne_zero_of_one_le(d: Integer) {
     requires 1 <= d;
     let one: Integer = 1;
     ensures d != 0 by {
@@ -4385,10 +4409,10 @@ theorem nonzero_from_one(d: Integer) {
 }
 ```
 
-### `integer::nonzero_from_negative_one`
+### `integer::ne_zero_of_le_neg_one`
 
 ```click
-theorem nonzero_from_negative_one(d: Integer) {
+theorem ne_zero_of_le_neg_one(d: Integer) {
     requires d <= -1;
     let zero: Integer = 0;
     ensures d != 0 by {
@@ -4450,7 +4474,7 @@ theorem scaled_product_bounds(value: Integer, amount: Integer, size: Integer, lo
             rewrite(lower * amount, amount * lower);
             close();
         }
-        apply(integer::le_transitive(lower * size, lower * amount, value * amount));
+        apply(integer::le_trans(lower * size, lower * amount, value * amount));
         close();
     }
     ensures value * amount <= upper * size by {
@@ -4469,7 +4493,7 @@ theorem scaled_product_bounds(value: Integer, amount: Integer, size: Integer, lo
             rewrite(upper * size, size * upper);
             close();
         }
-        apply(integer::le_transitive(value * amount, upper * amount, upper * size));
+        apply(integer::le_trans(value * amount, upper * amount, upper * size));
         close();
     }
 }
@@ -5434,9 +5458,9 @@ function format_length(s: uint8[], k: uint64, remaining: int32, args: List<VarAr
 
 `click::c::stdio` states the characters C's `printf` family writes for an
 integer. The `snprintf` contract uses these functions for numeric fields
-([formatted output](../language/c.md#formatted-output)). The theorems
-`stdio::decimal_length_n` and `stdio::pow10_e` evaluate them for the
-32-bit values `%u` and `%d` convert.
+([formatted output](../language/c.md#formatted-output)). For the 32-bit values
+`%u` and `%d` convert, `stdio::decimal_length_eq_2` proves a value has
+two digits, while `stdio::pow10_2` evaluates 10 to the power of two.
 
 ### `stdio::pow10`
 
@@ -5743,143 +5767,143 @@ theorem pow10_nonzero(e: uint64) {
             reveal(stdio::pow10(19u64));
             close();
         } else {
-            have to_integer(e) <= 20 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 20)); }
-            have e < 19u64 by { apply(integer::le_ne_lt(to_integer(e), 19)); }
+            have to_integer(e) <= 20 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 20)); }
+            have e < 19u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 19)); }
             if e == 18u64 {
                 rewrite(e, 18u64);
                 reveal(stdio::pow10(18u64));
                 close();
             } else {
-                have to_integer(e) <= 19 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 19)); }
-                have e < 18u64 by { apply(integer::le_ne_lt(to_integer(e), 18)); }
+                have to_integer(e) <= 19 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 19)); }
+                have e < 18u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 18)); }
                 if e == 17u64 {
                     rewrite(e, 17u64);
                     reveal(stdio::pow10(17u64));
                     close();
                 } else {
-                    have to_integer(e) <= 18 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 18)); }
-                    have e < 17u64 by { apply(integer::le_ne_lt(to_integer(e), 17)); }
+                    have to_integer(e) <= 18 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 18)); }
+                    have e < 17u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 17)); }
                     if e == 16u64 {
                         rewrite(e, 16u64);
                         reveal(stdio::pow10(16u64));
                         close();
                     } else {
-                        have to_integer(e) <= 17 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 17)); }
-                        have e < 16u64 by { apply(integer::le_ne_lt(to_integer(e), 16)); }
+                        have to_integer(e) <= 17 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 17)); }
+                        have e < 16u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 16)); }
                         if e == 15u64 {
                             rewrite(e, 15u64);
                             reveal(stdio::pow10(15u64));
                             close();
                         } else {
-                            have to_integer(e) <= 16 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 16)); }
-                            have e < 15u64 by { apply(integer::le_ne_lt(to_integer(e), 15)); }
+                            have to_integer(e) <= 16 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 16)); }
+                            have e < 15u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 15)); }
                             if e == 14u64 {
                                 rewrite(e, 14u64);
                                 reveal(stdio::pow10(14u64));
                                 close();
                             } else {
-                                have to_integer(e) <= 15 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 15)); }
-                                have e < 14u64 by { apply(integer::le_ne_lt(to_integer(e), 14)); }
+                                have to_integer(e) <= 15 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 15)); }
+                                have e < 14u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 14)); }
                                 if e == 13u64 {
                                     rewrite(e, 13u64);
                                     reveal(stdio::pow10(13u64));
                                     close();
                                 } else {
-                                    have to_integer(e) <= 14 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 14)); }
-                                    have e < 13u64 by { apply(integer::le_ne_lt(to_integer(e), 13)); }
+                                    have to_integer(e) <= 14 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 14)); }
+                                    have e < 13u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 13)); }
                                     if e == 12u64 {
                                         rewrite(e, 12u64);
                                         reveal(stdio::pow10(12u64));
                                         close();
                                     } else {
-                                        have to_integer(e) <= 13 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 13)); }
-                                        have e < 12u64 by { apply(integer::le_ne_lt(to_integer(e), 12)); }
+                                        have to_integer(e) <= 13 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 13)); }
+                                        have e < 12u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 12)); }
                                         if e == 11u64 {
                                             rewrite(e, 11u64);
                                             reveal(stdio::pow10(11u64));
                                             close();
                                         } else {
-                                            have to_integer(e) <= 12 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 12)); }
-                                            have e < 11u64 by { apply(integer::le_ne_lt(to_integer(e), 11)); }
+                                            have to_integer(e) <= 12 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 12)); }
+                                            have e < 11u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 11)); }
                                             if e == 10u64 {
                                                 rewrite(e, 10u64);
                                                 reveal(stdio::pow10(10u64));
                                                 close();
                                             } else {
-                                                have to_integer(e) <= 11 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 11)); }
-                                                have e < 10u64 by { apply(integer::le_ne_lt(to_integer(e), 10)); }
+                                                have to_integer(e) <= 11 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 11)); }
+                                                have e < 10u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 10)); }
                                                 if e == 9u64 {
                                                     rewrite(e, 9u64);
                                                     apply(stdio::pow10_9());
                                                     rewrite(stdio::pow10(9u64), 1000000000u64);
                                                     close();
                                                 } else {
-                                                    have to_integer(e) <= 10 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 10)); }
-                                                    have e < 9u64 by { apply(integer::le_ne_lt(to_integer(e), 9)); }
+                                                    have to_integer(e) <= 10 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 10)); }
+                                                    have e < 9u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 9)); }
                                                     if e == 8u64 {
                                                         rewrite(e, 8u64);
                                                         apply(stdio::pow10_8());
                                                         rewrite(stdio::pow10(8u64), 100000000u64);
                                                         close();
                                                     } else {
-                                                        have to_integer(e) <= 9 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 9)); }
-                                                        have e < 8u64 by { apply(integer::le_ne_lt(to_integer(e), 8)); }
+                                                        have to_integer(e) <= 9 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 9)); }
+                                                        have e < 8u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 8)); }
                                                         if e == 7u64 {
                                                             rewrite(e, 7u64);
                                                             apply(stdio::pow10_7());
                                                             rewrite(stdio::pow10(7u64), 10000000u64);
                                                             close();
                                                         } else {
-                                                            have to_integer(e) <= 8 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 8)); }
-                                                            have e < 7u64 by { apply(integer::le_ne_lt(to_integer(e), 7)); }
+                                                            have to_integer(e) <= 8 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 8)); }
+                                                            have e < 7u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 7)); }
                                                             if e == 6u64 {
                                                                 rewrite(e, 6u64);
                                                                 apply(stdio::pow10_6());
                                                                 rewrite(stdio::pow10(6u64), 1000000u64);
                                                                 close();
                                                             } else {
-                                                                have to_integer(e) <= 7 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 7)); }
-                                                                have e < 6u64 by { apply(integer::le_ne_lt(to_integer(e), 6)); }
+                                                                have to_integer(e) <= 7 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 7)); }
+                                                                have e < 6u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 6)); }
                                                                 if e == 5u64 {
                                                                     rewrite(e, 5u64);
                                                                     apply(stdio::pow10_5());
                                                                     rewrite(stdio::pow10(5u64), 100000u64);
                                                                     close();
                                                                 } else {
-                                                                    have to_integer(e) <= 6 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 6)); }
-                                                                    have e < 5u64 by { apply(integer::le_ne_lt(to_integer(e), 5)); }
+                                                                    have to_integer(e) <= 6 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 6)); }
+                                                                    have e < 5u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 5)); }
                                                                     if e == 4u64 {
                                                                         rewrite(e, 4u64);
                                                                         apply(stdio::pow10_4());
                                                                         rewrite(stdio::pow10(4u64), 10000u64);
                                                                         close();
                                                                     } else {
-                                                                        have to_integer(e) <= 5 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 5)); }
-                                                                        have e < 4u64 by { apply(integer::le_ne_lt(to_integer(e), 4)); }
+                                                                        have to_integer(e) <= 5 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 5)); }
+                                                                        have e < 4u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 4)); }
                                                                         if e == 3u64 {
                                                                             rewrite(e, 3u64);
                                                                             apply(stdio::pow10_3());
                                                                             rewrite(stdio::pow10(3u64), 1000u64);
                                                                             close();
                                                                         } else {
-                                                                            have to_integer(e) <= 4 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 4)); }
-                                                                            have e < 3u64 by { apply(integer::le_ne_lt(to_integer(e), 3)); }
+                                                                            have to_integer(e) <= 4 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 4)); }
+                                                                            have e < 3u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 3)); }
                                                                             if e == 2u64 {
                                                                                 rewrite(e, 2u64);
                                                                                 apply(stdio::pow10_2());
                                                                                 rewrite(stdio::pow10(2u64), 100u64);
                                                                                 close();
                                                                             } else {
-                                                                                have to_integer(e) <= 3 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 3)); }
-                                                                                have e < 2u64 by { apply(integer::le_ne_lt(to_integer(e), 2)); }
+                                                                                have to_integer(e) <= 3 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 3)); }
+                                                                                have e < 2u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 2)); }
                                                                                 if e == 1u64 {
                                                                                     rewrite(e, 1u64);
                                                                                     apply(stdio::pow10_1());
                                                                                     rewrite(stdio::pow10(1u64), 10u64);
                                                                                     close();
                                                                                 } else {
-                                                                                    have to_integer(e) <= 2 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 2)); }
-                                                                                    have e < 1u64 by { apply(integer::le_ne_lt(to_integer(e), 1)); }
+                                                                                    have to_integer(e) <= 2 - 1 by { apply(integer::le_sub_one_of_lt(to_integer(e), 2)); }
+                                                                                    have e < 1u64 by { apply(integer::lt_of_le_of_ne(to_integer(e), 1)); }
                                                                                     have e <= 0u64 by { deduce(e < 1u64); }
                                                                                     have 0u64 <= e by { close(); }
                                                                                     have e == 0u64 by { deduce(0u64 <= e, e <= 0u64); }
@@ -5916,31 +5940,31 @@ theorem pow10_nonzero(e: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `stdio::decimal_length_1`
+### `stdio::decimal_length_eq_1`
 
 ```click
-theorem decimal_length_1(v: uint64) {
+theorem decimal_length_eq_1(v: uint64) {
     requires v < 10u64;
     ensures stdio::decimal_length(v) == 1u64 by {
         have v < 10u64 by { close(); }
-        have v < 100u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 100u64)); }
-        have v < 1000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 1000u64)); }
-        have v < 10000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 10000u64)); }
-        have v < 100000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 100000u64)); }
-        have v < 1000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 1000000u64)); }
-        have v < 10000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 10000000u64)); }
-        have v < 100000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 10000000000000000000u64)); }
+        have v < 100u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100u64)); }
+        have v < 1000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000u64)); }
+        have v < 10000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000u64)); }
+        have v < 100000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000u64)); }
+        have v < 1000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000u64)); }
+        have v < 10000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000u64)); }
+        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000000u64)); }
+        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000000u64)); }
+        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000000u64)); }
+        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000000000u64)); }
+        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000000000u64)); }
+        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000000000u64)); }
+        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000000000000u64)); }
+        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000000000000u64)); }
+        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000000000000u64)); }
+        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 100000000000000000u64)); }
+        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 1000000000000000000u64)); }
+        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10u64, 10000000000000000000u64)); }
         reveal(stdio::decimal_length(v));
         rewrite(stdio::decimal_length(v), (
             1u64
@@ -6013,32 +6037,32 @@ theorem decimal_length_1(v: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `stdio::decimal_length_2`
+### `stdio::decimal_length_eq_2`
 
 ```click
-theorem decimal_length_2(v: uint64) {
+theorem decimal_length_eq_2(v: uint64) {
     requires 10u64 <= v;
     requires v < 100u64;
     ensures stdio::decimal_length(v) == 2u64 by {
         have not (v < 10u64) by { close(); }
         have v < 100u64 by { close(); }
-        have v < 1000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 1000u64)); }
-        have v < 10000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 10000u64)); }
-        have v < 100000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 100000u64)); }
-        have v < 1000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 1000000u64)); }
-        have v < 10000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 10000000u64)); }
-        have v < 100000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 10000000000000000000u64)); }
+        have v < 1000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000u64)); }
+        have v < 10000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000u64)); }
+        have v < 100000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000u64)); }
+        have v < 1000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000u64)); }
+        have v < 10000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000u64)); }
+        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000000u64)); }
+        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000000u64)); }
+        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000000u64)); }
+        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000000000u64)); }
+        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000000000u64)); }
+        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000000000u64)); }
+        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000000000000u64)); }
+        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000000000000u64)); }
+        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000000000000u64)); }
+        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 100000000000000000u64)); }
+        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 1000000000000000000u64)); }
+        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100u64, 10000000000000000000u64)); }
         reveal(stdio::decimal_length(v));
         rewrite(stdio::decimal_length(v), (
             1u64
@@ -6111,32 +6135,32 @@ theorem decimal_length_2(v: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `stdio::decimal_length_3`
+### `stdio::decimal_length_eq_3`
 
 ```click
-theorem decimal_length_3(v: uint64) {
+theorem decimal_length_eq_3(v: uint64) {
     requires 100u64 <= v;
     requires v < 1000u64;
     ensures stdio::decimal_length(v) == 3u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_less_equal_transitive(10u64, 100u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 100u64, v)); }
         have not (v < 100u64) by { close(); }
         have v < 1000u64 by { close(); }
-        have v < 10000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 10000u64)); }
-        have v < 100000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 100000u64)); }
-        have v < 1000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 1000000u64)); }
-        have v < 10000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 10000000u64)); }
-        have v < 100000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 10000000000000000000u64)); }
+        have v < 10000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000u64)); }
+        have v < 100000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000u64)); }
+        have v < 1000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000u64)); }
+        have v < 10000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000u64)); }
+        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000000u64)); }
+        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000000u64)); }
+        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000000u64)); }
+        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000000000u64)); }
+        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000000000u64)); }
+        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000000000u64)); }
+        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000000000000u64)); }
+        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000000000000u64)); }
+        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000000000000u64)); }
+        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 100000000000000000u64)); }
+        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 1000000000000000000u64)); }
+        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000u64, 10000000000000000000u64)); }
         reveal(stdio::decimal_length(v));
         rewrite(stdio::decimal_length(v), (
             1u64
@@ -6209,32 +6233,32 @@ theorem decimal_length_3(v: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `stdio::decimal_length_4`
+### `stdio::decimal_length_eq_4`
 
 ```click
-theorem decimal_length_4(v: uint64) {
+theorem decimal_length_eq_4(v: uint64) {
     requires 1000u64 <= v;
     requires v < 10000u64;
     ensures stdio::decimal_length(v) == 4u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_less_equal_transitive(10u64, 1000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_less_equal_transitive(100u64, 1000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 1000u64, v)); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 1000u64, v)); }
         have not (v < 1000u64) by { close(); }
         have v < 10000u64 by { close(); }
-        have v < 100000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 100000u64)); }
-        have v < 1000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 1000000u64)); }
-        have v < 10000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 10000000u64)); }
-        have v < 100000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 10000000000000000000u64)); }
+        have v < 100000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000u64)); }
+        have v < 1000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000u64)); }
+        have v < 10000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000u64)); }
+        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000000u64)); }
+        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000000u64)); }
+        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000000u64)); }
+        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000000000u64)); }
+        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000000000u64)); }
+        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000000000u64)); }
+        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000000000000u64)); }
+        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000000000000u64)); }
+        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000000000000u64)); }
+        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 100000000000000000u64)); }
+        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 1000000000000000000u64)); }
+        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000u64, 10000000000000000000u64)); }
         reveal(stdio::decimal_length(v));
         rewrite(stdio::decimal_length(v), (
             1u64
@@ -6307,32 +6331,32 @@ theorem decimal_length_4(v: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `stdio::decimal_length_5`
+### `stdio::decimal_length_eq_5`
 
 ```click
-theorem decimal_length_5(v: uint64) {
+theorem decimal_length_eq_5(v: uint64) {
     requires 10000u64 <= v;
     requires v < 100000u64;
     ensures stdio::decimal_length(v) == 5u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_less_equal_transitive(10u64, 10000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_less_equal_transitive(100u64, 10000u64, v)); }
-        have not (v < 1000u64) by { apply(integer::uint64_less_equal_transitive(1000u64, 10000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 10000u64, v)); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 10000u64, v)); }
+        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 10000u64, v)); }
         have not (v < 10000u64) by { close(); }
         have v < 100000u64 by { close(); }
-        have v < 1000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 1000000u64)); }
-        have v < 10000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 10000000u64)); }
-        have v < 100000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 10000000000000000000u64)); }
+        have v < 1000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000u64)); }
+        have v < 10000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000u64)); }
+        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 100000000u64)); }
+        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000000u64)); }
+        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000000u64)); }
+        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 100000000000u64)); }
+        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000000000u64)); }
+        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000000000u64)); }
+        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 100000000000000u64)); }
+        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000000000000u64)); }
+        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000000000000u64)); }
+        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 100000000000000000u64)); }
+        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 1000000000000000000u64)); }
+        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000u64, 10000000000000000000u64)); }
         reveal(stdio::decimal_length(v));
         rewrite(stdio::decimal_length(v), (
             1u64
@@ -6405,32 +6429,32 @@ theorem decimal_length_5(v: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `stdio::decimal_length_6`
+### `stdio::decimal_length_eq_6`
 
 ```click
-theorem decimal_length_6(v: uint64) {
+theorem decimal_length_eq_6(v: uint64) {
     requires 100000u64 <= v;
     requires v < 1000000u64;
     ensures stdio::decimal_length(v) == 6u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_less_equal_transitive(10u64, 100000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_less_equal_transitive(100u64, 100000u64, v)); }
-        have not (v < 1000u64) by { apply(integer::uint64_less_equal_transitive(1000u64, 100000u64, v)); }
-        have not (v < 10000u64) by { apply(integer::uint64_less_equal_transitive(10000u64, 100000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 100000u64, v)); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 100000u64, v)); }
+        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 100000u64, v)); }
+        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 100000u64, v)); }
         have not (v < 100000u64) by { close(); }
         have v < 1000000u64 by { close(); }
-        have v < 10000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 10000000u64)); }
-        have v < 100000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 10000000000000000000u64)); }
+        have v < 10000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000u64)); }
+        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 100000000u64)); }
+        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 1000000000u64)); }
+        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000000u64)); }
+        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 100000000000u64)); }
+        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 1000000000000u64)); }
+        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000000000u64)); }
+        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 100000000000000u64)); }
+        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 1000000000000000u64)); }
+        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000000000000u64)); }
+        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 100000000000000000u64)); }
+        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 1000000000000000000u64)); }
+        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000u64, 10000000000000000000u64)); }
         reveal(stdio::decimal_length(v));
         rewrite(stdio::decimal_length(v), (
             1u64
@@ -6503,32 +6527,32 @@ theorem decimal_length_6(v: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `stdio::decimal_length_7`
+### `stdio::decimal_length_eq_7`
 
 ```click
-theorem decimal_length_7(v: uint64) {
+theorem decimal_length_eq_7(v: uint64) {
     requires 1000000u64 <= v;
     requires v < 10000000u64;
     ensures stdio::decimal_length(v) == 7u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_less_equal_transitive(10u64, 1000000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_less_equal_transitive(100u64, 1000000u64, v)); }
-        have not (v < 1000u64) by { apply(integer::uint64_less_equal_transitive(1000u64, 1000000u64, v)); }
-        have not (v < 10000u64) by { apply(integer::uint64_less_equal_transitive(10000u64, 1000000u64, v)); }
-        have not (v < 100000u64) by { apply(integer::uint64_less_equal_transitive(100000u64, 1000000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 1000000u64, v)); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 1000000u64, v)); }
+        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 1000000u64, v)); }
+        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 1000000u64, v)); }
+        have not (v < 100000u64) by { apply(integer::uint64_le_trans(100000u64, 1000000u64, v)); }
         have not (v < 1000000u64) by { close(); }
         have v < 10000000u64 by { close(); }
-        have v < 100000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 100000000u64)); }
-        have v < 1000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 10000000000000000000u64)); }
+        have v < 100000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 100000000u64)); }
+        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 1000000000u64)); }
+        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 10000000000u64)); }
+        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 100000000000u64)); }
+        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 1000000000000u64)); }
+        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 10000000000000u64)); }
+        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 100000000000000u64)); }
+        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 1000000000000000u64)); }
+        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 10000000000000000u64)); }
+        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 100000000000000000u64)); }
+        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 1000000000000000000u64)); }
+        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000u64, 10000000000000000000u64)); }
         reveal(stdio::decimal_length(v));
         rewrite(stdio::decimal_length(v), (
             1u64
@@ -6601,32 +6625,32 @@ theorem decimal_length_7(v: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `stdio::decimal_length_8`
+### `stdio::decimal_length_eq_8`
 
 ```click
-theorem decimal_length_8(v: uint64) {
+theorem decimal_length_eq_8(v: uint64) {
     requires 10000000u64 <= v;
     requires v < 100000000u64;
     ensures stdio::decimal_length(v) == 8u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_less_equal_transitive(10u64, 10000000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_less_equal_transitive(100u64, 10000000u64, v)); }
-        have not (v < 1000u64) by { apply(integer::uint64_less_equal_transitive(1000u64, 10000000u64, v)); }
-        have not (v < 10000u64) by { apply(integer::uint64_less_equal_transitive(10000u64, 10000000u64, v)); }
-        have not (v < 100000u64) by { apply(integer::uint64_less_equal_transitive(100000u64, 10000000u64, v)); }
-        have not (v < 1000000u64) by { apply(integer::uint64_less_equal_transitive(1000000u64, 10000000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 10000000u64, v)); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 10000000u64, v)); }
+        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 10000000u64, v)); }
+        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 10000000u64, v)); }
+        have not (v < 100000u64) by { apply(integer::uint64_le_trans(100000u64, 10000000u64, v)); }
+        have not (v < 1000000u64) by { apply(integer::uint64_le_trans(1000000u64, 10000000u64, v)); }
         have not (v < 10000000u64) by { close(); }
         have v < 100000000u64 by { close(); }
-        have v < 1000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 1000000000u64)); }
-        have v < 10000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 10000000000000000000u64)); }
+        have v < 1000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 1000000000u64)); }
+        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 10000000000u64)); }
+        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 100000000000u64)); }
+        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 1000000000000u64)); }
+        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 10000000000000u64)); }
+        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 100000000000000u64)); }
+        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 1000000000000000u64)); }
+        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 10000000000000000u64)); }
+        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 100000000000000000u64)); }
+        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 1000000000000000000u64)); }
+        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 100000000u64, 10000000000000000000u64)); }
         reveal(stdio::decimal_length(v));
         rewrite(stdio::decimal_length(v), (
             1u64
@@ -6699,32 +6723,32 @@ theorem decimal_length_8(v: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `stdio::decimal_length_9`
+### `stdio::decimal_length_eq_9`
 
 ```click
-theorem decimal_length_9(v: uint64) {
+theorem decimal_length_eq_9(v: uint64) {
     requires 100000000u64 <= v;
     requires v < 1000000000u64;
     ensures stdio::decimal_length(v) == 9u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_less_equal_transitive(10u64, 100000000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_less_equal_transitive(100u64, 100000000u64, v)); }
-        have not (v < 1000u64) by { apply(integer::uint64_less_equal_transitive(1000u64, 100000000u64, v)); }
-        have not (v < 10000u64) by { apply(integer::uint64_less_equal_transitive(10000u64, 100000000u64, v)); }
-        have not (v < 100000u64) by { apply(integer::uint64_less_equal_transitive(100000u64, 100000000u64, v)); }
-        have not (v < 1000000u64) by { apply(integer::uint64_less_equal_transitive(1000000u64, 100000000u64, v)); }
-        have not (v < 10000000u64) by { apply(integer::uint64_less_equal_transitive(10000000u64, 100000000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 100000000u64, v)); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 100000000u64, v)); }
+        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 100000000u64, v)); }
+        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 100000000u64, v)); }
+        have not (v < 100000u64) by { apply(integer::uint64_le_trans(100000u64, 100000000u64, v)); }
+        have not (v < 1000000u64) by { apply(integer::uint64_le_trans(1000000u64, 100000000u64, v)); }
+        have not (v < 10000000u64) by { apply(integer::uint64_le_trans(10000000u64, 100000000u64, v)); }
         have not (v < 100000000u64) by { close(); }
         have v < 1000000000u64 by { close(); }
-        have v < 10000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 10000000000u64)); }
-        have v < 100000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 10000000000000000000u64)); }
+        have v < 10000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 10000000000u64)); }
+        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 100000000000u64)); }
+        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 1000000000000u64)); }
+        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 10000000000000u64)); }
+        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 100000000000000u64)); }
+        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 1000000000000000u64)); }
+        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 10000000000000000u64)); }
+        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 100000000000000000u64)); }
+        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 1000000000000000000u64)); }
+        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 1000000000u64, 10000000000000000000u64)); }
         reveal(stdio::decimal_length(v));
         rewrite(stdio::decimal_length(v), (
             1u64
@@ -6797,32 +6821,32 @@ theorem decimal_length_9(v: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
-### `stdio::decimal_length_10`
+### `stdio::decimal_length_eq_10`
 
 ```click
-theorem decimal_length_10(v: uint64) {
+theorem decimal_length_eq_10(v: uint64) {
     requires 1000000000u64 <= v;
     requires v < 10000000000u64;
     ensures stdio::decimal_length(v) == 10u64 by {
-        have not (v < 10u64) by { apply(integer::uint64_less_equal_transitive(10u64, 1000000000u64, v)); }
-        have not (v < 100u64) by { apply(integer::uint64_less_equal_transitive(100u64, 1000000000u64, v)); }
-        have not (v < 1000u64) by { apply(integer::uint64_less_equal_transitive(1000u64, 1000000000u64, v)); }
-        have not (v < 10000u64) by { apply(integer::uint64_less_equal_transitive(10000u64, 1000000000u64, v)); }
-        have not (v < 100000u64) by { apply(integer::uint64_less_equal_transitive(100000u64, 1000000000u64, v)); }
-        have not (v < 1000000u64) by { apply(integer::uint64_less_equal_transitive(1000000u64, 1000000000u64, v)); }
-        have not (v < 10000000u64) by { apply(integer::uint64_less_equal_transitive(10000000u64, 1000000000u64, v)); }
-        have not (v < 100000000u64) by { apply(integer::uint64_less_equal_transitive(100000000u64, 1000000000u64, v)); }
+        have not (v < 10u64) by { apply(integer::uint64_le_trans(10u64, 1000000000u64, v)); }
+        have not (v < 100u64) by { apply(integer::uint64_le_trans(100u64, 1000000000u64, v)); }
+        have not (v < 1000u64) by { apply(integer::uint64_le_trans(1000u64, 1000000000u64, v)); }
+        have not (v < 10000u64) by { apply(integer::uint64_le_trans(10000u64, 1000000000u64, v)); }
+        have not (v < 100000u64) by { apply(integer::uint64_le_trans(100000u64, 1000000000u64, v)); }
+        have not (v < 1000000u64) by { apply(integer::uint64_le_trans(1000000u64, 1000000000u64, v)); }
+        have not (v < 10000000u64) by { apply(integer::uint64_le_trans(10000000u64, 1000000000u64, v)); }
+        have not (v < 100000000u64) by { apply(integer::uint64_le_trans(100000000u64, 1000000000u64, v)); }
         have not (v < 1000000000u64) by { close(); }
         have v < 10000000000u64 by { close(); }
-        have v < 100000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000000u64, 100000000000u64)); }
-        have v < 1000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000000u64, 1000000000000u64)); }
-        have v < 10000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000000u64, 10000000000000u64)); }
-        have v < 100000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000000u64, 100000000000000u64)); }
-        have v < 1000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000000u64, 1000000000000000u64)); }
-        have v < 10000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000000u64, 10000000000000000u64)); }
-        have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000000u64, 100000000000000000u64)); }
-        have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000000u64, 1000000000000000000u64)); }
-        have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000000u64, 10000000000000000000u64)); }
+        have v < 100000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 100000000000u64)); }
+        have v < 1000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 1000000000000u64)); }
+        have v < 10000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 10000000000000u64)); }
+        have v < 100000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 100000000000000u64)); }
+        have v < 1000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 1000000000000000u64)); }
+        have v < 10000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 10000000000000000u64)); }
+        have v < 100000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 100000000000000000u64)); }
+        have v < 1000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 1000000000000000000u64)); }
+        have v < 10000000000000000000u64 by { apply(integer::uint64_lt_of_lt_of_le(v, 10000000000u64, 10000000000000000000u64)); }
         reveal(stdio::decimal_length(v));
         rewrite(stdio::decimal_length(v), (
             1u64
@@ -7125,19 +7149,12 @@ returns `1` for positive infinity, `-1` for negative infinity, and `0` for
 finite values and NaNs. The projection widens a `float` argument to `double`
 exactly for this classification.
 
-## `click::c::string`
+## Formatted output contracts
 
-`library/c/string.interface.click` defines the C library contracts and the proof
-vocabulary for C strings. A C declaration or call brings the modeled
-contracts. To use a proof helper, a sidecar can name its full path or import
-the module. For example, `import click::c::string::{cstr_at, readable};`
-selects the C-string resource and its readability predicate.
-
-### External C contracts
-
-These declarations cover the narrow byte-oriented libc slice supported by Click.
-They are body-less assumptions: callers must satisfy their requirements, and
-Click does not verify an implementation of the external function.
+Click loads the contracts in `library/c/fprintf.interface.click`,
+`library/c/printf.interface.click` and `library/c/snprintf.interface.click`
+for the corresponding C calls. They use the [stdio](#clickcstdio)
+specification module. See [formatted output](../language/c.md#formatted-output).
 
 ### `fprintf`
 
@@ -7254,6 +7271,20 @@ views for any `%s` arguments. The result counts the full output even when
 byte is the terminator when the result does not fit.
 
 **Verified use:** [`mdtests/snprintf_counts_the_characters_that_do_not_fit.md`](https://github.com/clicklang/click/blob/master/mdtests/snprintf_counts_the_characters_that_do_not_fit.md).
+
+## `click::c::string`
+
+`library/c/string.interface.click` defines the C library contracts and the proof
+vocabulary for C strings. A C declaration or call brings the modeled
+contracts. To use a proof helper, a sidecar can name its full path or import
+the module. For example, `import click::c::string::{cstr_at, readable};`
+selects the C-string resource and its readability predicate.
+
+### External C contracts
+
+These declarations cover the narrow byte-oriented libc slice supported by Click.
+They are body-less assumptions: callers must satisfy their requirements, and
+Click does not verify an implementation of the external function.
 
 ### `memcpy`
 
@@ -7626,9 +7657,11 @@ theorem len_has_terminator(bytes: uint8[], len: uint64) {
 
 ## C++ standard library interfaces
 
-Source: `library/cpp/span.interface.click`, `library/cpp/array.interface.click` and
-`library/cpp/as_writable_bytes.interface.click`. These files are not modules: the C++
-importer adds the selected contracts to the sidecar's environment and writes each
+The C++ importer selects contracts from `library/cpp/memcpy.interface.click`,
+`library/cpp/vector.interface.click`, `library/cpp/span_state_contracts.interface.click`,
+`library/cpp/span.interface.click`, `library/cpp/array.interface.click` and
+`library/cpp/as_writable_bytes.interface.click`. The importer adds the selected
+contracts to the sidecar and writes each
 `template<...> extern` block out at each element type and extent a call
 names, `std::span<int>::size`. Its name table,
 `src/languages/cpp/standard_library.rs`, lists the functions and element
@@ -10039,26 +10072,6 @@ their usual evaluation obligations.
 
 **Verified use:** [`mdtests/separation_rebase.md`](https://github.com/clicklang/click/blob/master/mdtests/separation_rebase.md).
 
-## Namespace and extension rules
-
-Library functions, predicates and theorems have qualified names, such as
-`click::integer::multiply_add`, so a user declaration may share a library
-declaration's bare name; the file then writes the library's by its path. A
-selective import of a name the file also declares is refused. Library types,
-constructors and resources keep bare names, which a user definition can't
-redefine. A C function contract can have the same name as a library pure
-function when no user Click definition creates a conflict.
-
-To add a public symbol:
-
-1. Add its declaration to the `library/` module for its topic.
-2. Add a focused mdtest that uses it from an ordinary sidecar.
-3. Add its semantic entry here; the inventory and exact-declaration checks fail
-   until this page agrees with the source.
-4. Add general prover or kernel support only when the definition exposes a
-   reusable reasoning gap. Don't hard-code a domain-specific library name into
-   the kernel merely because it is useful.
-
 ### `separation::separate_adjacent_ranges`
 
 ```click
@@ -10078,18 +10091,22 @@ inspect memory history or search for ranges.
 
 **Verified use:** [`mdtests/separation_adjacent_ranges.md`](https://github.com/clicklang/click/blob/master/mdtests/separation_adjacent_ranges.md).
 
-### `integer::lt_le`
+## Additional integer laws
+
+These declarations belong to [`click::integer`](#clickinteger).
+
+### `integer::le_of_lt`
 
 ```click
-theorem lt_le(a: Integer, b: Integer) {
+theorem le_of_lt(a: Integer, b: Integer) {
     requires a < b;
     ensures a <= b by {
         have a + 1 <= b by {
-            apply(integer::lt_step_le(a, b));
+            apply(integer::add_one_le_of_lt(a, b));
             close();
         }
         have a <= a + 1 by { close(); }
-        apply(integer::le_transitive(a, a + 1, b));
+        apply(integer::le_trans(a, a + 1, b));
         close();
     }
 }
@@ -10185,30 +10202,30 @@ theorem nonnegative_quotient_from_remainder(n: Integer, d: Integer, q: Integer, 
 }
 ```
 
-### `integer::uint32_less_than_divisor_implies_remainder_is_value`
+### `integer::uint32_rem_eq_self_of_lt`
 
 ```click
-theorem uint32_less_than_divisor_implies_remainder_is_value(value: uint32, divisor: uint32) {
+theorem uint32_rem_eq_self_of_lt(value: uint32, divisor: uint32) {
     requires value < divisor;
     ensures value % divisor == value by {
         if divisor != 0u32 {
             have 0 <= to_integer(value) by close();
             have to_integer(value) + 1 <= to_integer(divisor) by {
-                apply(integer::lt_step_le(to_integer(value), to_integer(divisor)));
+                apply(integer::add_one_le_of_lt(to_integer(value), to_integer(divisor)));
             }
             have 0 + 1 <= to_integer(divisor) by {
                 have 0 + 1 <= to_integer(value) + 1 by {
                     apply(integer::add_right_order(0, to_integer(value), 1));
                 }
-                apply(integer::le_transitive(0 + 1, to_integer(value) + 1, to_integer(divisor)));
+                apply(integer::le_trans(0 + 1, to_integer(value) + 1, to_integer(divisor)));
             }
             have 1 <= to_integer(divisor) by close();
             have 0 < to_integer(divisor) by {
-                apply(integer::step_le_lt(0, to_integer(divisor)));
+                apply(integer::lt_of_add_one_le(0, to_integer(divisor)));
             }
             have to_integer(divisor) != 0 by close();
             have to_integer(value) <= to_integer(divisor) - 1 by {
-                apply(integer::lt_le_predecessor(to_integer(value), to_integer(divisor)));
+                apply(integer::le_sub_one_of_lt(to_integer(value), to_integer(divisor)));
             }
             have to_integer(value) == 0 * to_integer(divisor) + to_integer(value) by close();
             apply(integer::nonnegative_quotient_from_remainder(to_integer(value), to_integer(divisor), 0, to_integer(value)));
@@ -10255,7 +10272,7 @@ theorem nonnegative_quotient_shift(x: Integer, d: Integer, k: Integer) {
     requires 0 <= x;
     requires 0 <= k;
     ensures truncating_quotient(x + d * k, d) == truncating_quotient(x, d) + k by {
-        have 0 <= d by { apply(integer::le_transitive(0, 1, d)); close(); }
+        have 0 <= d by { apply(integer::le_trans(0, 1, d)); close(); }
         have 0 * d <= k * d by {
             apply(integer::multiply_order_nonnegative(0, k, d));
             close();
@@ -10280,7 +10297,7 @@ theorem nonnegative_quotient_shift(x: Integer, d: Integer, k: Integer) {
             apply(integer::nonnegative_dividend_remainder(x, d));
             close();
         }
-        have 0 < d by { apply(integer::step_le_lt(0, d)); close(); }
+        have 0 < d by { apply(integer::lt_of_add_one_le(0, d)); close(); }
         have truncating_remainder(x, d) <= d - 1 by {
             apply(integer::positive_divisor_remainder_upper(x, d));
             close();
@@ -11624,8 +11641,8 @@ theorem power_of_two_positive(k: int32) {
             close();
         } else {
             have 0 < k by { close(); }
-            apply(integer::int32_positive_predecessor_is_nonnegative(k));
-            apply(integer::int32_positive_predecessor_strictly_decreases(k));
+            apply(integer::int32_sub_one_nonneg_of_pos(k));
+            apply(integer::int32_sub_one_lt_of_pos(k));
             apply(ih(k - 1));
             reveal(integer::power_of_two(k));
             close();
@@ -11774,8 +11791,8 @@ theorem uint64_and_low_mask_split(k: int32) {
             } } }
         } else {
             have 0 < k by { close(); }
-            apply(integer::int32_positive_predecessor_is_nonnegative(k));
-            apply(integer::int32_positive_predecessor_strictly_decreases(k));
+            apply(integer::int32_sub_one_nonneg_of_pos(k));
+            apply(integer::int32_sub_one_lt_of_pos(k));
             apply(ih(k - 1));
             apply(integer::uint64_and_low_mask_step(k, k - 1));
             close();
@@ -11955,8 +11972,8 @@ theorem uint64_or_low_bits_split(k: int32) {
             } } } }
         } else {
             have 0 < k by { close(); }
-            apply(integer::int32_positive_predecessor_is_nonnegative(k));
-            apply(integer::int32_positive_predecessor_strictly_decreases(k));
+            apply(integer::int32_sub_one_nonneg_of_pos(k));
+            apply(integer::int32_sub_one_lt_of_pos(k));
             apply(ih(k - 1));
             apply(integer::uint64_or_low_bits_step(k, k - 1));
             close();
@@ -12142,7 +12159,8 @@ theorem uint64_shift_left_exact(x: uint64, k: int32) {
 ## Floating-point order
 
 [`library/float_order.click`](https://github.com/clicklang/click/blob/master/library/float_order.click) provides
-local transitivity laws for IEEE comparisons. The two true premises exclude
+axioms for IEEE comparisons, rounding and arithmetic bounds.
+For transitivity, the two true premises exclude
 NaN from every operand. Infinities and signed zeros obey the same laws.
 Use these with an explicitly stated intermediate endpoint.
 
@@ -13217,3 +13235,23 @@ axiom float64_subtract_finite_monotone(c: double, a: double, b: double) {
     ensures a - c <= b - c and c - b <= c - a;
 }
 ```
+
+## Namespace and extension rules
+
+Library functions, predicates and theorems have qualified names, such as
+`click::integer::multiply_add`, so a user declaration may share a library
+declaration's bare name; the file then writes the library's by its path. A
+selective import of a name the file also declares is refused. Library types,
+constructors and resources keep bare names, which a user definition can't
+redefine. A C function contract can have the same name as a library pure
+function when no user Click definition creates a conflict.
+
+To add a public symbol:
+
+1. Add its declaration to the `library/` module for its topic.
+2. Add a focused mdtest that uses it from an ordinary sidecar.
+3. Add its semantic entry here; the inventory and exact-declaration checks fail
+   until this page agrees with the source.
+4. Add general prover or kernel support only when the definition exposes a
+   reusable reasoning gap. Don't hard-code a domain-specific library name into
+   the kernel merely because it is useful.
