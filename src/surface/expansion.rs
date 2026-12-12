@@ -236,9 +236,29 @@ pub fn expand_c_claim_source(
     claim: ContractProofClaim,
 ) -> Result<String, ClickError> {
     let sources = ProgramSourceContext::bundle(c_sources);
-    let file = parse_source_with_c_layouts(click_source, c_sources)?;
+    let file = parse_source_with_program_layouts_context(click_source, &sources)?;
+    expand_function_claim(
+        None,
+        click_source,
+        &ProgramInputs::Bundle(c_sources.to_vec()),
+        &sources,
+        &file,
+        function_name,
+        claim,
+    )
+}
+
+fn expand_function_claim(
+    project: Option<&ClickProject>,
+    click_source: &str,
+    inputs: &ProgramInputs<'_>,
+    sources: &ProgramSourceContext<'_>,
+    file: &ClickFile,
+    function_name: &str,
+    claim: ContractProofClaim,
+) -> Result<String, ClickError> {
     let tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
-    let function_block = proof_function_blocks(&file)
+    let function_block = proof_function_blocks(file)
         .find(|function| function.signature().name() == function_name)
         .ok_or_else(|| ClickError::new(format!("unknown function `{function_name}`")))?;
     let function = DeclarationSources::new(&tokens).function(function_block)?;
@@ -249,7 +269,10 @@ pub fn expand_c_claim_source(
         find_claim_proof_edit(&tokens, &function, function_block, claim)?
     };
     let target = position_at_offset(click_source, edit.selector());
-    let verified = verify_c_sources_at(click_source, c_sources, target.line, target.column)?;
+    let verified = match project {
+        Some(project) => verify_project_at(project, inputs, target.line, target.column)?,
+        None => verify_sources_at(click_source, inputs, target.line, target.column)?,
+    };
     let theorem = select_expansion_theorem(&verified, function_name, claim)?;
     let replacement = claim_expansion_source(click_source, theorem)?;
     let span = edit.span();
@@ -268,7 +291,15 @@ pub fn expand_c_claim_source(
         }
     };
     let expanded = splice_source(click_source, &tokens, span, &replacement)?;
-    checked_expanded_source(click_source, &sources, &replacement, expanded).map_err(|error| {
+    let checked = if let Some(project) = project {
+        let rewritten = project.with_entry_source(expanded.clone());
+        let rewritten_sources = ProgramSourceContext::of(inputs)?.with_click_project(&rewritten);
+        resolve_click_project_context(&rewritten, &rewritten_sources)
+    } else {
+        parse_source_with_program_layouts_context(&expanded, sources)
+    };
+    checked.map(|_| expanded).map_err(|error| {
+        let error = unparseable_expansion_error_for_file(&replacement, error, Some(file));
         error.with_context(format!(
             "expanding `{function_name}` {} at {target}",
             claim.describe()
@@ -333,110 +364,6 @@ pub(super) fn expand_verified_function_claim_with_span(
     }))
 }
 
-fn expand_project_claim_source(
-    project: &ClickProject,
-    inputs: &ProgramInputs<'_>,
-    function_name: &str,
-    claim: ContractProofClaim,
-) -> Result<String, ClickError> {
-    let click_source = project
-        .entry_source()
-        .ok_or_else(|| ClickError::new(format!("missing entry module `{}`", project.entry())))?;
-    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
-    let file = resolve_click_project_context(project, &sources)?;
-    let tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
-    let function_block = proof_function_blocks(&file)
-        .find(|function| function.signature().name() == function_name)
-        .ok_or_else(|| ClickError::new(format!("unknown function `{function_name}`")))?;
-    let function = DeclarationSources::new(&tokens).function(function_block)?;
-    let claim = covering_claim(function_block, claim);
-    let edit = if claim == ContractProofClaim::Grouped {
-        find_grouped_proof_edit(&tokens, &function, function_block)?
-    } else {
-        find_claim_proof_edit(&tokens, &function, function_block, claim)?
-    };
-    let target = position_at_offset(click_source, edit.selector());
-    let verified = verify_project_at(project, inputs, target.line, target.column)?;
-    let theorem = select_expansion_theorem(&verified, function_name, claim)?;
-    let replacement = claim_expansion_source(click_source, theorem)?;
-    let span = edit.span();
-    let replacement = indent_replacement(click_source, span.start, &replacement);
-    let replacement = match edit {
-        ProofSourceEdit::Explicit(_) => replacement,
-        ProofSourceEdit::DefaultTerminator { .. } => {
-            let separator = click_source[..span.start]
-                .chars()
-                .next_back()
-                .is_some_and(|character| !character.is_whitespace());
-            format!("{}{replacement}", if separator { " " } else { "" })
-        }
-        ProofSourceEdit::OmittedLoopPhase { .. } => unreachable!(),
-    };
-    let expanded = splice_source(click_source, &tokens, span, &replacement)?;
-    let rewritten = project.with_entry_source(expanded.clone());
-    let rewritten_sources = ProgramSourceContext::of(inputs)?.with_click_project(&rewritten);
-    resolve_click_project_context(&rewritten, &rewritten_sources)
-        .map(|_| expanded)
-        .map_err(|error| {
-            unparseable_expansion_error_for_file(&replacement, error, Some(&file)).with_context(
-                format!(
-                    "expanding `{function_name}` {} at {target}",
-                    claim.describe()
-                ),
-            )
-        })
-}
-
-fn expand_c_prepared_claim_source(
-    click_source: &str,
-    imports: &[crate::languages::c::compiler_import::PreparedCImport],
-    function_name: &str,
-    claim: ContractProofClaim,
-) -> Result<String, ClickError> {
-    let sources = ProgramSourceContext::prepared(imports);
-    let file = parse_source_with_program_layouts_context(click_source, &sources)?;
-    let tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
-    let function_block = proof_function_blocks(&file)
-        .find(|function| function.signature().name() == function_name)
-        .ok_or_else(|| ClickError::new(format!("unknown function `{function_name}`")))?;
-    let function = DeclarationSources::new(&tokens).function(function_block)?;
-    let claim = covering_claim(function_block, claim);
-    let edit = if claim == ContractProofClaim::Grouped {
-        find_grouped_proof_edit(&tokens, &function, function_block)?
-    } else {
-        find_claim_proof_edit(&tokens, &function, function_block, claim)?
-    };
-    let target = position_at_offset(click_source, edit.selector());
-    let verified = verify_sources_at(
-        click_source,
-        &ProgramInputs::Prepared(imports),
-        target.line,
-        target.column,
-    )?;
-    let theorem = select_expansion_theorem(&verified, function_name, claim)?;
-    let replacement = claim_expansion_source(click_source, theorem)?;
-    let span = edit.span();
-    let replacement = indent_replacement(click_source, span.start, &replacement);
-    let replacement = match edit {
-        ProofSourceEdit::Explicit(_) => replacement,
-        ProofSourceEdit::DefaultTerminator { .. } => {
-            let separator = click_source[..span.start]
-                .chars()
-                .next_back()
-                .is_some_and(|character| !character.is_whitespace());
-            format!("{}{replacement}", if separator { " " } else { "" })
-        }
-        ProofSourceEdit::OmittedLoopPhase { .. } => unreachable!(),
-    };
-    let expanded = splice_source(click_source, &tokens, span, &replacement)?;
-    checked_expanded_source(click_source, &sources, &replacement, expanded).map_err(|error| {
-        error.with_context(format!(
-            "expanding `{function_name}` {} at {target}",
-            claim.describe()
-        ))
-    })
-}
-
 /// Use the same claim labels for every source/import route. A selected
 /// exceptional ensure must remain exceptional through lookup; covering_claim
 /// subsequently selects the grouped proof when that is its producer.
@@ -480,35 +407,14 @@ pub fn expand_c_claim_source_by_label(
     c_sources: &[(&str, &str)],
     claim_label: &str,
 ) -> Result<String, ClickError> {
-    let file = parse_source_with_c_layouts(click_source, c_sources)?;
-    for theorem in file.theorem_definitions() {
-        if let Some(index) = theorem.ensure_index_by_label(claim_label) {
-            return expand_pure_theorem_source(click_source, c_sources, theorem.name(), index);
-        }
-    }
-    for function in proof_function_blocks(&file) {
-        if let Some(claim) = function_expansion_claim_by_label(function, claim_label) {
-            return expand_c_claim_source(
-                click_source,
-                c_sources,
-                function.signature().name(),
-                claim,
-            );
-        }
-    }
-    if let Some(expansion) = expand_loop_phase_claim(
+    expand_labeled_claim(
         None,
         click_source,
         &ProgramInputs::Bundle(c_sources.to_vec()),
-        &ProgramSourceContext::bundle(c_sources),
-        &file,
         claim_label,
-    )? {
-        return Ok(expansion.source);
-    }
-    Err(ClickError::new(format!(
-        "could not locate function claim `{claim_label}`"
-    )))
+        ClaimLookup::Source,
+    )
+    .map(|expanded| expanded.source)
 }
 
 pub fn expand_project_claim_source_by_label(
@@ -516,49 +422,17 @@ pub fn expand_project_claim_source_by_label(
     inputs: &ProgramInputs<'_>,
     claim_label: &str,
 ) -> Result<String, ClickError> {
-    project
+    let click_source = project
         .entry_source()
         .ok_or_else(|| ClickError::new(format!("missing entry module `{}`", project.entry())))?;
-    let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
-    let file = resolve_click_project_context(project, &sources)?;
-    let compiler_imported = matches!(inputs, ProgramInputs::Program(_));
-    for theorem in file.theorem_definitions() {
-        if !file.theorem_is_selected(theorem) {
-            continue;
-        }
-        if let Some(index) = theorem.ensure_index_by_label(claim_label) {
-            return expand_project_pure_theorem_source(project, inputs, theorem.name(), index);
-        }
-    }
-    for function in proof_function_blocks(&file) {
-        if let Some(claim) = function_expansion_claim_by_label(function, claim_label) {
-            return expand_project_claim_source(
-                project,
-                inputs,
-                function.signature().name(),
-                claim,
-            );
-        }
-    }
-    let click_source = project.entry_source().expect("resolved entry source");
-    if let Some(expansion) = expand_loop_phase_claim(
+    expand_labeled_claim(
         Some(project),
         click_source,
         inputs,
-        &sources,
-        &file,
         claim_label,
-    )? {
-        return Ok(expansion.source);
-    }
-    Err(ClickError::new(format!(
-        "could not locate {}function claim `{claim_label}`",
-        if compiler_imported {
-            "compiler-imported "
-        } else {
-            ""
-        }
-    )))
+        ClaimLookup::Source,
+    )
+    .map(|expanded| expanded.source)
 }
 
 pub fn expand_c_prepared_claim_source_by_label(
@@ -566,41 +440,14 @@ pub fn expand_c_prepared_claim_source_by_label(
     imports: &[crate::languages::c::compiler_import::PreparedCImport],
     claim_label: &str,
 ) -> Result<String, ClickError> {
-    let sources = ProgramSourceContext::prepared(imports);
-    let file = parse_source_with_program_layouts_context(click_source, &sources)?;
-    for theorem in file.theorem_definitions() {
-        if let Some(index) = theorem.ensure_index_by_label(claim_label) {
-            return expand_pure_theorem_source_context(
-                click_source,
-                &sources,
-                theorem.name(),
-                index,
-            );
-        }
-    }
-    for function in proof_function_blocks(&file) {
-        if let Some(claim) = function_expansion_claim_by_label(function, claim_label) {
-            return expand_c_prepared_claim_source(
-                click_source,
-                imports,
-                function.signature().name(),
-                claim,
-            );
-        }
-    }
-    if let Some(expansion) = expand_loop_phase_claim(
+    expand_labeled_claim(
         None,
         click_source,
         &ProgramInputs::Prepared(imports),
-        &sources,
-        &file,
         claim_label,
-    )? {
-        return Ok(expansion.source);
-    }
-    Err(ClickError::new(format!(
-        "could not locate function claim `{claim_label}`"
-    )))
+        ClaimLookup::Source,
+    )
+    .map(|expanded| expanded.source)
 }
 
 pub fn expand_program_prepared_claim_source_by_label(
@@ -608,96 +455,14 @@ pub fn expand_program_prepared_claim_source_by_label(
     import: impl Into<crate::languages::PreparedProgram>,
     claim_label: &str,
 ) -> Result<String, ClickError> {
-    expand_program_prepared_claim_source_by_label_context(click_source, import, claim_label)
-}
-
-fn expand_program_prepared_claim_source_by_label_context(
-    click_source: &str,
-    import: impl Into<crate::languages::PreparedProgram>,
-    claim_label: &str,
-) -> Result<String, ClickError> {
-    let import = import.into();
-    let sources = ProgramSourceContext::program(&import)?;
-    let file = parse_source_with_program_layouts_context(click_source, &sources)?;
-    for theorem in file.theorem_definitions() {
-        if let Some(index) = theorem.ensure_index_by_label(claim_label) {
-            let verified = verify_click_theorem_context(click_source, &sources, theorem.name())?;
-            return rewrite_verified_pure_theorem(click_source, &verified, theorem.name(), index);
-        }
-    }
-    for function in proof_function_blocks(&file) {
-        if let Some(claim) = function_expansion_claim_by_label(function, claim_label) {
-            return expand_program_prepared_claim_source_context(
-                click_source,
-                &import,
-                function.signature().name(),
-                claim,
-            );
-        }
-    }
-    if let Some(expansion) = expand_loop_phase_claim(
+    expand_labeled_claim(
         None,
         click_source,
-        &ProgramInputs::Program(import),
-        &sources,
-        &file,
-        claim_label,
-    )? {
-        return Ok(expansion.source);
-    }
-    Err(ClickError::new(format!(
-        "could not locate compiler-imported function claim `{claim_label}`"
-    )))
-}
-
-fn expand_program_prepared_claim_source_context(
-    click_source: &str,
-    import: &crate::languages::PreparedProgram,
-    function_name: &str,
-    claim: ContractProofClaim,
-) -> Result<String, ClickError> {
-    let sources = ProgramSourceContext::program(import)?;
-    let file = parse_source_with_program_layouts_context(click_source, &sources)?;
-    let tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
-    let function_block = proof_function_blocks(&file)
-        .find(|function| function.signature().name() == function_name)
-        .ok_or_else(|| ClickError::new(format!("unknown function `{function_name}`")))?;
-    let function = DeclarationSources::new(&tokens).function(function_block)?;
-    let claim = covering_claim(function_block, claim);
-    let edit = if claim == ContractProofClaim::Grouped {
-        find_grouped_proof_edit(&tokens, &function, function_block)?
-    } else {
-        find_claim_proof_edit(&tokens, &function, function_block, claim)?
-    };
-    let target = position_at_offset(click_source, edit.selector());
-    let verified = verify_sources_at(
-        click_source,
         &ProgramInputs::program(import),
-        target.line,
-        target.column,
-    )?;
-    let theorem = select_expansion_theorem(&verified, function_name, claim)?;
-    let replacement = claim_expansion_source(click_source, theorem)?;
-    let span = edit.span();
-    let replacement = indent_replacement(click_source, span.start, &replacement);
-    let replacement = match edit {
-        ProofSourceEdit::Explicit(_) => replacement,
-        ProofSourceEdit::DefaultTerminator { .. } => {
-            let separator = click_source[..span.start]
-                .chars()
-                .next_back()
-                .is_some_and(|character| !character.is_whitespace());
-            format!("{}{replacement}", if separator { " " } else { "" })
-        }
-        ProofSourceEdit::OmittedLoopPhase { .. } => unreachable!(),
-    };
-    let expanded = splice_source(click_source, &tokens, span, &replacement)?;
-    checked_expanded_source(click_source, &sources, &replacement, expanded).map_err(|error| {
-        error.with_context(format!(
-            "expanding `{function_name}` {} at {target}",
-            claim.describe()
-        ))
-    })
+        claim_label,
+        ClaimLookup::Source,
+    )
+    .map(|expanded| expanded.source)
 }
 
 /// What `click expand --claim` rewrote: the source, and the label of the
@@ -733,6 +498,29 @@ pub fn expand_claim_by_label(
         })?,
         None => click_source,
     };
+    expand_labeled_claim(
+        project,
+        click_source,
+        inputs,
+        claim_label,
+        ClaimLookup::Program,
+    )
+}
+
+// The program entry point recognizes termination and gives loop phases
+// priority. The source APIs look for a declared claim first.
+enum ClaimLookup {
+    Source,
+    Program,
+}
+
+fn expand_labeled_claim(
+    project: Option<&ClickProject>,
+    click_source: &str,
+    inputs: &ProgramInputs<'_>,
+    claim_label: &str,
+    lookup: ClaimLookup,
+) -> Result<ClaimExpansion, ClickError> {
     let sources = match project {
         Some(project) => ProgramSourceContext::of(inputs)?.with_click_project(project),
         None => ProgramSourceContext::of(inputs)?,
@@ -741,7 +529,7 @@ pub fn expand_claim_by_label(
         Some(project) => resolve_click_project_context(project, &sources)?,
         None => parse_source_with_program_layouts_context(click_source, &sources)?,
     };
-    if claim_label == "program.termination" {
+    if matches!(lookup, ClaimLookup::Program) && claim_label == "program.termination" {
         let _binder_names =
             printing::CertificateBinderScope::enter(click_source, file.function_blocks());
         let (result, certificate) = capture_termination_certificate(|| {
@@ -778,29 +566,59 @@ pub fn expand_claim_by_label(
             proof_unit: claim_label.to_string(),
         });
     }
-    if let Some(expansion) =
-        expand_loop_phase_claim(project, click_source, inputs, &sources, &file, claim_label)?
+    let loop_phase =
+        || expand_loop_phase_claim(project, click_source, inputs, &sources, &file, claim_label);
+    if matches!(lookup, ClaimLookup::Program)
+        && let Some(expansion) = loop_phase()?
     {
         return Ok(expansion);
     }
-    let source = match (project, inputs) {
-        (Some(project), inputs) => {
-            expand_project_claim_source_by_label(project, inputs, claim_label)
-        }
-        (None, ProgramInputs::Bundle(c_sources)) => {
-            expand_c_claim_source_by_label(click_source, c_sources, claim_label)
-        }
-        (None, ProgramInputs::Prepared(imports)) => {
-            expand_c_prepared_claim_source_by_label(click_source, imports, claim_label)
-        }
-        (None, ProgramInputs::Program(import)) => {
-            expand_program_prepared_claim_source_by_label_context(click_source, import, claim_label)
-        }
-    }?;
-    Ok(ClaimExpansion {
+    let declared = |source| ClaimExpansion {
         source,
         proof_unit: claim_label.to_string(),
-    })
+    };
+    for theorem in file.theorem_definitions() {
+        if project.is_some() && !file.theorem_is_selected(theorem) {
+            continue;
+        }
+        if let Some(index) = theorem.ensure_index_by_label(claim_label) {
+            let verified = match project {
+                Some(project) => {
+                    verify_click_project_theorem_context(project, &sources, theorem.name())?
+                }
+                None => verify_click_theorem_context(click_source, &sources, theorem.name())?,
+            };
+            return rewrite_verified_pure_theorem(click_source, &verified, theorem.name(), index)
+                .map(declared);
+        }
+    }
+    for function in proof_function_blocks(&file) {
+        if let Some(claim) = function_expansion_claim_by_label(function, claim_label) {
+            return expand_function_claim(
+                project,
+                click_source,
+                inputs,
+                &sources,
+                &file,
+                function.signature().name(),
+                claim,
+            )
+            .map(declared);
+        }
+    }
+    if matches!(lookup, ClaimLookup::Source)
+        && let Some(expansion) = loop_phase()?
+    {
+        return Ok(expansion);
+    }
+    let prefix = if matches!(inputs, ProgramInputs::Program(_)) {
+        "compiler-imported "
+    } else {
+        ""
+    };
+    Err(ClickError::new(format!(
+        "could not locate {prefix}function claim `{claim_label}`"
+    )))
 }
 
 /// Expands the loop phase `claim_label` names, if it names one: its written
@@ -1483,11 +1301,13 @@ fn expand_c_tactic_source_at_context(
     line: usize,
     column: usize,
 ) -> Result<String, ClickError> {
-    let file = if let Some(project) = project {
-        let sources = ProgramSourceContext::bundle(c_sources).with_click_project(project);
-        resolve_click_project_context(project, &sources)?
-    } else {
-        parse_source_with_c_layouts(click_source, c_sources)?
+    let sources = match project {
+        Some(project) => ProgramSourceContext::bundle(c_sources).with_click_project(project),
+        None => ProgramSourceContext::bundle(c_sources),
+    };
+    let file = match project {
+        Some(project) => resolve_click_project_context(project, &sources)?,
+        None => parse_source_with_program_layouts_context(click_source, &sources)?,
     };
     let selected = locate_source_tactic_file(click_source, &file, line, column)?;
     if let ProofSite::TheoremEnsure {
@@ -1514,16 +1334,15 @@ fn expand_c_tactic_source_at_context(
         TacticSourceEdit::WholeProof(_),
     ) = (&selected.site, &selected.edit)
     {
-        return if let Some(project) = project {
-            expand_project_claim_source(
-                project,
-                &ProgramInputs::Bundle(c_sources.to_vec()),
-                function_name,
-                *claim,
-            )
-        } else {
-            expand_c_claim_source(click_source, c_sources, function_name, *claim)
-        };
+        return expand_function_claim(
+            project,
+            click_source,
+            &ProgramInputs::Bundle(c_sources.to_vec()),
+            &sources,
+            &file,
+            function_name,
+            *claim,
+        );
     }
     let _parameter_places = selected
         .function_block
@@ -1693,20 +1512,15 @@ fn expand_program_prepared_tactic_source_at_context(
         TacticSourceEdit::WholeProof(_),
     ) = (&selected.site, &selected.edit)
     {
-        return match project {
-            Some(project) => expand_project_claim_source(
-                project,
-                &ProgramInputs::program(import),
-                function_name,
-                *claim,
-            ),
-            None => expand_program_prepared_claim_source_context(
-                click_source,
-                import,
-                function_name,
-                *claim,
-            ),
-        };
+        return expand_function_claim(
+            project,
+            click_source,
+            &ProgramInputs::program(import),
+            &sources,
+            &file,
+            function_name,
+            *claim,
+        );
     }
     let block = selected.function_block.as_ref();
     let _reference_result_source = super::diagnostics::ReferenceResultSourceScope::enter(
@@ -1800,16 +1614,15 @@ fn expand_c_prepared_tactic_source_at_context(
         TacticSourceEdit::WholeProof(_),
     ) = (&selected.site, &selected.edit)
     {
-        return if let Some(project) = project {
-            expand_project_claim_source(
-                project,
-                &ProgramInputs::Prepared(imports),
-                function_name,
-                *claim,
-            )
-        } else {
-            expand_c_prepared_claim_source(click_source, imports, function_name, *claim)
-        };
+        return expand_function_claim(
+            project,
+            click_source,
+            &ProgramInputs::Prepared(imports),
+            &sources,
+            &file,
+            function_name,
+            *claim,
+        );
     }
     let _parameter_places = selected
         .function_block
