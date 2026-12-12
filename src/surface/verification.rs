@@ -6793,14 +6793,7 @@ pub(in crate::surface) fn composite_resource_definitions(
         let contains = body
             .contains()
             .iter()
-            .map(|resource| {
-                compile_resource_body_clause(
-                    resource,
-                    &definition_parameters,
-                    body,
-                    resource_environment,
-                )
-            })
+            .map(|resource| compile_resource_body_clause(resource, &definition_parameters, body))
             .collect::<Result<Vec<_>, _>>()?;
         let recursive = body.contains().iter().any(|resource| {
             matches!(
@@ -6942,7 +6935,6 @@ pub(in crate::surface) fn composite_resource_definitions(
                             resource,
                             &parameters,
                             arm.composite_body().unwrap(),
-                            resource_environment,
                         )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -7176,20 +7168,15 @@ fn compile_resource_body_clause(
     resource: &ResourceClause,
     parameters: &[crate::languages::interface::ImportedParameter],
     body: &CompositeResourceBody,
-    environment: &ResourceEnvironment,
 ) -> Result<ResourceSpec, ClickError> {
     let mut spec = resource_clause_to_resource_spec_for_body(resource, parameters, None)?;
     if let ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) = resource {
-        let mut layout = crate::surface::lowering::resource_cell_layout(
+        // The same layout Surface names this clause's cells with, from the
+        // same clause: an object segment carries its own struct layout.
+        let layout = crate::surface::lowering::resource_cell_layout(
             segment,
             body.names_plain_scalar_body_at_entry(),
         )?;
-        if let ContractSegmentSurface::Object(object) = &segment.surface
-            && let Some(record) = environment.struct_layouts().get(&object.name)
-            && record.symbolic_layout().is_none()
-        {
-            crate::surface::lowering::set_resource_record_layout(&mut layout, record);
-        }
         spec.cell_layout = Some(std::sync::Arc::new(layout));
     }
     Ok(spec)
