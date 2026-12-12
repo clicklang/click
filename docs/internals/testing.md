@@ -1320,8 +1320,8 @@ The same run counts every call of a retiring route that calls
 `omt_census::count_call`, by call site, nesting included, and reports those
 calls apart from the conversion total. The report then lists the route's
 written call sites, so the callers it still has and how often the corpus
-reaches each are one report. `synthesize_surface_bitvector` is such a route
-until it is retired.
+reaches each are one report. `raise_old_word`, whose callers still hold an
+old-format word, is such a route until it is retired.
 
 ### Adding a fixture harness
 

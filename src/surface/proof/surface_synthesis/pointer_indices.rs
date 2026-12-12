@@ -67,7 +67,7 @@ pub(super) fn raise(
 ) -> Option<SyntaxTerm> {
     match value {
         V::Shared(root) => raise_kernel_term(root, parameters, state, names),
-        V::Old(value) => synthesize_surface_bitvector(value, parameters, state, names),
+        V::Old(value) => raise_old_word(None, value, parameters, state, names),
     }
 }
 

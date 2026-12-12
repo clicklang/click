@@ -171,16 +171,6 @@ pub(in crate::surface::proof) fn raise_fold(
     )
 }
 
-pub(in crate::surface::proof) fn raise_machine_fold(
-    term: &OldMachineTerm,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
-) -> Option<SyntaxTerm> {
-    let fold = KernelFold::import_machine(term)?;
-    raise_fold(&fold, parameter_binding, state, bound_variables)
-}
-
 fn raise_parts<T>(
     index: KernelFoldIndex,
     integer_result: bool,
