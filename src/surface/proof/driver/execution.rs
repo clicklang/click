@@ -2983,7 +2983,11 @@ fn try_check_structural_function_proof_inner<'a>(
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
                 let (next, used_continuation) = driven!(advance_prepared_execution_match(
-                    proof.prepare_execution_match(proof_match.ensuring.is_some(), *source_index)?,
+                    proof.prepare_execution_match(
+                        proof_match.ensuring.is_some()
+                            || arms.iter().any(|arm| direct_finish_site(arm).is_some()),
+                        *source_index,
+                    )?,
                     proof_match,
                     arms,
                     Some(continuation),
@@ -5711,7 +5715,10 @@ fn advance_execution_match<'a>(
     owning_source_index: usize,
     depth: usize,
 ) -> Driven<(Proof<'a>, bool)> {
-    let proof = proof.prepare_execution_match(source.ensuring.is_some(), source_index)?;
+    let proof = proof.prepare_execution_match(
+        source.ensuring.is_some() || function_continuation.is_some(),
+        source_index,
+    )?;
     advance_prepared_execution_match(
         proof,
         source,
@@ -5844,13 +5851,6 @@ fn advance_prepared_execution_match<'a>(
         return Ok(Ok((proof, true)));
     }
     if !starts_at_exit && !require_join {
-        // Only a real split needs a shared entry state. A sole constructor
-        // keeps the lazy entry frontier, including its loop bindings.
-        let proof = if live.len() > 1 {
-            proof.prepare_entry_interface()?
-        } else {
-            proof
-        };
         let mut checked = Vec::with_capacity(live.len());
         let mut finished = Vec::new();
         for &index in &live {
