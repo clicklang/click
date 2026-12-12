@@ -10257,7 +10257,8 @@ fn synthesize_member_array_range(
             let format = Some(range.kind().machine_format());
             let start_surface =
                 raise_old_word(format, start, parameter_binding, state, bound_variables)?;
-            let end_surface = raise_old_word(format, end, parameter_binding, state, bound_variables)?;
+            let end_surface =
+                raise_old_word(format, end, parameter_binding, state, bound_variables)?;
             return Some(ResourceSubject::Memory(ContractSegment {
                 element_type: None,
                 uninitialized: false,
