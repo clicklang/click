@@ -576,13 +576,6 @@ The following are known violations of the fast-part rule (see also the
 [operation audit ledger](#operation-audit-ledger)).
 Their mechanisms are described here; their cost is not accepted.
 
-- **Uncharged transport contexts.** Explicit transport planning still builds
-  contexts through `assume_proposition_uncharged`, counted separately by
-  `count_uncharged_context_entries`. It admits the path's memory-effect facts
-  and available premises afresh, so that preparation grows with the path.
-  Carrying an indexed context with the proof state would avoid rebuilding it.
-  This is separate from statement-result publication, which retains producer
-  facts and does not construct a bonus-fact transport context.
 - **Early-return statement checking.** Under callgrind, checking the
   128-return expansion executes 3.12 billion instructions and the 64-return
   one 1.43 billion (2.2x; 5.85 and 2.07 billion, 2.8x, before the sharing
