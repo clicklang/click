@@ -9771,6 +9771,77 @@ fn raise_wide_written_word(
         .expect("the written slot raises")
 }
 
+/// A wide written compound of a cast over a variable raises as the kernel
+/// cast of that variable, without its native word.
+#[test]
+fn a_wide_written_cast_compound_raises_as_the_kernel_cast() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let _synthesis = SurfaceSynthesisScope::enter();
+    let variable = Variable(992_751);
+    let word = OldMachineTerm::Cast {
+        spelling: crate::kernel::MachineCastSpelling::Generic,
+        from: MachineIntegerType::Int32,
+        to: MachineIntegerType::Int64,
+        value: Box::new(OldMachineTerm::var(variable)),
+    };
+    let names = BTreeMap::from([(variable, SurfaceBinder::from("count"))]);
+    let state = ExecutionState::new();
+    let root = crate::kernel::KernelTerm::written_machine_operand_view(
+        MachineIntegerType::Int64,
+        MachineOperandView::Old(&word),
+    );
+    let cast = root
+        .node()
+        .written_word_compound_term(MachineIntegerType::Int64)
+        .expect("a cast compound");
+    assert!(matches!(
+        cast.node(),
+        crate::kernel::KernelTermNode::MachineCast { .. }
+    ));
+    let raised = raise_kernel_term(&root, ParameterBinding::default(), &state, &names)
+        .expect("the compound raises");
+    assert_eq!(
+        Some(raised),
+        raise_kernel_term(&cast, ParameterBinding::default(), &state, &names)
+    );
+}
+
+/// A wide written choice raises as the kernel conditional of its guard over
+/// its two branches.
+#[test]
+fn a_wide_written_choice_compound_raises_as_the_kernel_conditional() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let _synthesis = SurfaceSynthesisScope::enter();
+    let [guard, left, right] = [992_752, 992_753, 992_754].map(Variable);
+    let word = OldMachineTerm::If {
+        condition: StoredConditionTerm::variable(guard),
+        then_term: Box::new(OldMachineTerm::var(left)),
+        else_term: Box::new(OldMachineTerm::var(right)),
+    };
+    let names = BTreeMap::from([
+        (guard, SurfaceBinder::from("flag")),
+        (left, SurfaceBinder::from("left")),
+        (right, SurfaceBinder::from("right")),
+    ]);
+    let state = ExecutionState::new();
+    let root = crate::kernel::KernelTerm::written_machine_operand_view(
+        MachineIntegerType::Int64,
+        MachineOperandView::Old(&word),
+    );
+    let choice = root
+        .node()
+        .written_word_compound_term(MachineIntegerType::Int64)
+        .expect("a choice compound");
+    assert!(matches!(
+        choice.node(),
+        crate::kernel::KernelTermNode::MachineIf { .. }
+    ));
+    assert_eq!(
+        raise_kernel_term(&root, ParameterBinding::default(), &state, &names),
+        raise_kernel_term(&choice, ParameterBinding::default(), &state, &names)
+    );
+}
+
 #[test]
 fn a_wide_written_boolean_cast_raises_as_the_cast_of_its_guard() {
     let _session = crate::kernel::VerificationSession::enter();

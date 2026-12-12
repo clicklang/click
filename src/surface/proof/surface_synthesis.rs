@@ -8303,6 +8303,10 @@ fn raise_kernel_term_dispatch(
                 raise_integer_address(address, parameter_binding, state, bound_variables)?
             } else if (term.node().written_word_mixed_call().is_some()
                 || term.node().written_word_boolean_cast().is_some()
+                || term
+                    .node()
+                    .written_word_compound_term(input.format())
+                    .is_some()
                 || MachineOperandView::Shared(term)
                     .written_read_point()
                     .is_some_and(|(point, _, _)| point.read_version_id().is_some()))
@@ -8348,6 +8352,10 @@ fn raise_kernel_term_dispatch(
                     crate::kernel::KernelTerm::bool_cast(destination, guard.kernel_operand())
                         .ok()?;
                 recurse(&cast)?
+            } else if let Some(compound) = term.node().written_word_compound_term(input.format()) {
+                // A compound of casts and choices over leaves raises as the
+                // kernel term its parts denote.
+                recurse(&compound)?
             } else {
                 synthesize_surface_bitvector(
                     input.value(),
