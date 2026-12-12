@@ -114,8 +114,8 @@ fn opaque_replacement_rewrites_keep_cold_dags_shared() {
                 let exports = KernelTermExport::machine_export_count();
                 let (mut result, work) = crate::instrumentation::measure_deterministic_work(|| {
                     if exact {
-                        rewrite(&root, &x, &to, |leaf| {
-                            super::super::super::rewrite_term(leaf, &x, &to)
+                        rewrite(&root, &x, &to, |leaf, format| {
+                            super::super::super::rewrite_term_at(leaf, format, &x, &to)
                         })
                         .unwrap()
                     } else {
@@ -180,8 +180,8 @@ fn opaque_sources_match_growing_sources_and_shared_goals_linearly() {
                 let exports = KernelTermExport::machine_export_count();
                 let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                     if exact {
-                        rewrite(&root, &source, &to, |leaf| {
-                            super::super::super::rewrite_term(leaf, &source, &to)
+                        rewrite(&root, &source, &to, |leaf, format| {
+                            super::super::super::rewrite_term_at(leaf, format, &source, &to)
                         })
                         .unwrap()
                     } else {
