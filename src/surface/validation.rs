@@ -11,6 +11,7 @@ mod declaration_expansion;
 mod declaration_table;
 mod definition_validation;
 mod expression_analysis;
+mod function_memory;
 mod type_validation;
 use algebraic_types::*;
 pub(in crate::surface) use algebraic_types::{

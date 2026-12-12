@@ -23,8 +23,8 @@ how far it is trusted:
   [trust](../../concepts/trust.md#library-interfaces), and it comes with the
   code that uses it, not with a sidecar import. `click::c::string` is written
   in Click below. The C front end builds in the allocator family
-  ([heap allocation](../language/c.md#heap-allocation)) and writes the
-  literal-format contracts ([formatted output](../language/c.md#formatted-output)),
+  ([heap allocation](../language/c.md#heap-allocation)) and loads the Click
+  `snprintf` interface ([formatted output](../language/c.md#formatted-output)),
   and the C++ and Rust importers append the generic contracts of
   `library/cpp/` and `library/rust/core.interface.click`, written out at each called
   instance, and the Rust integer-method contracts of
@@ -4813,6 +4813,206 @@ the bytes needs a separate view or ownership in the contract. See
 Source: `library/c/stdio.click`. The sidecar can import the module or
 select names such as `import click::c::stdio::{stream, write_requests};`.
 
+### `snprintf` output plan
+
+`PrintField` records literal, numeric, and borrowed string pieces. The pure
+functions parse a format into fields, count the complete output, and locate
+one output byte. `PrintByte::Copy` retains an address; the `snprintf`
+postcondition performs the byte read in the caller's memory state.
+
+#### `PrintField`
+
+```click
+spec enum PrintField {
+    Invalid,
+    Byte(uint8),
+    Unsigned(uint32, uint64, uint64),
+    Number(VarArg, uint64, uint64),
+    String(uint8*, uint64),
+}
+```
+
+#### `string_arg`
+
+```click
+function string_arg(args: List<VarArg>, i: int32) -> uint8* decreases args {
+    match args {
+        List::Nil => 0,
+        List::Cons(arg, rest) => match arg {
+            VarArg::CharPtr(p) => if i == 0 { p } else { stdio::string_arg(rest, i - 1) },
+            VarArg::Int(_) => stdio::string_arg(rest, i),
+            VarArg::UInt(_) => stdio::string_arg(rest, i),
+            VarArg::Long(_) => stdio::string_arg(rest, i),
+            VarArg::ULong(_) => stdio::string_arg(rest, i),
+        },
+    }
+}
+```
+
+#### `string_size`
+
+```click
+function string_size(lengths: List<uint64>, i: int32) -> uint64 decreases i {
+    match lengths {
+        List::Nil => 0u64,
+        List::Cons(n, rest) => if i > 0 { stdio::string_size(rest, i - 1) } else { n },
+    }
+}
+```
+
+#### `invalid_format`
+
+```click
+function invalid_format() -> List<PrintField> {
+    List::Cons(PrintField::Invalid, List<PrintField>::Nil)
+}
+```
+
+#### `conversion`
+
+```click
+function conversion(c: uint8, arg: VarArg, width: uint64, zero: uint64) -> PrintField {
+    match arg {
+        VarArg::Int(v) =>
+            if c == 99u8 and width == 0u64 and zero == 0u64 {
+                PrintField::Byte(v as uint8)
+            } else {
+                if c == 100u8 or c == 105u8 { PrintField::Number(arg, width, zero) }
+                else { PrintField::Invalid }
+            },
+        VarArg::UInt(v) => if c == 117u8 { PrintField::Unsigned(v, width, zero) } else { PrintField::Invalid },
+        VarArg::Long(_) => PrintField::Invalid,
+        VarArg::ULong(_) => PrintField::Invalid,
+        VarArg::CharPtr(_) => PrintField::Invalid,
+    }
+}
+```
+
+#### `buffer_fields`
+
+```click
+function buffer_fields(s: uint8[], k: uint64, remaining: int32, args: List<VarArg>,
+        lengths: List<uint64>, count: int32, directive: Bool, width: uint64, zero: uint64)
+    -> List<PrintField> decreases remaining
+{
+    if remaining <= 0 {
+        if directive or count != 0 { stdio::invalid_format() } else {
+            match args {
+                List::Nil => match lengths {
+                    List::Nil => List<PrintField>::Nil,
+                    List::Cons(_, unused) => stdio::invalid_format(),
+                },
+                List::Cons(_, unused) => stdio::invalid_format(),
+            }
+        }
+    } else {
+        if not directive {
+            if s[k] == 37u8 {
+                stdio::buffer_fields(s, k + 1u64, remaining - 1, args, lengths, count, true, 0u64, 0u64)
+            } else {
+                List::Cons(PrintField::Byte(s[k]),
+                    stdio::buffer_fields(s, k + 1u64, remaining - 1, args, lengths, count, false, 0u64, 0u64))
+            }
+        } else {
+            if s[k] >= 48u8 and s[k] <= 57u8 {
+                if width > 4096u64 { stdio::invalid_format() } else {
+                    stdio::buffer_fields(s, k + 1u64, remaining - 1, args, lengths, count, true,
+                        width * 10u64 + (s[k] - 48u8) as uint64,
+                        if width == 0u64 and s[k] == 48u8 { 1u64 } else { zero })
+                }
+            } else {
+                if width > 4096u64 { stdio::invalid_format() } else {
+                    if s[k] == 37u8 and width == 0u64 and zero == 0u64 {
+                        List::Cons(PrintField::Byte(37u8),
+                            stdio::buffer_fields(s, k + 1u64, remaining - 1, args, lengths, count, false, 0u64, 0u64))
+                    } else {
+                        match args {
+                            List::Nil => stdio::invalid_format(),
+                            List::Cons(arg, rest) =>
+                                if s[k] == 115u8 and width == 0u64 and zero == 0u64 and count > 0 {
+                                    match lengths {
+                                        List::Nil => stdio::invalid_format(),
+                                        List::Cons(n, tail) => List::Cons(
+                                            match arg {
+                                                VarArg::CharPtr(p) => if n <= 2147483647u64 { PrintField::String(p, n) } else { PrintField::Invalid },
+                                                VarArg::Int(_) => PrintField::Invalid,
+                                                VarArg::UInt(_) => PrintField::Invalid,
+                                                VarArg::Long(_) => PrintField::Invalid,
+                                                VarArg::ULong(_) => PrintField::Invalid,
+                                            },
+                                            stdio::buffer_fields(s, k + 1u64, remaining - 1, rest, tail, count - 1, false, 0u64, 0u64)),
+                                    }
+                                } else {
+                                    List::Cons(stdio::conversion(s[k], arg, width, zero),
+                                        stdio::buffer_fields(s, k + 1u64, remaining - 1, rest, lengths, count, false, 0u64, 0u64))
+                                },
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+#### `print_length`
+
+```click
+function print_length(f: PrintField) -> uint64 {
+    match f {
+        PrintField::Invalid => 2147483648u64,
+        PrintField::Byte(_) => 1u64,
+        PrintField::Unsigned(v, width, _) => if width == 0u64 { stdio::decimal_length(v as uint64) } else { stdio::field_length(false, v as uint64, width) },
+        PrintField::Number(arg, width, _) => stdio::field_length(stdio::argument_negative(arg), stdio::argument_magnitude(arg), width),
+        PrintField::String(_, n) => n,
+    }
+}
+```
+
+#### `output_size`
+
+```click
+function output_size(fields: List<PrintField>) -> uint64 decreases fields {
+    match fields {
+        List::Nil => 0u64,
+        List::Cons(f, rest) => stdio::print_length(f) + stdio::output_size(rest),
+    }
+}
+```
+
+#### `PrintByte`
+
+```click
+spec enum PrintByte {
+    Rendered(uint8),
+    Copy(uint8*, uint64),
+}
+```
+
+#### `output_byte`
+
+```click
+function output_byte(fields: List<PrintField>, k: uint64) -> PrintByte decreases fields {
+    match fields {
+        List::Nil => PrintByte::Rendered(0u8),
+        List::Cons(f, rest) =>
+            if k < stdio::print_length(f) {
+                match f {
+                    PrintField::Invalid => PrintByte::Rendered(0u8),
+                    PrintField::Byte(b) => PrintByte::Rendered(b),
+                    PrintField::String(p, _) => PrintByte::Copy(p, k),
+                    PrintField::Unsigned(v, width, zero) => PrintByte::Rendered(
+                        stdio::field_char(false, v as uint64, width, zero, k)),
+                    PrintField::Number(arg, width, zero) => PrintByte::Rendered(
+                        stdio::field_char(stdio::argument_negative(arg), stdio::argument_magnitude(arg), width, zero, k)),
+                }
+            } else {
+                stdio::output_byte(rest, k - stdio::print_length(f))
+            },
+    }
+}
+```
+
 ### `WriteAttempt` and `stream`
 
 ```click
@@ -5233,8 +5433,7 @@ function format_length(s: uint8[], k: uint64, remaining: int32, args: List<VarAr
 ### Decimal formatting
 
 `click::c::stdio` states the characters C's `printf` family writes for an
-integer. The C front end writes the contract of each `snprintf` call with a
-string-literal format with these functions
+integer. The `snprintf` contract uses these functions for numeric fields
 ([formatted output](../language/c.md#formatted-output)). The theorems
 `stdio::decimal_length_n` and `stdio::pow10_e` evaluate them for the
 32-bit values `%u` and `%d` convert.
@@ -7013,6 +7212,48 @@ C front end selects this contract for the projected `<stdio.h>` declaration
 on the hosted target ([formatted output](../language/c.md#formatted-output)).
 
 **Verified use:** [`mdtests/printf_and_fprintf_share_the_streams_write_history.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_and_fprintf_share_the_streams_write_history.md); the characters of a conversion are stated in [`mdtests/printf_states_the_characters_of_a_conversion.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_states_the_characters_of_a_conversion.md); a conversion it does not model is refused in [`mdtests/printf_refuses_a_conversion_it_does_not_model.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_refuses_a_conversion_it_does_not_model.md).
+
+### `snprintf`
+
+```click
+// C11 7.21.6.5. The field list describes the complete, unclipped
+// output. Invalid formats contribute an out-of-range field. At most
+// INT_MAX fields of length at most INT_MAX + 1 fit in a uint64 sum.
+int32 snprintf(uint8 buffer[], uint64 size, const uint8 *format, ...args) {
+    let n: uint64;
+    let count: int32;
+    let lengths: List<uint64>;
+    let fields: List<PrintField>;
+    views click::c::string::cstr_at(format, n);
+    requires n <= 2147483647u64;
+    requires size <= 2147483647u64;
+    requires 0 <= count;
+    requires fields == click::c::stdio::buffer_fields(format, 0u64, n as int32, args, lengths, count, false, 0u64, 0u64);
+    requires click::c::stdio::output_size(fields) <= 2147483647u64;
+    forall (i: int32) where 0 <= i and i < count {
+        views click::c::string::cstr_at(click::c::stdio::string_arg(args, i), click::c::stdio::string_size(lengths, i));
+    }
+    owns uninitialized(buffer[0..size]);
+    ensures result == click::c::stdio::output_size(fields) as int32;
+    ensures 0 <= result;
+    ensures forall (k: uint64) { k < click::c::stdio::output_size(fields) and k + 1u64 < size implies defined(buffer[k]) };
+    ensures forall (k: uint64) { k < click::c::stdio::output_size(fields) and k + 1u64 < size implies buffer[k] == match click::c::stdio::output_byte(fields, k) {
+        PrintByte::Rendered(b) => b,
+        PrintByte::Copy(p, j) => p[j],
+    } };
+    ensures result as uint64 < size implies buffer[result as uint64] == 0u8;
+    ensures result as uint64 < size implies defined(buffer[result as uint64]);
+    ensures size != 0u64 and result as uint64 >= size implies buffer[size - 1u64] == 0u8;
+    ensures size != 0u64 and result as uint64 >= size implies defined(buffer[size - 1u64]);
+}
+```
+
+**Meaning:** The caller supplies a format view, a complete field plan, and
+views for any `%s` arguments. The result counts the full output even when
+`size` clips the bytes written. If `size` is positive, the last available
+byte is the terminator when the result does not fit.
+
+**Verified use:** [`mdtests/snprintf_counts_the_characters_that_do_not_fit.md`](https://github.com/clicklang/click/blob/master/mdtests/snprintf_counts_the_characters_that_do_not_fit.md).
 
 ### `memcpy`
 

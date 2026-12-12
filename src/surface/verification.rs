@@ -3597,8 +3597,6 @@ pub enum ModelFamily {
     /// The C allocator the kernel models: `malloc`, `calloc`, `realloc`
     /// and `free`.
     Allocator,
-    /// The contract the C front end writes for one `snprintf` format.
-    Snprintf,
     /// A C++ standard-library catalog contract.
     CppStd,
     /// A Rust core-method contract.
@@ -3610,11 +3608,10 @@ pub enum ModelFamily {
 impl ModelFamily {
     /// Every family a function's assumptions can belong to; the thread
     /// runtime, which a whole verification assumes, is reported apart.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Extern,
         Self::CLibrary,
         Self::Allocator,
-        Self::Snprintf,
         Self::CppStd,
         Self::RustCore,
         Self::Primitive,
@@ -3626,7 +3623,6 @@ impl ModelFamily {
             Self::Extern => "extern",
             Self::CLibrary => "C library",
             Self::Allocator => "allocator",
-            Self::Snprintf => "snprintf",
             Self::CppStd => "C++ std",
             Self::RustCore => "Rust core",
             Self::Primitive => "primitive",
@@ -3643,15 +3639,9 @@ pub struct ModelAssumption {
 }
 
 impl ModelAssumption {
-    /// How a report names the model: a formatted-output function by its
-    /// format, `"%s"`, and any other by its name.
+    /// How a report names the model.
     pub fn display(&self) -> String {
-        match crate::languages::c::formatted_output::function_format(&self.name) {
-            Some((_, format)) => {
-                format!("\"{}\"", String::from_utf8_lossy(&format).escape_default())
-            }
-            None => self.name.clone(),
-        }
+        self.name.clone()
     }
 }
 
@@ -3680,13 +3670,6 @@ fn program_assumptions_parsed(
             let name = function.signature().name();
             let family = if index < library_blocks {
                 ModelFamily::CLibrary
-            } else if let Some((function, _)) =
-                crate::languages::c::formatted_output::function_format(name)
-            {
-                use crate::languages::c::formatted_output::FormattedOutput;
-                match function {
-                    FormattedOutput::Snprintf => ModelFamily::Snprintf,
-                }
             } else if file.source_language() == crate::languages::SourceLanguage::C
                 && syntax::is_library_interface_function(name)
             {

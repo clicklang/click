@@ -2236,8 +2236,9 @@ fn synthesize_surface_quantified_proposition(
                 .map(|name| SurfaceBinder::Written(name.to_string()))
                 .unwrap_or_else(SurfaceBinder::fresh);
             let _binder = folds::Binding::enter((carrier, **var), name.clone());
-            let _slice_binder =
-                slice_element.map(|element| folds::SliceBinding::enter(**var, element));
+            let _slice_binder = slice_element.map(|element| {
+                folds::PointerBinding::enter(**var, ProgramType::SlicePointer(element))
+            });
             let body = Box::new(synthesize_surface_proposition_with_bound_variables(
                 body,
                 parameter_binding,
@@ -13196,20 +13197,30 @@ fn synthesize_proof_byte_pointer_displacement(
     if matches!(pointer.offset.view(), OffsetView::Constant(0)) {
         return None;
     }
-    let name = proof_binder_name(*variable)?;
     let origin = pointer.with_offset(AddressOffset::constant(0));
-    let width = PROOF_BINDER_VALUES.with(|slot| {
-        let slot = slot.borrow();
-        let SyntaxTerm::ProgramExpression(expression) = slot.get(&name)? else {
-            return None;
-        };
-        let held = expression.pointer_literal()?;
-        if held.address() != &origin || held.is_wide() {
+    let (name, width) = if let Some(name) = folds::binder_name(false, *variable) {
+        let ty = folds::pointer_binder_type(*variable)?;
+        if !ty.is_character_pointer() {
             return None;
         }
-        let pointee = held.program_type().pointee_type()?;
-        matches!(pointee, ProgramType::UInt8 | ProgramType::Int8).then_some(pointee.byte_width())
-    })?;
+        (name, ty.pointee_type()?.byte_width())
+    } else {
+        let name = proof_binder_name(*variable)?;
+        let width = PROOF_BINDER_VALUES.with(|slot| {
+            let slot = slot.borrow();
+            let SyntaxTerm::ProgramExpression(expression) = slot.get(&name)? else {
+                return None;
+            };
+            let held = expression.pointer_literal()?;
+            if held.address() != &origin || held.is_wide() {
+                return None;
+            }
+            let pointee = held.program_type().pointee_type()?;
+            matches!(pointee, ProgramType::UInt8 | ProgramType::Int8)
+                .then_some(pointee.byte_width())
+        })?;
+        (name, width)
+    };
     let mut expression = name.reference();
     let mut offsets = vec![&pointer.offset];
     while let Some(offset) = offsets.pop() {
@@ -15006,17 +15017,22 @@ fn synthesize_pointer_equality_address(
 ) -> Option<SyntaxTerm> {
     let expression =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
-    // An address can name a parameter whose declaration uses another byte
-    // view. Write the comparison's retained view explicitly on that name.
+    // A local array decays at its declared element type, just as a
+    // parameter name retains its declared pointer type. Restore the byte
+    // view of the comparison when spelling the name would lose it.
     if program_type.is_character_pointer()
         && let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression
-        && let Some((parameter, _)) = parameter_binding
-            .naming
-            .and_then(|index| index.pointer_source(pointer))
-        && crate::surface::surface_parameter_binding(parameter.binding_name()) == *name
     {
-        let declared = parameter.interface_type().to_kernel_type();
-        if declared.is_character_pointer() && declared != program_type {
+        let declared = state
+            .locals()
+            .array_object_element_type(name)
+            .and_then(ProgramType::pointer_to)
+            .or_else(|| {
+                let (parameter, _) = parameter_binding.naming?.pointer_source(pointer)?;
+                (crate::surface::surface_parameter_binding(parameter.binding_name()) == *name)
+                    .then(|| parameter.interface_type().to_kernel_type())
+            });
+        if declared.is_some_and(|ty| ty.is_character_pointer() && ty != program_type) {
             return synthesize_observation_operand(expression, program_type);
         }
     }

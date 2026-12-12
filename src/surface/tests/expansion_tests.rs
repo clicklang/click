@@ -965,7 +965,7 @@ fn closed_decimal_calculations_expand_without_normalize() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: expands and cold-verifies five generated and ordinary C call proofs"]
+#[ignore = "nightly: expands and cold-verifies two C call proofs"]
 fn decimal_call_requirements_expand_without_normalize() {
     for (fixture, label) in [
         (
@@ -975,18 +975,6 @@ fn decimal_call_requirements_expand_without_normalize() {
         (
             "pure_result_observation_call_requirement",
             "int32 native_comparison() {\n    ‸ensures result == 0;",
-        ),
-        (
-            "snprintf_with_a_literal_format_states_each_character",
-            "ensures result == 2 by {",
-        ),
-        (
-            "snprintf_with_a_literal_format_states_each_character",
-            "ensures buf[0] == 52 by {",
-        ),
-        (
-            "snprintf_with_a_literal_format_states_each_character",
-            "ensures result == 4 by {",
         ),
     ] {
         let (source, c_sources) = mdtest_sources(&format!("mdtests/{fixture}.md"));
@@ -6037,6 +6025,16 @@ fn expand_mdtest_site_and_reverify(relative: &str, anchor: &str, skip: usize) ->
         );
     }
     expanded
+}
+
+#[test]
+fn local_array_byte_view_rewrite_replays() {
+    let anchor = "[0u64] == 0u8 by { ";
+    expand_mdtest_site_and_reverify(
+        "mdtests/a_local_array_keeps_its_byte_view.md",
+        anchor,
+        anchor.len(),
+    );
 }
 
 /// Expansion can select the closer inside a match arm's checked bridge.

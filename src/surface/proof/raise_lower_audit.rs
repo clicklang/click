@@ -2328,6 +2328,26 @@ void check(struct link* node, struct sized* other) {
     }
 
     #[test]
+    fn displaced_match_payload_and_local_byte_view_round_trip() {
+        for (name, text, needle) in [
+            (
+                "a_match_payload_names_a_displaced_byte.md",
+                include_str!("../../../mdtests/a_match_payload_names_a_displaced_byte.md"),
+                "match source(",
+            ),
+            (
+                "a_local_array_keeps_its_byte_view.md",
+                include_str!("../../../mdtests/a_local_array_keeps_its_byte_view.md"),
+                "string_arg(",
+            ),
+        ] {
+            let rows = round_trip_records(name, text);
+            assert!(rows.iter().any(|row| row[7].contains(needle)), "{rows:#?}");
+            assert!(rows.iter().all(|row| row[0] == "same"), "{rows:#?}");
+        }
+    }
+
+    #[test]
     fn pointer_slots_and_signed_pointer_distances_round_trip() {
         for (name, fixture) in [
             (
@@ -3798,14 +3818,15 @@ pass
     #[test]
     fn a_defined_byte_read_keeps_its_computed_index() {
         let records = round_trip_records(
-            "a_wrong_snprintf_count_is_refused.md",
-            include_str!("../../../mdtests/a_wrong_snprintf_count_is_refused.md"),
+            "snprintf_counts_the_characters_that_do_not_fit.md",
+            include_str!("../../../mdtests/snprintf_counts_the_characters_that_do_not_fit.md"),
         );
         let indexed = records
             .iter()
             .filter(|row| {
                 row[2] == "implies/MemoryReadDefined"
-                    && row[6].contains("defined(buffer[click::c::stdio::decimal_length(42u64)])")
+                    && row[6]
+                        .contains("defined(buf[(statement(0).call(snprintf, 0).result as uint64)])")
             })
             .collect::<Vec<_>>();
         assert!(!indexed.is_empty(), "{records:#?}");

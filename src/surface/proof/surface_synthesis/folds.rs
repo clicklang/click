@@ -13,10 +13,9 @@ struct FoldNames {
     active: bool,
     // Integer and program variables are separate namespaces even at the same ID.
     names: BTreeMap<(BinderCarrier, Variable), SurfaceBinder>,
-    /// The element type of each program binder in scope that names a slice
-    /// (`design/rust-slice-values.md`): its data pointer raises as
-    /// `s.as_ptr()`, never as `s`, which is the slice.
-    slices: BTreeMap<Variable, crate::kernel::SliceElement>,
+    // Recover the stride of a displaced match payload and distinguish
+    // a slice binder from the data pointer it supplies.
+    pointers: BTreeMap<Variable, ProgramType>,
 }
 
 thread_local! {
@@ -40,31 +39,34 @@ pub(in crate::surface::proof) fn binder_name(
 pub(in crate::surface::proof) fn slice_binder_element(
     variable: Variable,
 ) -> Option<crate::kernel::SliceElement> {
-    FOLD_NAMES.with(|slot| slot.borrow().slices.get(&variable).copied())
+    match pointer_binder_type(variable)? {
+        ProgramType::SlicePointer(element) => Some(element),
+        _ => None,
+    }
 }
 
-/// While it lives, the program binder `variable` names a slice of
-/// `element`.
-pub(in crate::surface::proof) struct SliceBinding {
-    variable: Variable,
-    previous: Option<crate::kernel::SliceElement>,
+pub(super) fn pointer_binder_type(variable: Variable) -> Option<ProgramType> {
+    FOLD_NAMES.with(|slot| slot.borrow().pointers.get(&variable).copied())
 }
-impl SliceBinding {
-    pub(in crate::surface::proof) fn enter(
-        variable: Variable,
-        element: crate::kernel::SliceElement,
-    ) -> Self {
-        let previous = FOLD_NAMES.with(|slot| slot.borrow_mut().slices.insert(variable, element));
+
+/// Retain the pointer type for the lifetime of the program binder.
+pub(in crate::surface::proof) struct PointerBinding {
+    variable: Variable,
+    previous: Option<ProgramType>,
+}
+impl PointerBinding {
+    pub(in crate::surface::proof) fn enter(variable: Variable, element: ProgramType) -> Self {
+        let previous = FOLD_NAMES.with(|slot| slot.borrow_mut().pointers.insert(variable, element));
         Self { variable, previous }
     }
 }
-impl Drop for SliceBinding {
+impl Drop for PointerBinding {
     fn drop(&mut self) {
         FOLD_NAMES.with(|slot| {
             let mut names = slot.borrow_mut();
             match self.previous.take() {
-                Some(previous) => names.slices.insert(self.variable, previous),
-                None => names.slices.remove(&self.variable),
+                Some(previous) => names.pointers.insert(self.variable, previous),
+                None => names.pointers.remove(&self.variable),
             };
         });
     }

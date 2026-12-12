@@ -7607,9 +7607,6 @@ struct Parser {
     /// Set while parsing a discarded call statement, the only position in
     /// which a call to an `error` function is accepted.
     statement_call: bool,
-    /// The fixed-arity function the formatted-output call whose arguments
-    /// were just parsed calls; see [`Parser::call_target`].
-    formatted_output_call: std::cell::RefCell<Option<String>>,
     function_declaration_lines: BTreeMap<String, Vec<usize>>,
     shadowed_pthread_names: BTreeSet<String>,
     function_source_names: BTreeMap<String, String>,
@@ -7785,6 +7782,15 @@ pub(crate) fn library_interface_contract(
         {
             Some(include_str!("../../../library/c/fprintf.interface.click"))
         }
+        ("snprintf", [buffer, size, format])
+            if standard
+                && matches!(buffer.interface_type, InterfaceType::CharPointer(_))
+                && !buffer.pointee_constant
+                && size.interface_type == InterfaceType::UInt64(LongRank::Long)
+                && is_format(format) =>
+        {
+            Some(include_str!("../../../library/c/snprintf.interface.click"))
+        }
         _ => None,
     }
 }
@@ -7792,26 +7798,7 @@ pub(crate) fn library_interface_contract(
 /// Whether `name` is a C library function whose contract
 /// [`library_interface_contract`] supplies.
 pub(crate) fn is_library_interface_function(name: &str) -> bool {
-    matches!(name, "fprintf" | "printf")
-}
-
-/// Whether `header` declares the C library's `snprintf`,
-/// `int snprintf(char *s, size_t n, const char *format, ...)`, whose calls
-/// with a string-literal format Click models.
-fn formatted_output_prototype(header: &CFunctionHeader) -> bool {
-    header.source_name == "snprintf"
-        && !header.internal_linkage
-        && header.variadic
-        && header.return_type == InterfaceType::Int32
-        && matches!(
-            header.parameters.as_slice(),
-            [buffer, size, format]
-                if matches!(buffer.interface_type, InterfaceType::CharPointer(_))
-                    && !buffer.pointee_constant
-                    && size.interface_type == InterfaceType::UInt64(LongRank::Long)
-                    && matches!(format.interface_type, InterfaceType::CharPointer(_))
-                    && format.pointee_constant
-        )
+    matches!(name, "fprintf" | "printf" | "snprintf")
 }
 
 /// A `long long` scalar, pointer, or array type spelled in C: Click's
@@ -8102,7 +8089,6 @@ impl Parser {
             pending_noreturn: None,
             block_function_declarations: Vec::new(),
             statement_call: false,
-            formatted_output_call: std::cell::RefCell::new(None),
             function_declaration_lines: BTreeMap::new(),
             shadowed_pthread_names: BTreeSet::new(),
             function_source_names: BTreeMap::new(),
@@ -17711,9 +17697,6 @@ impl Parser {
                 )));
             }
             if header.variadic {
-                if formatted_output_prototype(header) {
-                    return self.parse_formatted_output_arguments(source_name);
-                }
                 let fixed = header.parameters.len();
                 let source_name = source_name.to_string();
                 let arguments = self.parse_listed_call_arguments(Some(&source_name))?;
@@ -17899,209 +17882,6 @@ impl Parser {
         }
     }
 
-    /// Read a (possibly concatenated) format literal up to its first NUL.
-    fn parse_output_format(&mut self, source_name: &str) -> Result<Vec<u8>, CSyntaxError> {
-        if !matches!(self.peek(), Some(Token::StringLiteral(_))) {
-            return Err(self.error_here(format!(
-                "Click models a call to `{source_name}` only with a string-literal format"
-            )));
-        }
-        let mut format = Vec::new();
-        while let Some(Token::StringLiteral(piece)) = self.peek().cloned() {
-            self.position += 1;
-            format.extend(piece);
-        }
-        // Retain the whole literal's source occurrence and static storage.
-        let _ = self.string_literal_expression(format.clone());
-        if let Some(end) = format.iter().position(|byte| *byte == 0) {
-            format.truncate(end);
-        }
-        Ok(format)
-    }
-
-    /// The arguments of a call to `snprintf` whose format is a string
-    /// literal: the buffer, its size, and one argument for each conversion,
-    /// each checked against the type its conversion reads (C11 7.21.6.1p9).
-    /// The call becomes a call to the format's fixed-arity function, which
-    /// [`Self::call_target`] then names, and that function is declared here.
-    fn parse_formatted_output_arguments(
-        &mut self,
-        source_name: &str,
-    ) -> Result<Vec<CExpression>, CSyntaxError> {
-        use crate::languages::c::formatted_output::{self, FormatArgument};
-        self.expect(Token::LParen)?;
-        let buffer = self.parse_expression()?;
-        if !matches!(
-            self.source_expression_type(&buffer),
-            Some(InterfaceType::CharPointer(_) | InterfaceType::CharArray(..))
-        ) {
-            return Err(self.error_here(format!(
-                "the buffer argument of `{source_name}` must be a `char *`"
-            )));
-        }
-        if self.expression_pointee_is_constant(&buffer) {
-            return Err(self.error_here(format!(
-                "the buffer argument of `{source_name}` must not point to const characters"
-            )));
-        }
-        self.expect(Token::Comma)?;
-        let size = self.parse_expression()?;
-        if !self
-            .source_expression_type(&size)
-            .is_some_and(is_integer_type)
-        {
-            return Err(self.error_here(format!(
-                "the size argument of `{source_name}` must have an integer type"
-            )));
-        }
-        self.expect(Token::Comma)?;
-        let format = self.parse_output_format(source_name)?;
-        let pieces = formatted_output::parse_format(&format).map_err(|reason| {
-            self.error_at_previous(format!("`{source_name}` format: {reason}"))
-        })?;
-        let mut arguments = vec![buffer, size];
-        let mut parameters = vec![
-            ImportedParameter::new(
-                InterfaceType::CharPointer(self.plain_char),
-                "buffer".to_string(),
-                None,
-            ),
-            ImportedParameter::new(
-                InterfaceType::UInt64(LongRank::Long),
-                "size".to_string(),
-                None,
-            ),
-        ];
-        for argument in pieces.iter().filter_map(|piece| piece.argument()) {
-            let position = arguments.len() - 2;
-            if self.peek() != Some(&Token::Comma) {
-                return Err(self.error_here(format!(
-                    "the `{source_name}` format converts more arguments than the call passes"
-                )));
-            }
-            self.position += 1;
-            let mut expression = self.parse_expression()?;
-            let source_type = self.source_expression_type(&expression);
-            let constant = evaluate_static_integer_expression(&expression).ok();
-            let (interface_type, pointee_constant, conversion) = match argument {
-                FormatArgument::UnsignedInt => {
-                    (InterfaceType::UInt32, false, "`%u` reads an `unsigned int`")
-                }
-                FormatArgument::Int => (InterfaceType::Int32, false, "`%d` reads an `int`"),
-                FormatArgument::String => (
-                    InterfaceType::CharPointer(self.plain_char),
-                    true,
-                    "`%s` reads a `char *`",
-                ),
-            };
-            let accepted = match argument {
-                FormatArgument::UnsignedInt => {
-                    if let Some(value) = constant
-                        && static_integer_fits(InterfaceType::UInt32, value)
-                    {
-                        expression = static_integer_literal_for_type(InterfaceType::UInt32, value)
-                            .expect("a fitting constant has a literal");
-                        true
-                    } else {
-                        source_type == Some(InterfaceType::UInt32)
-                    }
-                }
-                FormatArgument::Int => {
-                    if let Some(value) = constant
-                        && static_integer_fits(InterfaceType::Int32, value)
-                    {
-                        expression = static_integer_literal_for_type(InterfaceType::Int32, value)
-                            .expect("a fitting constant has a literal");
-                        true
-                    } else {
-                        // The default argument promotions convert a
-                        // narrower integer to `int` (C11 6.5.2.2p6).
-                        match source_type {
-                            Some(InterfaceType::Int32) => true,
-                            Some(
-                                InterfaceType::Bool
-                                | InterfaceType::Char(_)
-                                | InterfaceType::Int8
-                                | InterfaceType::UInt8
-                                | InterfaceType::Int16
-                                | InterfaceType::UInt16,
-                            ) => {
-                                expression = CExpression::Cast {
-                                    expression: Box::new(expression),
-                                    interface_type: InterfaceType::Int32,
-                                    struct_name: None,
-                                    struct_size: None,
-                                    pointee_volatile: false,
-                                    pointee_constant: false,
-                                    explicit_qualification: false,
-                                };
-                                true
-                            }
-                            _ => false,
-                        }
-                    }
-                }
-                FormatArgument::String => matches!(
-                    source_type,
-                    Some(InterfaceType::CharPointer(_) | InterfaceType::CharArray(..))
-                ),
-            };
-            if !accepted {
-                return Err(self.error_here(format!(
-                    "argument {} of `{source_name}`: {conversion}, got `{}`",
-                    position + 4,
-                    source_type.map_or_else(
-                        || "an unmodeled value".to_string(),
-                        |interface_type| interface_type.c_spelling().to_string()
-                    )
-                )));
-            }
-            parameters.push(
-                ImportedParameter::new(interface_type, format!("a{position}"), None)
-                    .with_pointee_constant(pointee_constant),
-            );
-            arguments.push(expression);
-        }
-        if self.peek() == Some(&Token::Comma) {
-            return Err(self.error_here(format!(
-                "the call passes more arguments than the `{source_name}` format converts"
-            )));
-        }
-        self.expect(Token::RParen)?;
-        self.register_formatted_output_call(
-            formatted_output::FormattedOutput::Snprintf.function_name(&format),
-            parameters,
-        );
-        Ok(arguments)
-    }
-
-    fn register_formatted_output_call(&mut self, name: String, parameters: Vec<ImportedParameter>) {
-        self.function_declarations
-            .entry(name.clone())
-            .or_insert_with(|| CFunctionHeader {
-                declaration_line: 0,
-                name_position: None,
-                return_type: InterfaceType::Int32,
-                return_pointee_constant: false,
-                return_struct_name: None,
-                return_pointer_struct_name: None,
-                source_name: name.clone(),
-                name: FunctionName::External(name.clone()),
-                internal_linkage: false,
-                weak_linkage: false,
-                returns_twice: false,
-                variadic: false,
-                has_unnamed_parameter: false,
-                empty_parameter_list: false,
-                opaque_signature: false,
-                opaque_signature_types: Vec::new(),
-                opaque_attributes: false,
-                compile_time_error: false,
-                parameters,
-            });
-        self.formatted_output_call.replace(Some(name));
-    }
-
     fn is_unmodeled_gnu_builtin(&self, source_name: &str) -> bool {
         source_name.starts_with("__builtin_")
             && !self
@@ -18113,13 +17893,9 @@ impl Parser {
                 })
     }
 
-    /// The function a direct call to `source_name` whose arguments were just
-    /// parsed calls: a formatted-output call's fixed-arity function, or the
-    /// function `source_name` declares.
+    /// The function a direct call to `source_name` names.
     fn call_target(&self, source_name: &str) -> String {
-        self.formatted_output_call
-            .take()
-            .unwrap_or_else(|| self.resolve_function_name(source_name))
+        self.resolve_function_name(source_name)
     }
 
     fn parse_function_pointer_call_arguments(

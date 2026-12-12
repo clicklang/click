@@ -339,7 +339,7 @@ proved. Each family is an assumption in the same sense:
 | C library | `C library` | `__builtin_abort` requires an unreachable call path. | `library/c/assert.interface.click` |
 | C library objects | `C library` | A linked library-provided scalar or pointer object has a stable value of its declared type | The C object's declaration in an imported `*.interface.click` |
 | Allocator | `allocator` | `malloc`, `calloc`, `realloc` and `free` behave as the kernel's allocation model: a fresh block or null, released once | Built in, as a language primitive: the C front end and the kernel (`allocation` resource), documented in [heap allocation](../reference/language/c.md#heap-allocation) |
-| Formatted output | `snprintf` | One contract per `snprintf` format a program uses, written from the format ([formatted output](../reference/language/c.md#formatted-output)) | `src/languages/c/formatted_output.rs` |
+| Formatted output | `C library` | One variadic `snprintf` contract ([formatted output](../reference/language/c.md#formatted-output)) | `library/c/snprintf.interface.click` and `library/c/stdio.click` |
 | Hosted standard output | `stdout`, `stdout_non_null` | The const stream handle and its non-null guarantee | `library/c/stdio.interface.click` |
 | Formatted stream output | `printf` | The `fprintf` transition on the hosted `stdout` stream | `library/c/printf.interface.click` |
 | Formatted stream output | `fprintf` | The same transition on the stream identified by the `FILE *` argument, for a format of ordinary characters, `%%`, and `%d`, `%i` and `%u` conversions with `0`, a width and `l`/`ll`, stated with `click::c::stdio`'s format functions | `library/c/fprintf.interface.click` |

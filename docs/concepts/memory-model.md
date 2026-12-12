@@ -757,7 +757,7 @@ scalar's address, to a callee that owns its buffer, such as
 `snprintf(tmp, sizeof(tmp), ...)`. Owning memory lets a callee write it but
 does not say it did: a callee states the bytes it initialized with `ensures
 defined(...)`, which its own proof checks, and after the call the caller may
-read exactly those. The generated `snprintf` contract states `defined` for
+read exactly those. The Click `snprintf` contract states `defined` for
 each character it writes. Without such a postcondition a never-written cell
 stays unreadable, even after a callee that owned it
 (`mdtests/a_local_lent_to_an_owning_callee_is_initialized_after_the_call.md`,

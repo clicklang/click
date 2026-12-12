@@ -319,6 +319,14 @@ type, including definitions with no callers. C-valued returns use the existing
 numeric conversions and null-pointer-constant rule; a pointer is not an integer
 return value. Bool results require bool values rather than implicit truth tests.
 
+A pure function that reads C memory, directly or through another function,
+needs a pointer or array parameter to identify the memory state of the read.
+A pointer stored in an algebraic value identifies an address only. A helper
+can return that pointer so the caller can read it in a contract, or the
+caller can pass it directly to a function that reads memory.
+See [the rejected read through an enum](https://github.com/clicklang/click/blob/master/mdtests/a_pointer_payload_does_not_supply_memory.md)
+and [a read through a returned pointer](https://github.com/clicklang/click/blob/master/mdtests/a_local_array_keeps_its_byte_view.md).
+
 A model field declared `struct tag*` retains its nominal pointee class.
 Constructing the model requires a null pointer or checked evidence that the
 pointer's original object class is `struct tag`; matching the model recovers

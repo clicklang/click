@@ -139,12 +139,13 @@ transitive call closure uses one, listing the models by family:
 
 ```text
 assumptions: every function -> runtime: modeled-pthread v11: pthread create/join, ...
-assumptions: probe -> extern: helper; C library: strlen; allocator: free, malloc; snprintf: "%u"
+assumptions: probe -> extern: helper; C library: snprintf, strlen; allocator: free, malloc
 ```
 
 The families and their tags are `extern` (a sidecar's own `extern`
-contract), `C library`, `allocator`, `snprintf` (by format), `C++ std`,
-`Rust core`, `primitive` and `runtime`. The thread runtime is assumed by the
+contract), `C library`, `allocator`, `C++ std`, `Rust core`, `primitive` and
+`runtime`. `snprintf` is reported under `C library`.
+The thread runtime is assumed by the
 whole verification, so it is one `every function` line, printed first, when
 the sidecar selects one. The other families come from the same call closure
 targeted verification computes; a C++ or Rust function's closure follows the

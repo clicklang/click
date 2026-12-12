@@ -7489,7 +7489,7 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
     assert!(!root.has_cached_native_argument());
     let text = diagnostics::describe_contract_expression(&surface);
     assert_eq!(text, "exact(load<Bool>(p))");
-    let parsed = parser::parse(&format!("function probe(p: uint8*) -> Bool {{ {text} }}"))
+    let parsed = parser::parse(&format!("function probe(p: uint8[]) -> Bool {{ {text} }}"))
         .expect("typed Boolean load parses");
     let expression = parsed.click_function_definitions()[0].body().unwrap();
     let spec = crate::surface::lowering::elaborate_fixed_state_expression(
@@ -13759,7 +13759,10 @@ fn a_string_slice_raises_with_its_own_operations() {
         (folds::BinderCarrier::Program, variable),
         SurfaceBinder::Written("s".into()),
     );
-    let _slice = folds::SliceBinding::enter(variable, crate::kernel::SliceElement::Str);
+    let _slice = folds::PointerBinding::enter(
+        variable,
+        ProgramType::SlicePointer(crate::kernel::SliceElement::Str),
+    );
     let raise = |slice: &crate::kernel::Pointer| {
         slices::raise_slice(
             slice,

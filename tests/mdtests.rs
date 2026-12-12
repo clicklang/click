@@ -521,7 +521,6 @@ const NIGHTLY: &[&str] = &[
     "an_int_count_struct_array_malloc_block_writes_and_reads_its_fields.md", // 2.0s
     "an_integer_argument_of_a_generic_theorem_is_read_as_an_integer.md", // 1.3s
     "an_integer_stated_body_fact_assembles_a_c_string_view.md", // 1.8s
-    "an_integer_stated_body_fact_needs_its_range_bound.md",  // 1.4s
     "an_interface_fact_needs_its_terms_defined_in_each_arm.md", // 3.8s
     "an_omitted_preserve_splits_a_comparison_assigned_to_a_local.md", // 6.4s
     "an_omitted_theorem_proof_is_solve.md",                  // 0.5s

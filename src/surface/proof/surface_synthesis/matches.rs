@@ -35,7 +35,7 @@ pub(super) fn raise_match(
                     )
                 }),
             shared_declaration_variable,
-            shared_declaration_slice,
+            shared_declaration_pointer,
             |body| raise_kernel_term(body, parameter_binding, state, bound_variables),
             |name| written_binder_name_is_free(name, parameter_binding, state, bound_variables),
         )?;
@@ -131,31 +131,21 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
     Some((BindingCarrier::Program, variable))
 }
 
-/// The element type of the slice a declaration names, when it names one: a
-/// wide pointer binder.
-fn shared_declaration_slice(term: &KernelTerm) -> Option<crate::kernel::SliceElement> {
+/// Read the type from the same declaration that gave the binder its name.
+fn shared_declaration_pointer(term: &KernelTerm) -> Option<ProgramType> {
     use crate::kernel::KernelTermNode as N;
-    let term = match term.node() {
-        N::ProgramParameter { operand } => operand,
-        _ => term,
-    };
     match term.node() {
-        N::Pointer(value) | N::PointerRead { value, .. } | N::PointerCall { value, .. } => {
-            value.len()?;
-            slice_element_of(value.node().program_type)
-        }
+        N::ProgramParameter { operand } => shared_declaration_pointer(operand),
+        N::ObservedPointer(observed) => shared_declaration_pointer(observed.source()),
+        N::Pointer(value)
+        | N::PointerRead { value, .. }
+        | N::PointerArithmetic { value, .. }
+        | N::PointerCall { value, .. } => Some(value.node().program_type),
         _ => None,
     }
 }
 
-fn slice_element_of(program_type: ProgramType) -> Option<crate::kernel::SliceElement> {
-    match program_type {
-        ProgramType::SlicePointer(element) => Some(element),
-        _ => None,
-    }
-}
-
-struct ArmScope(Vec<folds::Binding>, Vec<folds::SliceBinding>);
+struct ArmScope(Vec<folds::Binding>, Vec<folds::PointerBinding>);
 impl Drop for ArmScope {
     fn drop(&mut self) {
         while self.1.pop().is_some() {}
@@ -167,7 +157,7 @@ fn raise_arms<'a, T: 'a, D: 'a>(
     type_name: &str,
     inputs: impl ExactSizeIterator<Item = (&'a str, &'a crate::kernel::BindingNames, &'a [D], &'a T)>,
     declaration_variable: impl Fn(&D) -> Option<(BindingCarrier, Variable)>,
-    declaration_slice: impl Fn(&D) -> Option<crate::kernel::SliceElement>,
+    declaration_pointer: impl Fn(&D) -> Option<ProgramType>,
     raise_body: impl Fn(&T) -> Option<SyntaxTerm>,
     name_is_free: impl Fn(&str) -> bool,
 ) -> Option<Vec<crate::surface::AlgebraicMatchArm>> {
@@ -186,8 +176,10 @@ fn raise_arms<'a, T: 'a, D: 'a>(
             scopes
                 .0
                 .push(folds::Binding::enter((carrier, variable), name.clone()));
-            if let Some(element) = declaration_slice(declaration) {
-                scopes.1.push(folds::SliceBinding::enter(variable, element));
+            if let Some(element) = declaration_pointer(declaration) {
+                scopes
+                    .1
+                    .push(folds::PointerBinding::enter(variable, element));
             }
             names.push(name);
         }

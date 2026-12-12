@@ -222,6 +222,11 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         )?;
     }
 
+    // Only an array-reference argument can distinguish applications at
+    // different memory states. Pointers nested in algebraic values carry
+    // just their address and provenance, even when a match extracts them.
+    let independent =
+        memory_independent_click_functions(&click_function_definitions, MemoryScan::Reads);
     let mut function_calls = BTreeMap::new();
     for definition in &click_function_definitions {
         crate::surface::enter_ambient_declaration(definition.name());
@@ -238,6 +243,22 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             definition.parameters(),
             &mut click_function_types,
             |types| validate_program_valued_function_folds(definition, types),
+        )?;
+        if !definition
+            .parameters()
+            .iter()
+            .any(parameter_carries_click_memory_state)
+            && !independent.contains(definition.name())
+        {
+            return Err(ClickError::new(format!(
+                "pure function `{}` reads memory without a pointer or array parameter; pass the pointer directly or read the returned pointer in the contract",
+                definition.name()
+            )).with_kind(ClickErrorKind::Type));
+        }
+        function_memory::validate_read_sources(
+            definition,
+            &click_function_definition_map,
+            &independent,
         )?;
         let mut calls = BTreeSet::new();
         collect_click_function_calls(body, &mut calls);

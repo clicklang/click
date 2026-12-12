@@ -1,56 +1,39 @@
-# An `snprintf` call map gives the length of the C string a `%s` copies
+# An `snprintf` call map names a local C string
 
-A `%s` argument is viewed as `click::c::string::cstr_at(aN, nN)` for a value
-parameter `nN`, so its length must come from somewhere. For a local array,
-such as `tmp` here, nothing the caller holds supplies it. The call step gives
-it: `step(snprintf, { n1: 0u64 })`. The format comes from the call at the
-frontier and picks the formatted-output function. The length of the `%s` that converts argument `N`, counting from zero, is `nN`.
-The string `cstr_at(tmp, 0u64)` is checked at the call, from `tmp`'s bytes.
+The local array is initialized at the call, and the call map supplies its length and field plan.
 
-`buf` is owned as `buf[0..len as uint64]`, the range the contract's `size`
-names.
-
-```c filename=snprintf_call_map_names_a_local_c_string.c
+```c filename=out.c
 int snprintf(char *buf, unsigned long size, const char *fmt, ...);
-
-int f(char *buf, int len)
-{
-	char tmp[12];
-
-	tmp[0] = '\0';
-	return snprintf(buf, len, "%u%s", (unsigned int)7, tmp);
-}
+int run(char *buf) { char tmp[1]; tmp[0] = 0; return snprintf(buf, 3, "%s", tmp); }
 ```
-
 ```click
-import click::c::string;
 import click::c::stdio;
-target "x86_64-unknown-linux-gnu";
-mode "kernel";
-verifying "snprintf_call_map_names_a_local_c_string.c";
-
-int32 f(char buf[], int32 len) {
-    requires 9 <= len;
-    owns buf[0..len as uint64];
-    ensures result == 1;
+import click::c::string;
+verifying "out.c";
+int run(char buf[]) {
+    owns buf[0..3];
+    ensures result == 0;
 } by {
-    have 0 <= len and len <= 2147483647 by close();
-    have to_integer(len as uint64) == to_integer(len) by {
-        deduce(0 <= to_integer(len), to_integer(len) <= 2147483647);
+    step(); step();
+    have run.string_literal(0)[0] == 37 by { close(); }
+    have run.string_literal(0)[1] == 115 by { close(); }
+    have stdio::buffer_fields(run.string_literal(0), 2u64, 0, List<VarArg>::Nil, List<uint64>::Nil, 0, false, 0u64, 0u64) == List<PrintField>::Nil by { close(); }
+    have stdio::buffer_fields(run.string_literal(0), 1u64, 1, List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), List<uint64>::Cons(0u64, List<uint64>::Nil), 1, true, 0u64, 0u64) == List::Cons(PrintField::String(tmp as (const uint8 *), 0u64), List::Nil) by { close(); }
+    have stdio::buffer_fields(run.string_literal(0), 0u64, 2, List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), List<uint64>::Cons(0u64, List<uint64>::Nil), 1, false, 0u64, 0u64) == List::Cons(PrintField::String(tmp as (const uint8 *), 0u64), List::Nil) by { close(); }
+    have stdio::output_size(stdio::buffer_fields(run.string_literal(0), 0u64, 2, List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), List<uint64>::Cons(0u64, List<uint64>::Nil), 1, false, 0u64, 0u64)) == 0u64 by { close(); }
+    have stdio::output_size(stdio::buffer_fields(run.string_literal(0), 0u64, 2, List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), List<uint64>::Cons(0u64, List<uint64>::Nil), 1, false, 0u64, 0u64)) <= 2147483647u64 by { close(); }
+    have stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0) == tmp as (const uint8 *) by { close(); }
+    have stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0) == 0u64 by { close(); }
+    have forall (k: uint64) { 0u64 <= k and k < stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0) implies stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[k] != 0u8 } by {
+        intro() { intro() { have false by { deduce(k < stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0), stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0) == 0u64); } close(); } }
     }
-    step();
-    step();
-    have stdio::decimal_length(7u64) == 1u64 by {
-        apply(stdio::decimal_length_1(7u64));
+    have stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0)] == 0u8 by { close(); }
+    have defined(stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[0u64]) by { close(); }
+    have forall (k: uint64) { 0u64 <= k and k < 1u64 implies defined(stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[k]) } by { enumerate(); }
+    have forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(stdio::string_size(List<uint64>::Cons(0u64, List<uint64>::Nil), 0) + 1u64) implies defined(stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[k]) } by {
+        intro() { intro() { have k < 1u64 by { close(); } instantiate(forall (k: uint64) { 0u64 <= k and k < 1u64 implies defined(stdio::string_arg(List::Cons(VarArg::CharPtr(tmp as (const uint8 *)), List::Nil), 0)[k]) }, k); close(); } }
     }
-    step(snprintf, { n1: 0u64 });
-    step();
-    have result == stdio::decimal_length(7u64) as int32 by {
-        close();
-    }
-    have result == 1 by {
-        deduce(result == stdio::decimal_length(7u64) as int32, stdio::decimal_length(7u64) == 1u64);
-    }
+    step(snprintf, { fields: List<PrintField>::Cons(PrintField::String(tmp as (const uint8 *), 0u64), List<PrintField>::Nil), n: 2u64, count: 1, lengths: List<uint64>::Cons(0u64, List<uint64>::Nil) });
 }
 ```
 

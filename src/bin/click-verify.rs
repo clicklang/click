@@ -2890,7 +2890,7 @@ int32 read_first(int32 m) {
         let summary = summary.expect("the summary resolves");
         assert_eq!(
             render_assumptions(&summary.assumptions["f"]),
-            "extern: helper; C library: strlen; allocator: free, malloc; snprintf: \"%s\""
+            "extern: helper; C library: snprintf, strlen; allocator: free, malloc"
         );
     }
 

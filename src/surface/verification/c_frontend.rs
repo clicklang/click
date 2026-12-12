@@ -926,11 +926,6 @@ pub(super) fn c_layouts(
             .get("stdout")
             .is_some_and(syntax::CGlobal::is_hosted_stdout);
         for (name, header) in &unit.function_declarations {
-            if let Some(contract) =
-                crate::languages::c::formatted_output::contract_for_function(name)
-            {
-                frontend_contracts.entry(name.clone()).or_insert(contract);
-            }
             if let Some(contract) = syntax::library_interface_contract(header, hosted_stdout) {
                 frontend_contracts
                     .entry(name.clone())

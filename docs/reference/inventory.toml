@@ -2367,6 +2367,10 @@ id = "library.extern.printf"
 path = "reference/library/index.md#printf"
 
 [[item]]
+id = "library.extern.snprintf"
+path = "reference/library/index.md#snprintf"
+
+[[item]]
 id = "library.extern.memcpy"
 path = "reference/library/index.md#memcpy"
 
@@ -5683,6 +5687,46 @@ path = "reference/library/index.md#writeattempt-and-stream"
 [[item]]
 id = "library.type.FormatState"
 path = "reference/library/index.md#formatstate"
+
+[[item]]
+id = "library.type.PrintField"
+path = "reference/library/index.md#printfield"
+
+[[item]]
+id = "library.function.stdio::string_arg"
+path = "reference/library/index.md#string_arg"
+
+[[item]]
+id = "library.function.stdio::string_size"
+path = "reference/library/index.md#string_size"
+
+[[item]]
+id = "library.function.stdio::invalid_format"
+path = "reference/library/index.md#invalid_format"
+
+[[item]]
+id = "library.function.stdio::conversion"
+path = "reference/library/index.md#conversion"
+
+[[item]]
+id = "library.function.stdio::buffer_fields"
+path = "reference/library/index.md#buffer_fields"
+
+[[item]]
+id = "library.function.stdio::print_length"
+path = "reference/library/index.md#print_length"
+
+[[item]]
+id = "library.function.stdio::output_size"
+path = "reference/library/index.md#output_size"
+
+[[item]]
+id = "library.type.PrintByte"
+path = "reference/library/index.md#printbyte"
+
+[[item]]
+id = "library.function.stdio::output_byte"
+path = "reference/library/index.md#output_byte"
 
 [[item]]
 id = "library.function.stdio::field_width"

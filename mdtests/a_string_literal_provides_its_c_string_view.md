@@ -8,8 +8,10 @@ and fix its `len`, and nothing can write them, so the view is read authority
 the caller always has, never a borrow.
 
 `strlen("abc")`, a pointer into a literal, `%s` of a literal, and the
-literal a conditional or a table chooses each take it, as do calls in the
-program entry.
+literal a conditional or a table chooses are intended to take it, as do calls
+in the program entry. The variadic `snprintf` interface currently cannot match
+all of these views through `string_arg`, so this nightly fixture records the
+remaining proof gap.
 
 ```c filename=literal_views.c
 int snprintf(char *buf, unsigned long size, const char *fmt, ...);

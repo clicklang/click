@@ -1452,8 +1452,6 @@ impl<'a> Proof<'a> {
                     .predicates
                     .function_execution_name(written)
                     == callee
-                || crate::languages::c::formatted_output::function_format(callee)
-                    .is_some_and(|(function, _)| function.source_name() == written)
         };
         let Some(mut call) = call.filter(|call| match (&call.reference_binding, binding_target) {
             (Some(binding), Some(contract)) => binding.contract == *contract,
@@ -1467,10 +1465,7 @@ impl<'a> Proof<'a> {
         if transport.value_arguments().is_empty() {
             return Ok(call);
         }
-        let named = || {
-            crate::languages::c::formatted_output::describe_function(&call.callee)
-                .unwrap_or_else(|| format!("`{written}`"))
-        };
+        let named = || format!("`{written}`");
         let Some(function) = context
             .function_environment
             .get_call_function(&call.callee, call.dispatch)

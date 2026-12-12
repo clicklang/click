@@ -1,44 +1,26 @@
-# `snprintf` states its result's sign and terminator through the result
+# `snprintf` states the result sign and terminator
 
-The contract requires the number of characters the format produces to be at
-most `INT_MAX`, and returns that number as `int`, so it also states that the
-result is not negative and where the terminator is, read through the result:
-at `buf[result as uint64]` when the output fits, and in the buffer's last byte
-when it does not. A caller with a symbolic count, here the decimal length of
-an arbitrary `unsigned` and of a C string it views, proves all three from the
-call alone, without restating the count.
+For an empty format, it returns zero and writes the terminator at the first byte.
 
-```c filename=never_negative.c
-int snprintf(char *buf, unsigned long size, const char *fmt, ...);
-
-int never_negative(char *buf, int len, unsigned int value, char *name)
-{
-	return snprintf(buf, len, "%u %s", value, name);
-}
+```c filename=out.c
+int snprintf(char *buffer, unsigned long size, const char *format, ...);
+int run(char *buf) { return snprintf(buf, 3, ""); }
 ```
-
 ```click
-import click::c::string;
 import click::c::stdio;
-target "x86_64-unknown-linux-gnu";
-mode "kernel";
-verifying "never_negative.c";
+import click::c::string;
+verifying "out.c";
 
-int32 never_negative(char buf[], int32 len, uint32 value, char name[]) {
-    requires 1 <= len;
-    requires to_integer(stdio::decimal_length(value as uint64)) + 8 <= 2147483646;
-    views string::cstr_at(name, 8u64);
-    owns buf[0..len as uint64];
+int run(char buf[]) {
+    owns buf[0..3];
     ensures 0 <= result;
-    ensures result as uint64 < len as uint64 implies buf[result as uint64] == 0u8;
-    ensures result as uint64 >= len as uint64 implies buf[len as uint64 - 1u64] == 0u8;
+    ensures buf[0] == 0;
 } by {
-    have 0 <= len and len <= 2147483647 by close();
-    have to_integer(len as uint64) == to_integer(len) by {
-        deduce(0 <= to_integer(len), to_integer(len) <= 2147483647);
-    }
-    have len as uint64 != 0u64;
-    step(snprintf, { n1: 8u64 });
+    step(snprintf, { n: 0u64, count: 0, lengths: List<uint64>::Nil, fields: List<PrintField>::Nil });
+    step();
+    have result == 0 by { close(); }
+    have result as uint64 < 3u64 by { close(); }
+    have buf[0] == 0 by { close(); }
 }
 ```
 

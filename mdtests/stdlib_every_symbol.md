@@ -5,6 +5,14 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The `snprintf` interface exercises the `PrintField` and `PrintByte` plans,
+`stdio::buffer_fields`, `stdio::conversion`, `stdio::invalid_format`,
+`stdio::print_length`, `stdio::output_size`, `stdio::output_byte`,
+`stdio::string_arg`, and `stdio::string_size` in
+[`snprintf_counts_the_characters_that_do_not_fit.md`](snprintf_counts_the_characters_that_do_not_fit.md),
+[`a_formatted_length_with_empty_pieces_round_trips.md`](a_formatted_length_with_empty_pieces_round_trips.md),
+and [`snprintf_copies_a_c_string_the_caller_views.md`](snprintf_copies_a_c_string_the_caller_views.md).
+
 The `authority` resource's restricted empty-population source use is verified
 by `authority_establishes_and_retires_empty_stack_population` in
 `src/surface/tests/execution_tests.rs`.

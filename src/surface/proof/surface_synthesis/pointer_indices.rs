@@ -67,6 +67,15 @@ pub(super) fn raise(
 ) -> Option<SyntaxTerm> {
     match value {
         V::Shared(root) => raise_kernel_term(root, parameters, state, names),
+        V::Old(value @ OldMachineTerm::ClickFunctionApplication { declared, .. }) => {
+            let format = match declared.get()? {
+                crate::kernel::KernelType::Program(ty) => {
+                    MachineIntegerType::from_program_type(*ty)?
+                }
+                _ => return None,
+            };
+            raise_old_word(Some(format), value, parameters, state, names)
+        }
         V::Old(value) => raise_old_word(None, value, parameters, state, names),
     }
 }
