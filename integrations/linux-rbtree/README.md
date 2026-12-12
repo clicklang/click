@@ -121,6 +121,10 @@ function bodies.
   with a nonempty first transfer and empty second transfer and uncle, and a
   double rotation with both transfers and the uncle nonempty and black.
   The last case allows arbitrary descendants under all three black nodes.
+  In both orientations, [ReparentSized](rbtree_size_reparent_named.click.in)
+  derives the subtree contract from the same packed-word specification used
+  for color flips. The source alias in `&insert::rb_set_parent_color` selects
+  the kernel helper even when a callback unit defines its own copy.
   The double-rotation proof uses the first callback's repaired tree to prepare
   the second call. These cases establish cache and shape properties under
   their individual input conditions.

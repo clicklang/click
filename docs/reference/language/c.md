@@ -2384,8 +2384,13 @@ owned footprint. When several resource interfaces apply, write
 the current frontier. The contract must be known for that pointer or a checked equal pointer, with
 the same call signature, and its requirements must hold; an invalid choice never falls back
 to another contract. The choice applies to this step only and is retained in
-the checked proof and its expansion. It cannot select a contract for a plain
-direct function call, or advance a non-call statement.
+the checked proof and its expansion. For a direct call, establish the named
+contract for the called function's address. A [source alias](../../concepts/sidecars.md)
+can select the definition in both `executes first::helper()` and
+`ReturnsOne(&first::helper)`. After `apply(first_returns_one())`,
+`step(ReturnsOne)` selects that contract for a call to the same definition.
+See `mdtests/qualified_inline_function_executes.md`. A non-call statement
+cannot use this form of `step`.
 
 The selected contract supplies the single resource transition and owned
 footprint. Other applicable interfaces retain their resource-independent scalar

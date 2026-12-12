@@ -935,18 +935,28 @@ pub(super) fn c_layouts(
         tables.register_file_static_bindings(&unit);
         tables.register_string_literals(&unit.file_literals);
         record_declaration_tables(&mut tables, &unit);
-        let execution_names = unit
-            .functions
-            .iter()
-            .map(|function| (function.source_name(), function.name()))
-            .collect::<BTreeMap<_, _>>();
+        for function in &unit.functions {
+            tables.qualified_functions.insert(
+                (source_path.clone(), function.source_name().to_string()),
+                parser::QualifiedFunction {
+                    execution: function.name().to_string(),
+                    signature: None,
+                },
+            );
+        }
         for (name, header) in &unit.function_declarations {
             let Some(signature) = syntax::function_address_signature(header) else {
                 continue;
             };
-            let execution = execution_names
-                .get(name.as_str())
-                .map_or_else(|| name.clone(), |execution| (*execution).to_string());
+            let execution = if let Some(target) = tables
+                .qualified_functions
+                .get_mut(&(source_path.clone(), name.clone()))
+            {
+                target.signature = Some(signature);
+                target.execution.clone()
+            } else {
+                name.clone()
+            };
             let address = Some((execution, signature));
             tables
                 .function_addresses
@@ -961,10 +971,6 @@ pub(super) fn c_layouts(
         for function in unit.functions {
             tables.register_local_bindings(&function);
             tables.register_string_literals(function.string_literals());
-            tables.qualified_functions.insert(
-                (source_path.clone(), function.source_name().to_string()),
-                function.name().to_string(),
-            );
             calls
                 .entry(function.source_name().to_string())
                 .or_default()

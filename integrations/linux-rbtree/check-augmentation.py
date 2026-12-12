@@ -16,7 +16,7 @@ PROOFS = (
     "recompute_model", "rotate_model", "propagate_tree",
     "change_child", "rotate_set_parents", "reparent_call",
     "reparent_preserve_color_call",
-    "valid_value", "erase_pair", "packed_tag",
+    "valid_value", "erase_pair", "packed_tag", "reparent_named",
     "insert", "insert_context_stop", "insert_flip_chain",
     "rotation_transfers", "insert_double_transfer", "insert_mirrored_double_transfer",
     "insert_context_rotation", "insert_mirrored_context_rotation",
