@@ -103,32 +103,32 @@ fn indexed_constant_arithmetic_premises(
 /// width, even if an operation wraps. This is only a search refusal hint;
 /// it creates neither a kernel equality nor a definedness fact.
 fn incompatible_machine_offsets(
-    left: &crate::kernel::IntegerTerm,
-    right: &crate::kernel::IntegerTerm,
+    left: &crate::kernel::SharedIntegerTerm,
+    right: &crate::kernel::SharedIntegerTerm,
 ) -> bool {
-    use crate::kernel::IntegerTerm;
-    fn offset(term: &IntegerTerm) -> Option<(MachineIntegerType, OldMachineTerm, BigInt)> {
-        match term {
-            IntegerTerm::Add(base, delta) | IntegerTerm::Subtract(base, delta)
-                if delta.as_const().is_some() =>
+    use crate::kernel::{IntegerNode, IntegerTerm, KernelIntegerOperator as Op, SharedIntegerTerm};
+    fn offset(term: &SharedIntegerTerm) -> Option<(MachineIntegerType, OldMachineTerm, BigInt)> {
+        match term.node() {
+            IntegerNode::Binary(op @ (Op::Add | Op::Subtract), base, delta)
+                if delta.as_constant().is_some() =>
             {
-                let (format, base, value) = offset(base)?;
-                let delta = delta.as_const()?;
+                let (format, base, value) = offset(&base)?;
+                let delta = delta.as_constant()?;
                 Some((
                     format,
                     base,
-                    if matches!(term, IntegerTerm::Subtract(..)) {
+                    if op == Op::Subtract {
                         value - delta
                     } else {
                         value + delta
                     },
                 ))
             }
-            IntegerTerm::Add(delta, base) if delta.as_const().is_some() => {
-                let (format, base, value) = offset(base)?;
-                Some((format, base, value + delta.as_const()?))
+            IntegerNode::Binary(Op::Add, delta, base) if delta.as_constant().is_some() => {
+                let (format, base, value) = offset(&base)?;
+                Some((format, base, value + delta.as_constant()?))
             }
-            IntegerTerm::Machine(machine) => {
+            IntegerNode::Machine(machine) => {
                 let format = machine.ty();
                 let mut base = machine.value();
                 let mut delta = BigInt::zero();
@@ -6040,14 +6040,18 @@ fn machine_offset_refusal_respects_wraparound_and_word_width() {
             base.clone(),
             three,
         ));
-        let exact_three = IntegerTerm::add(observe(base.clone()), IntegerTerm::constant(3.into()));
-        let exact_four = IntegerTerm::add(observe(base.clone()), IntegerTerm::constant(4.into()));
+        let plus_three: crate::kernel::SharedIntegerTerm = plus_three.into();
+        let exact_three: crate::kernel::SharedIntegerTerm =
+            IntegerTerm::add(observe(base.clone()), IntegerTerm::constant(3.into())).into();
+        let exact_four: crate::kernel::SharedIntegerTerm =
+            IntegerTerm::add(observe(base.clone()), IntegerTerm::constant(4.into())).into();
         assert!(!incompatible_machine_offsets(&plus_three, &exact_three));
         assert!(incompatible_machine_offsets(&plus_three, &exact_four));
-        let modulo_three = IntegerTerm::add(
+        let modulo_three: crate::kernel::SharedIntegerTerm = IntegerTerm::add(
             observe(base),
             IntegerTerm::constant(BigInt::from(3) + (BigInt::one() << format.format().bits())),
-        );
+        )
+        .into();
         assert!(
             !incompatible_machine_offsets(&plus_three, &modulo_three),
             "congruence alone must not reject equal residues"
