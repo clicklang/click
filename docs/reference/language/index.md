@@ -4554,6 +4554,18 @@ wraparound. The read mask must be contiguous low bits, and the selected
 alignment must cover those bits. This also applies to a bounded tag packed
 with `|`, such as `(((word & 7) | address(p)) & 3) == (word & 3)`.
 
+`with_address(pointer, word)` is the pointer with `pointer`'s provenance,
+bounds, qualifiers, and type at the `uint64` address `word`: the value a C
+conversion `(T *) word` takes when `word` was computed from `pointer`, such
+as a tag-cleared word read from a node. `address(with_address(p, word)) == word`
+holds, and a literal `0` word gives null. It claims nothing about bounds or
+alignment and does not relate `word` to `address(pointer)`, so
+`with_address(p, word) == p` is not established from it. The
+word must be a `uint64`; write a Click Integer `w` as `w as uint64`.
+Regressions:
+[its address](https://github.com/clicklang/click/blob/master/mdtests/with_address_has_its_word_as_its_address.md)
+and [another word](https://github.com/clicklang/click/blob/master/mdtests/with_address_at_another_word_is_another_pointer.md).
+
 The low-level reads and `byte_offset` are Surface Click escape hatches, not
 Kernel Click syntax. The canonical
 renderer prefers `owner->field` whenever imported layout origin identifies
