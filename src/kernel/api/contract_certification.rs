@@ -2415,40 +2415,7 @@ pub(super) fn prove_symbolic_program_function_verification_paths(
         function.name(),
         "independent kernel execution",
         "checked path theorem assembly",
-        || {
-            paths
-                .into_iter()
-                .map(|path| {
-                    let effect_facts = memory_effect_execution_facts(&path.facts);
-                    let facts = public_execution_pure_facts(&path.facts);
-                    let proposition = Proposition::ProgramFunctionVerifies {
-                        state: Box::new(state.clone()),
-                        function: Box::new(function.clone()),
-                        arguments: arguments.clone(),
-                        outcome: path.outcome,
-                    };
-                    let theorem = Theorem::new(wrap_proof_facts(
-                        proposition,
-                        &assumptions,
-                        &facts,
-                        &path.obligations,
-                    ));
-                    SymbolicExecutionPath {
-                        finishes_loop_guard: false,
-                        descent_step: None,
-                        completion_origin: None,
-                        call_result: None,
-                        assumptions: assumptions.clone(),
-                        post_assumptions: None,
-                        facts,
-                        effect_facts,
-                        obligations: path.obligations,
-                        theorem,
-                        borrow_evidence: path.borrow_evidence,
-                    }
-                })
-                .collect()
-        },
+        || assemble_function_verification_paths(paths, &state, &function, &arguments, &assumptions),
     );
 
     SymbolicExecution { paths, limit: None }

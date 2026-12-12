@@ -6044,7 +6044,19 @@ fn prove_symbolic_program_function_execution_paths_with_contract_resources(
             };
         }
     };
-    let paths = paths
+    let paths =
+        assemble_function_verification_paths(paths, &state, &function, &arguments, &assumptions);
+    SymbolicExecution { paths, limit: None }
+}
+
+fn assemble_function_verification_paths(
+    paths: Vec<super::primitives::FunctionPath>,
+    state: &ExecutionState,
+    function: &ProgramFunction,
+    arguments: &[ProgramExpression],
+    assumptions: &PureFactContext,
+) -> Vec<SymbolicExecutionPath> {
+    paths
         .into_iter()
         .map(|path| {
             let effect_facts = memory_effect_execution_facts(&path.facts);
@@ -6054,12 +6066,12 @@ fn prove_symbolic_program_function_execution_paths_with_contract_resources(
             let proposition = Proposition::ProgramFunctionVerifies {
                 state: Box::new(state.clone()),
                 function: Box::new(function.clone()),
-                arguments: arguments.clone(),
+                arguments: arguments.to_vec(),
                 outcome: path.outcome,
             };
             let theorem = Theorem::new(wrap_proof_facts(
                 proposition,
-                &assumptions,
+                assumptions,
                 &facts,
                 &path.obligations,
             ));
@@ -6077,9 +6089,7 @@ fn prove_symbolic_program_function_execution_paths_with_contract_resources(
                 borrow_evidence: path.borrow_evidence,
             }
         })
-        .collect();
-
-    SymbolicExecution { paths, limit: None }
+        .collect()
 }
 
 #[cfg(test)]
