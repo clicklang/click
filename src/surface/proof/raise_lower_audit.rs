@@ -2328,6 +2328,26 @@ void check(struct link* node, struct sized* other) {
     }
 
     #[test]
+    fn displaced_match_payload_and_local_byte_view_round_trip() {
+        for (name, text, needle) in [
+            (
+                "a_match_payload_names_a_displaced_byte.md",
+                include_str!("../../../mdtests/a_match_payload_names_a_displaced_byte.md"),
+                "match source(",
+            ),
+            (
+                "a_local_array_keeps_its_byte_view.md",
+                include_str!("../../../mdtests/a_local_array_keeps_its_byte_view.md"),
+                "string_arg(",
+            ),
+        ] {
+            let rows = round_trip_records(name, text);
+            assert!(rows.iter().any(|row| row[7].contains(needle)), "{rows:#?}");
+            assert!(rows.iter().all(|row| row[0] == "same"), "{rows:#?}");
+        }
+    }
+
+    #[test]
     fn pointer_slots_and_signed_pointer_distances_round_trip() {
         for (name, fixture) in [
             (

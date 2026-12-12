@@ -6039,6 +6039,16 @@ fn expand_mdtest_site_and_reverify(relative: &str, anchor: &str, skip: usize) ->
     expanded
 }
 
+#[test]
+fn local_array_byte_view_rewrite_replays() {
+    let anchor = "[0u64] == 0u8 by { ";
+    expand_mdtest_site_and_reverify(
+        "mdtests/a_local_array_keeps_its_byte_view.md",
+        anchor,
+        anchor.len(),
+    );
+}
+
 /// Expansion can select the closer inside a match arm's checked bridge.
 /// The refuted constructor has no outcome path for a deferred bridge.
 #[test]

@@ -10520,7 +10520,10 @@ impl ClickFunctionEnvironment {
                 .iter()
                 .map(|definition| (definition.name().to_string(), definition.clone()))
                 .collect(),
-            memory_independent: memory_independent_click_functions(definitions),
+            memory_independent: memory_independent_click_functions(
+                definitions,
+                MemoryScan::Conservative,
+            ),
             pointer_results,
             pointer_type_error,
         }
@@ -10552,6 +10555,19 @@ fn generic_instance_source_name(name: &str) -> &str {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MemoryScan {
+    /// Preserve state arguments unless independence is established.
+    Conservative,
+    /// Check for actual reads before admitting a function with no state argument.
+    Reads,
+}
+
+struct MemoryCalls {
+    mode: MemoryScan,
+    names: Vec<String>,
+}
+
 /// Click functions whose bodies, transitively, read no C memory.
 ///
 /// The classification is deliberately conservative and syntactic: any field
@@ -10560,7 +10576,10 @@ fn generic_instance_source_name(name: &str) -> &str {
 /// function memory-dependent, and so does calling a memory-dependent or
 /// undeclared function. It is computed once per environment from the declared
 /// bodies, never on a verifier hot path.
-fn memory_independent_click_functions(definitions: &[ClickFunctionDefinition]) -> BTreeSet<String> {
+fn memory_independent_click_functions(
+    definitions: &[ClickFunctionDefinition],
+    mode: MemoryScan,
+) -> BTreeSet<String> {
     let mut callers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut dependent: Vec<&str> = Vec::new();
     let mut candidates: BTreeSet<String> = BTreeSet::new();
@@ -10573,21 +10592,26 @@ fn memory_independent_click_functions(definitions: &[ClickFunctionDefinition]) -
         let Some(body) = definition.body() else {
             continue;
         };
-        if lambdas::has_function_parameters(definition) {
+        if mode == MemoryScan::Conservative && lambdas::has_function_parameters(definition) {
             dependent.push(definition.name());
             continue;
         }
-        let mut callees = Vec::new();
+        let mut callees = MemoryCalls {
+            mode,
+            names: Vec::new(),
+        };
         let reads = contract_expression_reads_memory(body, &mut callees);
-        let unknown_callee = callees
-            .iter()
-            .any(|callee| !declared.contains(generic_instance_source_name(callee)));
+        let unknown_callee = mode == MemoryScan::Conservative
+            && callees
+                .names
+                .iter()
+                .any(|callee| !declared.contains(generic_instance_source_name(callee)));
         if reads || unknown_callee {
             dependent.push(definition.name());
             continue;
         }
         candidates.insert(definition.name().to_string());
-        for callee in &callees {
+        for callee in &callees.names {
             let callee = generic_instance_source_name(callee);
             let Some(declared_callee) = declared.get(callee) else {
                 continue;
@@ -10610,7 +10634,7 @@ fn memory_independent_click_functions(definitions: &[ClickFunctionDefinition]) -
     candidates
 }
 
-fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Vec<String>) -> bool {
+fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut MemoryCalls) -> bool {
     match expression {
         SyntaxTerm::IntegerContext(value) => contract_expression_reads_memory(value, callees),
 
@@ -10671,6 +10695,16 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Vec<S
         ) =>
         {
             false
+        }
+        // Arithmetic casts and address computations are not themselves
+        // loads. Inspect their operands even when the conservative scan
+        // would have stopped at the outer operation.
+        SyntaxTerm::CUnary { operand, op } if callees.mode == MemoryScan::Reads => {
+            matches!(op, CUnaryOp::Load | CUnaryOp::TypedLoad(_))
+                || contract_expression_reads_memory(operand, callees)
+        }
+        SyntaxTerm::ProgramExpression(value) if callees.mode == MemoryScan::Reads => {
+            !validation::program_expression_reads_no_memory(value)
         }
         // A memory read, a program point selector, a resource observation, or any
         // C fragment richer than a name is conservatively memory-dependent.
@@ -10758,7 +10792,7 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Vec<S
                 && !integer_truncation::is_integer_truncation(name)
                 && name != "to_nat"
             {
-                callees.push(name.clone());
+                callees.names.push(name.clone());
             }
             arguments
                 .iter()
@@ -10769,7 +10803,7 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Vec<S
 
 fn click_proposition_reads_memory(
     proposition: &SyntaxProposition,
-    callees: &mut Vec<String>,
+    callees: &mut MemoryCalls,
 ) -> bool {
     match proposition {
         SyntaxProposition::Value(expression) => {

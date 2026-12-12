@@ -304,7 +304,10 @@ pub(in crate::surface) fn proposition_contains_liveness_claim(
 ) -> bool {
     match proposition {
         SyntaxProposition::Value(expression) => {
-            let mut calls = Vec::new();
+            let mut calls = MemoryCalls {
+                mode: MemoryScan::Conservative,
+                names: Vec::new(),
+            };
             contract_expression_reads_memory(expression, &mut calls)
         }
         // Liveness of storage the body itself owns is stable under a borrow:
