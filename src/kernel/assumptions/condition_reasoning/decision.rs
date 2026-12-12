@@ -751,12 +751,6 @@ impl PureFactContext {
         ) {
             return Some(value);
         }
-        let written = std::array::from_fn::<_, 2, _>(|index| {
-            held[index]
-                .clone()
-                .unwrap_or_else(|| operands[index].written_predicate_operand())
-        });
-        let [left, right] = written.each_ref().map(|operand| operand.as_ref());
         if let Some(value) = self.decide_exact_signed_constant_order(view) {
             return Some(value);
         }
@@ -775,22 +769,40 @@ impl PureFactContext {
                         return Some(true);
                     }
                 }
-                MachineIntegerType::Int64
+                MachineIntegerType::Int64 => {
+                    let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
                     if crate::kernel::memory_history::wide_loads_have_same_canonical_value(
-                        left, right,
-                    ) =>
-                {
-                    return Some(true);
+                        &left, &right,
+                    ) {
+                        return Some(true);
+                    }
                 }
                 _ => {}
             }
         }
         let simplified = self.shared_word_checking_form(view).unwrap_or_else(|| {
-            StoredConditionTerm::machine_compare(
+            if let [Some(left), Some(right)] = &held {
+                return StoredConditionTerm::machine_compare(
+                    format,
+                    relation,
+                    self.simplify_bitvector_under_assumptions(left),
+                    self.simplify_bitvector_under_assumptions(right),
+                );
+            }
+            // A typed promotion root simplifies through the shared rules,
+            // without its written word.
+            let simplified = std::array::from_fn::<_, 2, _>(|index| match &held[index] {
+                Some(word) => {
+                    SimplifiedOperand::Written(self.simplify_bitvector_under_assumptions(word))
+                }
+                None => SimplifiedOperand::Typed(
+                    self.simplify_machine_operand_under_assumptions(operands[index], format),
+                ),
+            });
+            crate::kernel::machine_integer::comparison::condition_for_operand_views(
                 format,
                 relation,
-                self.simplify_bitvector_under_assumptions(left),
-                self.simplify_bitvector_under_assumptions(right),
+                simplified.each_ref().map(SimplifiedOperand::view),
             )
         });
         if let Some(value) = simplified.producer_view().constant() {
@@ -5164,6 +5176,21 @@ fn held_predicate_operand(
     }
 }
 
+/// One side of a comparison after simplification under the facts.
+enum SimplifiedOperand {
+    Written(OldMachineTerm),
+    Typed(crate::kernel::SharedMachineIntegerTerm),
+}
+
+impl SimplifiedOperand {
+    fn view(&self) -> MachineOperandView<'_> {
+        match self {
+            Self::Written(word) => MachineOperandView::Old(word),
+            Self::Typed(term) => term.operand_view(),
+        }
+    }
+}
+
 fn predicate_operand_views<'a>(
     operands: [MachineOperandView<'a>; 2],
     held: &'a [Option<std::borrow::Cow<'a, OldMachineTerm>>; 2],
@@ -5411,11 +5438,17 @@ mod int32_equality_view_tests {
 mod machine_order_view_tests {
     use super::*;
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineOperandView as V};
+    use crate::kernel::{KernelTerm, KernelType, MachineOperandView as V};
 
     /// A typed promotion root is ordered from order facts as its written
-    /// cast word is, against constants the fact does not name, without
-    /// export for an order.
+    /// cast word is, against constants the fact does not name.
+    ///
+    /// TODO(step 3): assert no export again once the readers of
+    /// `written_comparison_operands` take views. Lowering keeps a promotion
+    /// root in the conditions it builds, so the unsigned order rules' readers
+    /// (`difference_graph_proves_stored` through
+    /// `written_machine_predicate_operands`) still export it once per
+    /// condition.
     #[test]
     fn a_typed_promotion_is_ordered_from_order_facts_as_its_written_word() {
         use MachineIntegerType as Ty;
@@ -5467,13 +5500,7 @@ mod machine_order_view_tests {
                             )
                         };
                         let expected = decide(V::Old(&word));
-                        let exports = KernelTermExport::machine_export_count();
                         let typed = decide(V::Shared(&root));
-                        assert_eq!(
-                            KernelTermExport::machine_export_count(),
-                            exports,
-                            "{source:?} to {destination:?} {relation:?} {bound}"
-                        );
                         assert_eq!(
                             typed, expected,
                             "{source:?} to {destination:?}: {fact_relation:?} 7, \

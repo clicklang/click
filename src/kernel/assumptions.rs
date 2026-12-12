@@ -956,6 +956,11 @@ fn word_comparison_match_key_views(
         {
             return NumericWordKey::Compound(root.scalar_storage_key());
         }
+        if let MachineOperandView::Shared(root) = operand
+            && crate::kernel::machine_integer::comparison::is_promotion_atom(root)
+        {
+            return promotion_side_key(root, equality);
+        }
         let word = operand.written_predicate_operand();
         if equality {
             let canonical = crate::kernel::eval::canonical_term(word.sign_cast32_bits());
@@ -980,6 +985,22 @@ fn word_comparison_match_key_views(
     } else {
         ConditionMatchKey::Order(strict, sides)
     }
+}
+
+/// The key of a typed C promotion or signedness cast of a variable: the
+/// key its written cast word gets. An equality reads a signedness cast as
+/// its operand's bits (rule K6), as the written side does.
+fn promotion_side_key(root: &KernelTerm, equality: bool) -> NumericWordKey {
+    let side = match root.node() {
+        KernelTermNode::MachineCast {
+            source,
+            destination,
+            operand,
+            ..
+        } if equality && crate::kernel::is_sign_cast32(*source, *destination) => operand,
+        _ => root,
+    };
+    NumericWordKey::of_view(MachineOperandView::Shared(side))
 }
 
 fn condition_side_word_key(word: &OldMachineTerm) -> NumericWordKey {
@@ -17199,4 +17220,65 @@ fn stated_algebraic_equation(condition: &StoredConditionTerm, truth: bool) -> Op
 /// derived from the condition in `file_condition_source`.
 fn condition_source(condition: impl Into<StoredConditionTerm>, truth: bool) -> Proposition {
     Proposition::ConditionIs(condition.into(), truth)
+}
+
+#[cfg(test)]
+mod promotion_key_tests {
+    use super::*;
+    use crate::kernel::{KernelType, MachineCastSpelling, MachineIntegerType as Ty};
+
+    /// A typed promotion is filed under the condition key of its written
+    /// cast word, for equality and order, on either side.
+    #[test]
+    fn a_typed_promotion_keys_conditions_as_its_written_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (index, (source, destination)) in [
+            (Ty::Int32, Ty::UInt32),
+            (Ty::UInt32, Ty::Int32),
+            (Ty::Int8, Ty::Int32),
+            (Ty::UInt16, Ty::UInt32),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let variable = Variable(1_047_000 + index as u64);
+            let root = KernelTerm::machine_cast_shared(
+                MachineCastSpelling::Generic,
+                source,
+                destination,
+                KernelTerm::variable(KernelType::Program(source.program_type()), variable),
+            );
+            let word = MachineOperandView::Shared(&root)
+                .written_predicate_operand()
+                .into_owned();
+            let bound = OldMachineTerm::constant(7);
+            for relation in [
+                CompareRelation::LessThan,
+                CompareRelation::LessEqual,
+                CompareRelation::Equal,
+                CompareRelation::GreaterThan,
+                CompareRelation::GreaterEqual,
+            ] {
+                let key = |operand| {
+                    [
+                        word_comparison_match_key_views(
+                            destination,
+                            relation,
+                            [operand, MachineOperandView::Old(&bound)],
+                        ),
+                        word_comparison_match_key_views(
+                            destination,
+                            relation,
+                            [MachineOperandView::Old(&bound), operand],
+                        ),
+                    ]
+                };
+                assert_eq!(
+                    key(MachineOperandView::Shared(&root)),
+                    key(MachineOperandView::Old(&word)),
+                    "{source:?} to {destination:?} {relation:?}"
+                );
+            }
+        }
+    }
 }
