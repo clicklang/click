@@ -71,6 +71,12 @@ impl SharedIntegerTerm {
             _ => unreachable!("an Integer root is an Integer node"),
         }
     }
+
+    /// The machine observation this term is, read from its root: the
+    /// [`IntegerNode::Machine`] payload, without reading any other node kind.
+    pub(crate) fn machine(&self) -> Option<SharedMachineIntegerTerm> {
+        self.root().exact_shared_integer_observation()
+    }
 }
 
 /// An Integer fold's parts, with Integer children as shared handles.

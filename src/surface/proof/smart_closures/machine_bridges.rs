@@ -164,8 +164,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_intrinsic_sum_bound");
-        use crate::kernel::IntegerTerm;
         use crate::kernel::machine_integer::range::observation_range;
+        use crate::kernel::{IntegerNode, KernelIntegerOperator, SharedIntegerTerm};
 
         let Some((operator, [left, right], true)) = input
             .goal()
@@ -174,26 +174,30 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let (left, right) = match operator {
-            crate::kernel::IntegerComparisonOperator::LessEqual => (left.as_ref(), right.as_ref()),
-            crate::kernel::IntegerComparisonOperator::GreaterEqual => {
-                (right.as_ref(), left.as_ref())
-            }
+            crate::kernel::IntegerComparisonOperator::LessEqual => (left, right),
+            crate::kernel::IntegerComparisonOperator::GreaterEqual => (right, left),
             _ => return Ok(None),
         };
-        let (upper, a, b, target) = match (left, right) {
-            (IntegerTerm::Add(a, b), IntegerTerm::Constant(target)) => (true, a, b, target),
-            (IntegerTerm::Constant(target), IntegerTerm::Add(a, b)) => (false, a, b, target),
+        let (upper, a, b, target) = match (left.node(), right.node()) {
+            (
+                IntegerNode::Binary(KernelIntegerOperator::Add, a, b),
+                IntegerNode::Constant(target),
+            ) => (true, a, b, target),
+            (
+                IntegerNode::Constant(target),
+                IntegerNode::Binary(KernelIntegerOperator::Add, a, b),
+            ) => (false, a, b, target),
             _ => return Ok(None),
         };
-        let endpoint = |term: &IntegerTerm| match term {
-            IntegerTerm::Machine(value) => {
-                let (min, max) = observation_range(value);
+        let endpoint = |term: &SharedIntegerTerm| match term.node() {
+            IntegerNode::Machine(value) => {
+                let (min, max) = observation_range(&value);
                 Some(if upper { max } else { min })
             }
-            IntegerTerm::Constant(value) => Some(value.clone()),
+            IntegerNode::Constant(value) => Some(value.clone()),
             _ => None,
         };
-        let (Some(a_bound), Some(b_bound)) = (endpoint(a), endpoint(b)) else {
+        let (Some(a_bound), Some(b_bound)) = (endpoint(&a), endpoint(&b)) else {
             return Ok(None);
         };
         let sum = &a_bound + &b_bound;
@@ -214,12 +218,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let SyntaxTerm::Add(a_source, b_source) = source else {
             return Ok(None);
         };
-        let spelling = |term: &IntegerTerm, source: SyntaxTerm| {
-            term.as_const()
+        let spelling = |term: &SharedIntegerTerm, source: SyntaxTerm| {
+            term.as_constant()
                 .map_or(source, |value| number(value.clone()))
         };
-        let a_source = spelling(a, *a_source);
-        let b_source = spelling(b, *b_source);
+        let a_source = spelling(&a, *a_source);
+        let b_source = spelling(&b, *b_source);
         let orient = |value, bound| {
             if upper {
                 (value, bound)
@@ -466,11 +470,21 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if let Some(closed) = Self::try_uint64_zero_equality_using(input, premises)? {
             return Ok(Some(closed));
         }
-        use crate::kernel::IntegerTerm as I;
         let Some(goal) = input.goal() else {
             return Ok(None);
         };
-        let has_root = |value: &crate::kernel::SharedIntegerTerm| matches!(value.as_ref(), I::Machine(machine) if machine.operand_view().binary().is_some_and(|(_, op, _)| matches!(op, MachineBinaryOp::ShiftLeft | MachineBinaryOp::ShiftRight | MachineBinaryOp::BitwiseAnd)));
+        let has_root = |value: &crate::kernel::SharedIntegerTerm| {
+            value.machine().is_some_and(|machine| {
+                machine.operand_view().binary().is_some_and(|(_, op, _)| {
+                    matches!(
+                        op,
+                        MachineBinaryOp::ShiftLeft
+                            | MachineBinaryOp::ShiftRight
+                            | MachineBinaryOp::BitwiseAnd
+                    )
+                })
+            })
+        };
         let mut roots =
             crate::kernel::machine_integer::comparison::integer_readings_with_promotions(goal);
         if roots.is_empty() {
@@ -521,7 +535,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
         }
         for (term, surface) in [(&ka, &left), (&kb, &right)] {
-            let I::Machine(machine) = term.as_ref() else {
+            let Some(machine) = term.machine() else {
                 continue;
             };
             let Some((format, op, [lhs, rhs])) = machine.operand_view().binary() else {
@@ -647,7 +661,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 vec![ProofStep::CloseByFact],
                             ))?;
                         let lower = term == &kb;
-                        let endpoint = if lower { ka.as_const() } else { kb.as_const() };
+                        let endpoint = if lower {
+                            ka.as_constant()
+                        } else {
+                            kb.as_constant()
+                        };
                         if let Some(endpoint) = endpoint {
                             let endpoint = if operator == ComparisonOperator::LessThan {
                                 if lower {
@@ -692,7 +710,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         // Integer rounding is explicit. For a lower bound,
                         // negate the quotient and the requested endpoint.
                         let lower = term == &kb;
-                        let endpoint = if lower { ka.as_const() } else { kb.as_const() };
+                        let endpoint = if lower {
+                            ka.as_constant()
+                        } else {
+                            kb.as_constant()
+                        };
                         let Some(endpoint) = endpoint else {
                             return Ok(None);
                         };

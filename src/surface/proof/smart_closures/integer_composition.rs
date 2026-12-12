@@ -3,7 +3,10 @@
 //! node never embeds another node's source tree, even when the plan is a DAG.
 use super::*;
 use crate::kernel::machine_integer::{Relation, comparison::order_integer_operands};
-use crate::kernel::{IntegerComparisonOperator as Op, IntegerTerm, SharedIntegerTerm};
+use crate::kernel::{
+    IntegerComparisonOperator as Op, IntegerNode, IntegerTerm, KernelIntegerOperator,
+    SharedIntegerTerm,
+};
 
 /// A linear form over the plan's atoms, keyed by each atom's [`Atoms`] index.
 #[derive(Clone, Default)]
@@ -256,7 +259,7 @@ fn written_literal(surface: &SyntaxTerm) -> Option<BigInt> {
 /// each premise side from its form, so a split `x - 1` there would read
 /// `x + -1`, which is not the written fact.
 fn operand(term: &SharedIntegerTerm, surface: SyntaxTerm, split: bool, atoms: &mut Atoms) -> Form {
-    if let Some(constant) = term.as_const() {
+    if let Some(constant) = term.as_constant() {
         return Form {
             constant: constant.clone(),
             ..Form::default()
@@ -266,7 +269,7 @@ fn operand(term: &SharedIntegerTerm, surface: SyntaxTerm, split: bool, atoms: &m
     // nonzero constant shows that the operation was kept as written.
     let kept = |kernel: &SharedIntegerTerm, written: &SyntaxTerm| {
         kernel
-            .as_const()
+            .as_constant()
             .filter(|value| !value.is_zero())
             .is_some_and(|value| written_literal(written).as_ref() == Some(value))
     };
@@ -275,30 +278,37 @@ fn operand(term: &SharedIntegerTerm, surface: SyntaxTerm, split: bool, atoms: &m
         ..Form::default()
     };
     let negative = BigInt::from(-1);
-    match (term.as_ref(), &surface) {
+    match (term.node(), &surface) {
         _ if !split => {}
-        (IntegerTerm::Add(left, right), SyntaxTerm::Add(written_left, written_right)) => {
-            if kept(right, written_right) {
-                return operand(left, written_left.as_ref().clone(), true, atoms)
-                    .add(&constant(right.as_const().expect("checked constant")));
+        (
+            IntegerNode::Binary(KernelIntegerOperator::Add, left, right),
+            SyntaxTerm::Add(written_left, written_right),
+        ) => {
+            if kept(&right, written_right) {
+                return operand(&left, written_left.as_ref().clone(), true, atoms)
+                    .add(&constant(right.as_constant().expect("checked constant")));
             }
-            if kept(left, written_left) {
-                return constant(left.as_const().expect("checked constant")).add(&operand(
-                    right,
+            if kept(&left, written_left) {
+                return constant(left.as_constant().expect("checked constant")).add(&operand(
+                    &right,
                     written_right.as_ref().clone(),
                     true,
                     atoms,
                 ));
             }
         }
-        (IntegerTerm::Subtract(left, right), SyntaxTerm::Subtract(written_left, written_right)) => {
-            if kept(right, written_right) {
-                return operand(left, written_left.as_ref().clone(), true, atoms)
-                    .add(&constant(right.as_const().expect("checked constant")).scaled(&negative));
+        (
+            IntegerNode::Binary(KernelIntegerOperator::Subtract, left, right),
+            SyntaxTerm::Subtract(written_left, written_right),
+        ) => {
+            if kept(&right, written_right) {
+                return operand(&left, written_left.as_ref().clone(), true, atoms).add(
+                    &constant(right.as_constant().expect("checked constant")).scaled(&negative),
+                );
             }
-            if kept(left, written_left) {
-                return constant(left.as_const().expect("checked constant")).add(
-                    &operand(right, written_right.as_ref().clone(), true, atoms).scaled(&negative),
+            if kept(&left, written_left) {
+                return constant(left.as_constant().expect("checked constant")).add(
+                    &operand(&right, written_right.as_ref().clone(), true, atoms).scaled(&negative),
                 );
             }
         }
@@ -314,7 +324,7 @@ fn operand(term: &SharedIntegerTerm, surface: SyntaxTerm, split: bool, atoms: &m
 /// Whether a goal operand is written exactly as the plan spells it: its
 /// constant's literal, or its atom's spelling with no Integer `let` on it.
 fn spelled_as_plan_atom(term: &SharedIntegerTerm, surface: &SyntaxTerm, atoms: &Atoms) -> bool {
-    if let Some(constant) = term.as_const() {
+    if let Some(constant) = term.as_constant() {
         return literal(constant) == *surface;
     }
     !integer_let_spine(surface) && atoms.of(term).is_some_and(|atom| atom.surface == *surface)
@@ -471,8 +481,8 @@ fn prepare_relation(
     // A native constant expression must remain its evaluated value when it
     // becomes an Integer theorem argument. Re-state that value explicitly;
     // contextual Integer arithmetic can otherwise retain a different tree.
-    let mut left = relation.left.as_const().map(literal).unwrap_or(left);
-    let right = relation.right.as_const().map(literal).unwrap_or(right);
+    let mut left = relation.left.as_constant().map(literal).unwrap_or(left);
+    let right = relation.right.as_constant().map(literal).unwrap_or(right);
     let mut form = operand(&relation.left, left.clone(), true, atoms)
         .add(&operand(&relation.right, right.clone(), true, atoms).scaled(&BigInt::from(-1)));
     let mut body = Vec::new();
@@ -547,8 +557,8 @@ fn prepare_native_relation(
     atoms: &mut Atoms,
 ) -> (Form, bool, (SyntaxTerm, SyntaxTerm), Vec<ProofStep>) {
     let (left, operator, right) = integer_surface_ordered_parts(canonical).expect("ordered source");
-    let left = relation.left.as_const().map(literal).unwrap_or(left);
-    let right = relation.right.as_const().map(literal).unwrap_or(right);
+    let left = relation.left.as_constant().map(literal).unwrap_or(left);
+    let right = relation.right.as_constant().map(literal).unwrap_or(right);
     let left_form = operand(&relation.left, left, false, atoms);
     let right_form = operand(&relation.right, right, false, atoms);
     let mut form = left_form.add(&right_form.scaled(&BigInt::from(-1)));
@@ -1316,7 +1326,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        let (term, excluded) = match (a.as_const(), b.as_const()) {
+        let (term, excluded) = match (a.as_constant(), b.as_constant()) {
             (None, Some(value)) => (&a, value),
             (Some(value), None) => (&b, value),
             _ => return Ok(None),
@@ -1333,9 +1343,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             };
             let Some((endpoint, lower)) = (if &hi == term {
-                lo.as_const().map(|value| (value, true))
+                lo.as_constant().map(|value| (value, true))
             } else if &lo == term {
-                hi.as_const().map(|value| (value, false))
+                hi.as_constant().map(|value| (value, false))
             } else {
                 None
             }) else {
@@ -1622,7 +1632,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let (left, _, right) =
                         integer_surface_ordered_parts(source).expect("excluded bound spelling");
                     let (base_kernel, base_surface) =
-                        if let Some(min_plus_one) = relation.left.as_const() {
+                        if let Some(min_plus_one) = relation.left.as_constant() {
                             let min = min_plus_one - BigInt::one();
                             (
                                 Proposition::condition_is(
@@ -1635,8 +1645,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 compare(literal(&min), false, right),
                             )
                         } else {
-                            let max =
-                                relation.right.as_const().expect("upper endpoint") + BigInt::one();
+                            let max = relation.right.as_constant().expect("upper endpoint")
+                                + BigInt::one();
                             (
                                 Proposition::condition_is(
                                     crate::kernel::IntegerComparisonOperator::LessEqual.written(
