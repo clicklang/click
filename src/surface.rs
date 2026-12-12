@@ -248,6 +248,8 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "deduce",
     "close_invariants",
     "constructs",
+    "create",
+    "destroy",
     "consumes",
     "contains",
     "contract",
@@ -8116,6 +8118,8 @@ pub enum ProofTactic {
         names: Vec<(String, String)>,
     },
     FoldResource(ResourceClause),
+    CreateResource(ResourceClause),
+    DestroyResource(ResourceClause),
     Induct {
         parameter: String,
         hypothesis: String,
@@ -8271,6 +8275,8 @@ pub enum SimpleTactic {
     FactTransport,
     Instantiate,
     FoldResource,
+    CreateResource,
+    DestroyResource,
     ReleaseView,
     IteratedOwnership,
 }
@@ -8414,6 +8420,16 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
     PublicTacticForm {
         id: "unfold-resource",
         syntax: "unfold(resource(args))",
+        class: "simple",
+    },
+    PublicTacticForm {
+        id: "create-resource",
+        syntax: "create(resource)",
+        class: "simple",
+    },
+    PublicTacticForm {
+        id: "destroy-resource",
+        syntax: "destroy(resource)",
         class: "simple",
     },
     PublicTacticForm {
@@ -8769,6 +8785,8 @@ impl ProofTactic {
             Self::StepProved { .. } => TacticClass::Control(ControlTactic::StepProofs),
             Self::Rewrite(_) => TacticClass::Simple(SimpleTactic::Rewrite),
             Self::Instantiate { .. } => TacticClass::Simple(SimpleTactic::Instantiate),
+            Self::CreateResource(_) => TacticClass::Simple(SimpleTactic::CreateResource),
+            Self::DestroyResource(_) => TacticClass::Simple(SimpleTactic::DestroyResource),
             Self::FoldResource(_) => TacticClass::Simple(SimpleTactic::FoldResource),
             Self::ReleaseView(_) => TacticClass::Simple(SimpleTactic::ReleaseView),
             Self::SmartExecute | Self::ExecuteUntil(_) => {

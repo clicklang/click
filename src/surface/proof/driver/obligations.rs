@@ -220,13 +220,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         ) -> Result<Proof<'a>, ClickError>,
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
-        if !matches!(step, ProofStep::FoldResource(_) | ProofStep::UserTactic(_)) {
+        if !matches!(
+            step,
+            ProofStep::FoldResource(_) | ProofStep::CreateResource(_) | ProofStep::UserTactic(_)
+        ) {
             driver_proof.require_execution_frontier("a step's obligation proofs")?;
         }
-        let this = if matches!(step, ProofStep::FoldResource(_)) {
-            "this `fold`"
-        } else {
-            "this step"
+        let this = match &step {
+            ProofStep::CreateResource(_) => "this `create`",
+            ProofStep::FoldResource(_) => "this `fold`",
+            _ => "this step",
         };
         let (probe, recorded) = driver_proof.prepare_written_step(&step);
         // A successful preparation is conditional on every recorded requirement.
