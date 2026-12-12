@@ -1446,27 +1446,6 @@ impl BorrowRefusalSubject {
         }
     }
 
-    fn with_borrow_id(borrow: BorrowId) -> Self {
-        Self {
-            borrow: Some((borrow.arena, borrow.ordinal)),
-            ..Self::none()
-        }
-    }
-
-    fn with_scope_id(scope: BorrowScopeId) -> Self {
-        Self {
-            scope: Some((scope.arena, scope.ordinal)),
-            ..Self::none()
-        }
-    }
-
-    fn with_share_id(share: BorrowShareId) -> Self {
-        Self {
-            share: Some((share.arena, share.ordinal)),
-            ..Self::none()
-        }
-    }
-
     pub(crate) fn with_support_id(support: ResourceOccurrenceId) -> Self {
         Self {
             support: Some((support.arena(), support.ordinal())),
@@ -2351,84 +2330,6 @@ impl StableViewRecovery {
         }
         boundary.admit(&protected, opaque, resources, assumptions)
     }
-
-    pub(crate) fn diagnostic_subject(&self) -> BorrowRefusalSubject {
-        self.transitions
-            .last()
-            .map(|transition| match &transition.evidence {
-                BorrowTransitionEvidence::OpenExclusiveCall(_)
-                | BorrowTransitionEvidence::ReturnExclusiveCall { .. } => {
-                    BorrowRefusalSubject::none()
-                }
-                BorrowTransitionEvidence::Lend {
-                    scope,
-                    borrow,
-                    root,
-                    support,
-                    ..
-                }
-                | BorrowTransitionEvidence::LendComposite {
-                    scope,
-                    borrow,
-                    root,
-                    support,
-                    ..
-                }
-                | BorrowTransitionEvidence::BorrowedMutexUseRoot {
-                    scope,
-                    borrow,
-                    root,
-                    support,
-                    ..
-                }
-                | BorrowTransitionEvidence::BorrowedRoot {
-                    scope,
-                    borrow,
-                    root,
-                    support,
-                    ..
-                } => BorrowRefusalSubject {
-                    borrow: Some((borrow.arena, borrow.ordinal)),
-                    scope: Some((scope.arena, scope.ordinal)),
-                    share: Some((root.arena, root.ordinal)),
-                    support: Some((support.arena(), support.ordinal())),
-                    ..BorrowRefusalSubject::none()
-                },
-                BorrowTransitionEvidence::Recover { borrow, .. } => {
-                    BorrowRefusalSubject::with_borrow_id(*borrow)
-                }
-                BorrowTransitionEvidence::End { scope, .. } => {
-                    BorrowRefusalSubject::with_scope_id(*scope)
-                }
-                BorrowTransitionEvidence::Split { share, .. }
-                | BorrowTransitionEvidence::Transfer { share, .. } => {
-                    BorrowRefusalSubject::with_share_id(*share)
-                }
-                BorrowTransitionEvidence::Join { left, .. } => {
-                    BorrowRefusalSubject::with_share_id(*left)
-                }
-                BorrowTransitionEvidence::Hold { binding, .. } => BorrowRefusalSubject {
-                    borrow: Some((binding.borrow.arena, binding.borrow.ordinal)),
-                    scope: Some((binding.scope.arena, binding.scope.ordinal)),
-                    ..BorrowRefusalSubject::none()
-                },
-                BorrowTransitionEvidence::Release { scope, .. } => {
-                    BorrowRefusalSubject::with_scope_id(*scope)
-                }
-                BorrowTransitionEvidence::Reborrow {
-                    scope,
-                    borrow,
-                    root,
-                    ..
-                } => BorrowRefusalSubject {
-                    borrow: Some((borrow.arena, borrow.ordinal)),
-                    scope: Some((scope.arena, scope.ordinal)),
-                    share: Some((root.arena, root.ordinal)),
-                    ..BorrowRefusalSubject::none()
-                },
-            })
-            .unwrap_or_else(BorrowRefusalSubject::none)
-    }
 }
 
 /// Checked evidence for one complete stable-view call transition.
@@ -2867,22 +2768,11 @@ impl CheckedBorrowCallEvidence {
         if entry_successor != *callee_ledger {
             return Err(BorrowRefusal::InvalidEvidence);
         }
-        let mut recovery_successor = callee_ledger.clone();
-        for transition in &self.recovery_transitions {
-            match &transition.evidence {
-                BorrowTransitionEvidence::Hold { .. } => {
-                    return Err(BorrowRefusal::InvalidEvidence);
-                }
-                BorrowTransitionEvidence::Release { holder, .. }
-                    if *holder != self.entry.caller =>
-                {
-                    return Err(BorrowRefusal::InvalidEvidence);
-                }
-                _ => {}
-            }
-            crate::instrumentation::record_deterministic_work(1);
-            recovery_successor = recovery_successor.apply(transition)?;
-        }
+        let recovery_successor = replay_recovery_transitions(
+            callee_ledger,
+            self.entry.caller,
+            &self.recovery_transitions,
+        )?;
         if let Some(binding) = &self.entry.exclusive_call {
             recovery_successor.validate_returned_exclusive_call(binding)?;
         }
@@ -2916,31 +2806,38 @@ impl CheckedBorrowCallEvidence {
     }
 }
 
+/// Replay retained evidence against an independent predecessor. Live call
+/// return and join already apply these transitions while constructing recovery.
+fn replay_recovery_transitions(
+    predecessor: &BorrowLedger,
+    caller: BorrowParticipantId,
+    transitions: &[CheckedBorrowTransition],
+) -> Result<BorrowLedger, BorrowRefusal> {
+    let mut current = predecessor.clone();
+    for transition in transitions {
+        match &transition.evidence {
+            BorrowTransitionEvidence::Hold { .. } => {
+                return Err(BorrowRefusal::InvalidEvidence);
+            }
+            BorrowTransitionEvidence::Release { holder, .. } if *holder != caller => {
+                return Err(BorrowRefusal::InvalidEvidence);
+            }
+            _ => {}
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        current = current.apply(transition)?;
+    }
+    Ok(current)
+}
+
+#[cfg(test)]
 impl StableViewRecovery {
-    /// Rechecks the ordered recovery evidence from the exact entry ledger.
-    /// Applying each item performs the kernel's predecessor and payload checks;
-    /// callers can retain the returned historical successor separately from
-    /// the canonical predecessor stored in `ledger`.
     pub(crate) fn recheck_transitions(
         &self,
         predecessor: &BorrowLedger,
         caller: BorrowParticipantId,
     ) -> Result<BorrowLedger, BorrowRefusal> {
-        let mut current = predecessor.clone();
-        for transition in &self.transitions {
-            match &transition.evidence {
-                BorrowTransitionEvidence::Hold { .. } => {
-                    return Err(BorrowRefusal::InvalidEvidence);
-                }
-                BorrowTransitionEvidence::Release { holder, .. } if *holder != caller => {
-                    return Err(BorrowRefusal::InvalidEvidence);
-                }
-                _ => {}
-            }
-            crate::instrumentation::record_deterministic_work(1);
-            current = current.apply(transition)?;
-        }
-        Ok(current)
+        replay_recovery_transitions(predecessor, caller, &self.transitions)
     }
 }
 
@@ -4319,6 +4216,22 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
 }
 
 impl StableViewTransferPlan {
+    /// Both ordinary returns and joins must surrender the callee's exact
+    /// mutex-use shares before recovery restores the lender's authority.
+    /// Only the remaining resources are outputs of the call.
+    pub(super) fn without_returned_mutex_uses(
+        &self,
+        mut resources: ResourceContext,
+        assumptions: &PureFactContext,
+    ) -> Result<ResourceContext, &ResourceFact> {
+        for usage in self.mutex_use_requirements.values() {
+            resources = resources
+                .without_fact_delaying_normalization(usage, assumptions)
+                .ok_or(usage)?;
+        }
+        Ok(resources)
+    }
+
     /// Add the call's implicit local views to the same checked entry trace as
     /// explicit resources. No owned fact is inserted into either context.
     #[cfg(test)]
