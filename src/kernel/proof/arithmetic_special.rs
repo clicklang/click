@@ -671,20 +671,23 @@ pub(crate) fn checked_pointer_alignment(
         )
     };
     if let Some(sides) = field.integer_alignment_sides() {
+        fn word(side: &crate::kernel::KernelTerm) -> Option<crate::kernel::MachineOperandView<'_>> {
+            crate::kernel::primitives::observed_word_view(side).map(|(_, view)| view)
+        }
         if !sides
             .into_iter()
-            .any(|side| matches!(side, IntegerTerm::Machine(word) if is_mask(word.operand_view())))
+            .any(|side| word(side).is_some_and(is_mask))
         {
             return None;
         }
         for side in sides {
-            match side {
-                IntegerTerm::Machine(word) if word_view::charge(Word(word.operand_view())) => {}
-                IntegerTerm::Constant(_) => {}
+            match side.node() {
+                crate::kernel::KernelTermNode::IntegerLiteral(_) => {}
+                _ if word(side).is_some_and(|view| word_view::charge(Word(view))) => {}
                 _ => return None,
             }
         }
-        return IntegerTerm::pointer_alignment(sides);
+        return crate::kernel::primitives::integer_root_pointer_alignment(sides);
     }
     let (MachineIntegerType::Int64, CompareRelation::Equal, operands) =
         field.producer_view().comparison()?

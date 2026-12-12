@@ -328,8 +328,8 @@ impl TermClasses {
     /// register their existing shared graph, never a boxed expansion.
     pub(in crate::kernel::equality_graph) fn add_modular_integer_equality(
         &mut self,
-        left: &crate::kernel::IntegerTerm,
-        right: &crate::kernel::IntegerTerm,
+        left: &crate::kernel::SharedIntegerTerm,
+        right: &crate::kernel::SharedIntegerTerm,
     ) -> bool {
         let (mut remaining, mut observed) = (64, false);
         let mut pending = Vec::new();
@@ -353,17 +353,17 @@ impl TermClasses {
 
     fn modular_integer_word32(
         &mut self,
-        term: &crate::kernel::IntegerTerm,
+        term: &crate::kernel::SharedIntegerTerm,
         remaining: &mut usize,
         observed: &mut bool,
         pending: &mut Vec<(u64, u64)>,
     ) -> Option<u64> {
         use crate::kernel::machine_integer::Operation;
-        use crate::kernel::{IntegerTerm as I, MachineOperandView as V};
+        use crate::kernel::{IntegerNode as I, MachineOperandView as V};
         use num_traits::ToPrimitive;
         crate::instrumentation::record_deterministic_work(1);
         *remaining = remaining.checked_sub(1)?;
-        Some(match term {
+        Some(match term.node() {
             I::Machine(machine) if machine.ty().format().bits() == 32 => {
                 *observed = true;
                 match machine.operand_view() {
@@ -377,14 +377,14 @@ impl TermClasses {
                 self.intern_int32(&T::constant(residue.to_u32()?))
             }
             I::Negate(inner) => {
-                let inner = self.modular_integer_word32(inner, remaining, observed, pending)?;
+                let inner = self.modular_integer_word32(&inner, remaining, observed, pending)?;
                 let zero = self.intern_int32(&T::constant(0));
                 self.modular_word_operation(MachineBinaryOp::Subtract, zero, inner, pending)
             }
             _ => {
-                let (operation, left, right) = Operation::of_exact(term)?;
-                let left = self.modular_integer_word32(left, remaining, observed, pending)?;
-                let right = self.modular_integer_word32(right, remaining, observed, pending)?;
+                let (operation, left, right) = Operation::of_shared(term)?;
+                let left = self.modular_integer_word32(&left, remaining, observed, pending)?;
+                let right = self.modular_integer_word32(&right, remaining, observed, pending)?;
                 let op = match operation {
                     Operation::Add => MachineBinaryOp::Add,
                     Operation::Subtract => MachineBinaryOp::Subtract,
@@ -722,26 +722,35 @@ impl TermClasses {
                 inverse: bool,
             },
         }
-        // Mathematical literals, variables and operations are hash-consed, so
-        // interning their native reading returns the same root: read them
-        // from the root. So is an observation of an exact written input or of
-        // a shared machine word, whose word the root holds. Every other root
-        // takes its native reading. Choosing here keeps one work item, and
-        // one work unit, per Integer node.
+        // Read an Integer node from its root: literals, variables,
+        // operations, conditionals and matches; an observation of an exact
+        // written input or of a shared machine word, whose word the root
+        // holds; and an application whose arguments the root has captured.
+        // A root's identity is its content's, as its native reading's is. A
+        // fold, or an observation of an unshared word, still takes its
+        // native reading: its parts are walked borrowed from that reading.
+        // Choosing here keeps one work item, and one work unit, per node.
         fn integer_work(root: &crate::kernel::KernelTerm) -> Work<'_> {
             use crate::kernel::KernelTermNode as K;
-            let mathematical = root.is_mathematical_integer()
-                && matches!(
-                    root.node(),
-                    K::IntegerLiteral(_) | K::Variable(_) | K::IntegerOperation { .. }
-                );
-            let observed_word = matches!(
-                root.node(),
-                K::MachineObservation { operand, .. }
-                    if matches!(operand.node(), K::MachineObservationInput { exact: true, .. })
-                        || operand.is_shared_machine_operand()
-            );
-            if mathematical || observed_word {
+            let from_root = match root.node() {
+                K::IntegerLiteral(_)
+                | K::Variable(_)
+                | K::IntegerOperation { .. }
+                | K::IntegerIf { .. }
+                | K::Match(_) => true,
+                K::MachineObservation { operand, .. } => {
+                    matches!(
+                        operand.node(),
+                        K::MachineObservationInput { exact: true, .. }
+                    ) || operand.is_shared_machine_operand()
+                }
+                K::Call { .. } => {
+                    root.integer_application().is_some()
+                        && root.captured_machine_application().is_some()
+                }
+                _ => false,
+            };
+            if from_root {
                 Work::IntegerRoot(root)
             } else {
                 Work::Integer(root.integer_native_compat().expect("Integer root"))
@@ -963,6 +972,37 @@ impl TermClasses {
                                     values.push(self.intern_node(Node::Apply(head, word)));
                                 }
                             }
+                            continue;
+                        }
+                        // As the native application arm, over the arguments
+                        // the root captured.
+                        K::Call { .. } => {
+                            let application = root
+                                .captured_machine_application()
+                                .expect("captured Integer application");
+                            let symbol = SharedPureApplication::intern(
+                                application.name().to_owned(),
+                                vec![],
+                            );
+                            let head = self.intern_node(Node::IntegerFunction(
+                                symbol,
+                                application.arguments().len(),
+                            ));
+                            pending.push(Work::Call(head, application.arguments().len()));
+                            pending
+                                .extend(application.arguments().iter().rev().map(Work::Argument));
+                            continue;
+                        }
+                        // As the native match arm: filed under its
+                        // scrutinee's class.
+                        K::Match(_) => {
+                            let node = self.intern_node(Node::IntegerAtom(shared.clone()));
+                            self.queue_constructor_match(
+                                node,
+                                root.clone(),
+                                super::MatchCarrier::Integer,
+                            );
+                            values.push(node);
                             continue;
                         }
                         _ => Node::IntegerAtom(shared),
