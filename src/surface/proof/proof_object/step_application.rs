@@ -1663,47 +1663,6 @@ impl<'a> Proof<'a> {
                 "induction hypothesis `{hypothesis}` expects one argument"
             )));
         };
-        let premises =
-            super::super::pure_theorems::induction_application_surface_premises(setup, argument)?;
-        let mut explicit_premises = Vec::with_capacity(premises.len());
-        for premise in premises {
-            let lowered = self.lower_cited_surface_proposition(&premise, "induction premise")?;
-            if matches!(
-                crate::surface::checking::normalize_proposition(&lowered),
-                crate::surface::checking::NormalizedProposition::True
-            ) {
-                continue;
-            }
-            let cited = if crate::kernel::proof::fact_reasoning::order_claim_forms(&lowered)
-                .iter()
-                .chain(std::iter::once(&lowered))
-                .any(|form| self.facts().contains(form))
-            {
-                lowered
-            } else {
-                // Native arithmetic can be stated using its Integer observations.
-                let observed =
-                    super::super::smart_closures::observed_native_arithmetic(&lowered, &premise);
-                let cited = self.lower_cited_surface_proposition(&observed, "induction premise")?;
-                if !self.facts().contains(&cited) {
-                    return Err(self.step_error(format!(
-                        "induction hypothesis `{hypothesis}` found no available fact for premise `{}`",
-                        crate::surface::diagnostics::describe_click_proposition(&observed),
-                    ))
-                    .with_spelled_requirement(cited, observed, format!("induction hypothesis `{hypothesis}` premise")));
-                }
-                cited
-            };
-            crate::surface::proof::theorem_application::cite_range_span_guards(
-                &cited,
-                &mut explicit_premises,
-                |guard| self.facts().exact_available_across_effects(guard, &[]),
-            );
-            if !explicit_premises.contains(&cited) {
-                explicit_premises.push(cited);
-            }
-        }
-
         let state = ExecutionState::at_point(&context.theorem_context.point);
         let mut active_functions = BTreeSet::new();
         let value = evaluate_contract_expression_with_environment(
@@ -1735,6 +1694,96 @@ impl<'a> Proof<'a> {
             )
         ) {
             return Err(self.step_error("induction argument must have the measure's type"));
+        }
+        // The hypothesis is the theorem's own statement at the smaller
+        // argument: its requirements are lowered with the measure bound to
+        // that argument's value, every other parameter to its own. The
+        // written instance spells a premise for diagnostics only.
+        let theorem = &context.theorem_context;
+        let mut values = theorem.values.clone();
+        values.insert_retained(setup.parameter.clone(), value.clone());
+        let lower_bound = |proposition: &SyntaxProposition| {
+            super::super::pure_theorems::lower_pure_theorem_proposition_recording_introductions(
+                context.claim_label.printed(),
+                proposition,
+                self.facts().assumptions(),
+                ContractEnvironment::new(&values, &theorem.array_refs)
+                    .with_click_parameter_types(&theorem.native_parameter_types),
+                self.local_algebraic_values(),
+                &theorem.integer_values,
+                &PersistentBinderMap::default(),
+                &theorem.point,
+                context.spec_definitions,
+            )
+            .map(|(proposition, _)| proposition)
+            .map_err(|message| {
+                self.step_error(format!("could not lower induction premise: {message}"))
+            })
+        };
+        let written_instance = |requirement: &SyntaxProposition| {
+            substitute_click_proposition(
+                requirement,
+                &BTreeMap::from([(setup.parameter.clone(), argument.clone())]),
+            )
+            .map_err(ClickError::new)
+        };
+        let decreases = super::super::pure_theorems::induction_decrease_premises(setup, argument);
+        let requirements = super::super::pure_theorems::induction_requirement_conjuncts(setup);
+        let mut explicit_premises = Vec::with_capacity(decreases.len() + requirements.len());
+        let premises = decreases
+            .iter()
+            .map(|premise| (premise, false))
+            .chain(requirements.iter().map(|requirement| (requirement, true)));
+        for (premise, bound) in premises {
+            let lower = |proposition: &SyntaxProposition| {
+                if bound {
+                    lower_bound(proposition)
+                } else {
+                    self.lower_cited_surface_proposition(proposition, "induction premise")
+                }
+            };
+            let lowered = lower(premise)?;
+            if matches!(
+                crate::surface::checking::normalize_proposition(&lowered),
+                crate::surface::checking::NormalizedProposition::True
+            ) {
+                continue;
+            }
+            let cited = if crate::kernel::proof::fact_reasoning::order_claim_forms(&lowered)
+                .iter()
+                .chain(std::iter::once(&lowered))
+                .any(|form| self.facts().contains(form))
+            {
+                lowered
+            } else {
+                // Native arithmetic can be stated using its Integer
+                // observations: respell the comparison as written and lower
+                // it the same way.
+                let observed =
+                    super::super::smart_closures::observed_native_arithmetic(&lowered, premise);
+                let cited = lower(&observed)?;
+                if !self.facts().contains(&cited) {
+                    let spelled = if bound {
+                        written_instance(&observed)?
+                    } else {
+                        observed
+                    };
+                    return Err(self.step_error(format!(
+                        "induction hypothesis `{hypothesis}` found no available fact for premise `{}`",
+                        crate::surface::diagnostics::describe_click_proposition(&spelled),
+                    ))
+                    .with_spelled_requirement(cited, spelled, format!("induction hypothesis `{hypothesis}` premise")));
+                }
+                cited
+            };
+            crate::surface::proof::theorem_application::cite_range_span_guards(
+                &cited,
+                &mut explicit_premises,
+                |guard| self.facts().exact_available_across_effects(guard, &[]),
+            );
+            if !explicit_premises.contains(&cited) {
+                explicit_premises.push(cited);
+            }
         }
         let quantified = super::super::pure_theorems::pure_induction_hypothesis(
             setup,

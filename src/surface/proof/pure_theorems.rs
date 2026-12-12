@@ -3127,15 +3127,17 @@ fn click_function_applications_with(
     applications
 }
 
-pub(super) fn induction_application_surface_premises(
+/// The decrease premises of a measure induction application: the argument
+/// is nonnegative and below the current measure.
+pub(super) fn induction_decrease_premises(
     setup: &PureInductionSetup,
     argument: &SyntaxTerm,
-) -> Result<Vec<SyntaxProposition>, ClickError> {
+) -> [SyntaxProposition; 2] {
     let zero = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0)));
     let current = SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
         (setup.parameter.clone()).into(),
     ));
-    let mut premises = vec![
+    [
         SyntaxProposition::Comparison {
             left: zero,
             operator: ComparisonOperator::LessEqual,
@@ -3146,24 +3148,28 @@ pub(super) fn induction_application_surface_premises(
             operator: ComparisonOperator::LessThan,
             right: current,
         },
-    ];
+    ]
+}
+
+/// The theorem's requirements as written, split into their conjuncts. A
+/// measure induction application lowers each with the measure bound to the
+/// smaller argument's value.
+pub(super) fn induction_requirement_conjuncts(
+    setup: &PureInductionSetup,
+) -> Vec<SyntaxProposition> {
+    let mut conjuncts = Vec::new();
     for requirement in &setup.surface_requires {
-        let substituted = substitute_click_proposition(
-            requirement,
-            &BTreeMap::from([(setup.parameter.clone(), argument.clone())]),
-        )
-        .map_err(ClickError::new)?;
-        let mut pending = vec![substituted];
+        let mut pending = vec![requirement.clone()];
         while let Some(premise) = pending.pop() {
             if let SyntaxProposition::And(left, right) = premise {
                 pending.push(*right);
                 pending.push(*left);
-            } else if !premises.contains(&premise) {
-                premises.push(premise);
+            } else if !conjuncts.contains(&premise) {
+                conjuncts.push(premise);
             }
         }
     }
-    Ok(premises)
+    conjuncts
 }
 
 pub(super) fn lower_pure_theorem_proposition(
