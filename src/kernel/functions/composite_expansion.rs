@@ -1021,6 +1021,77 @@ pub(crate) fn lower_composite_resource_required_facts(
         .collect()
 }
 
+/// The children an `unfold` of `composite` exposes, evaluated at `state` from
+/// the compiled definition, one per `contains` clause and in its order. Each
+/// child's read supply joins the frame before the next is evaluated, so a
+/// later clause may address through a cell an earlier one exposed, as the
+/// kernel's own expansion does. A guarded body's caller has already selected
+/// it; the condition is not evaluated here.
+pub(crate) fn lower_composite_resource_contained(
+    composite: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<Vec<ResourceFact>, String> {
+    let (definition, mut state) =
+        bind_composite_resource_parameters(composite, definitions, state)?;
+    let Resource::Composite { name, arguments } = composite else {
+        unreachable!("the parameters were bound for a composite");
+    };
+    let held = state.resources().clone();
+    bind_composite_witness_values(
+        definition,
+        &arguments.native_values(),
+        &mut state,
+        Some(&held),
+        assumptions,
+        None,
+        None,
+    )
+    .ok_or_else(|| format!("could not bind resource `{name}` witnesses"))?;
+    // The kernel's own expansion evaluates a body under the same reading.
+    let assumptions = &assumptions
+        .clone()
+        .allow_symbolic_contract_loads()
+        .prefer_symbolic_external_loads();
+    let mut budget = ExecutionBudget::beside_live_state();
+    let mut children = Vec::with_capacity(definition.contains().len());
+    for (index, contained) in definition.contains().iter().enumerate() {
+        // A contained authority is custody, not a footprint: it is named from
+        // its declared type, as an instance body names it, and is not
+        // required to be held already.
+        let child = if matches!(contained.term(), ResourceTerm::PopulationAuthority { .. }) {
+            evaluate_population_authority_candidate(
+                &state,
+                &state,
+                contained,
+                assumptions,
+                &mut budget,
+            )
+        } else {
+            evaluate_function_resource_spec(&state, contained, assumptions, &mut budget)
+        }
+        .map_err(|limit| {
+            format!(
+                "could not evaluate member {} of composite `{name}`: {limit:?}",
+                index + 1
+            )
+        })?
+        .map_err(|error| {
+            format!(
+                "could not evaluate member {} of composite `{name}`: {error}",
+                index + 1
+            )
+        })?;
+        state.resources = state
+            .resources
+            .clone()
+            .unchecked_with_fact(resource_clause_read_supply(&child, assumptions));
+        children.push(child);
+    }
+    Ok(children)
+}
+
 /// Private member invariants may read only their own body, even when the
 /// ambient proof owns other memory. Otherwise opening one member after an
 /// unrelated write could publish a false current invariant.

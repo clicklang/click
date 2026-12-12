@@ -3422,20 +3422,28 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         state.keep_memory_of(opening.named_state());
     }
     let naming_point = state.program_point();
-    for contained_source in contained_clauses {
-        let contained = instantiate_resource_clause(contained_source, &substitutions).map_err(|message| {
+    // The children are the compiled definition's, evaluated at the
+    // instance's arguments; the source clauses only spell them.
+    let children = if contained_clauses.is_empty() {
+        Vec::new()
+    } else {
+        crate::kernel::lower_composite_resource_contained(
+            abstract_resource.resource(),
+            crate::surface::verification::compiled_composite_resource_definitions(
+                resource_environment,
+                spec_definitions,
+            )?,
+            &state,
+            &body_assumptions,
+        )
+        .map_err(|message| {
             ClickError::new(format!(
-                "`{claim_label}` tactic {tactic_index}: could not instantiate `unfold({})`: {message}",
+                "`{claim_label}` tactic {tactic_index}: could not lower `unfold({})` body: {message}",
                 describe_resource_clause(resource)
             ))
-        })?;
-        let mut lowered = lower_resource_clause_at_state_with_assumptions(
-            &contained,
-            parameter_binding,
-            &state,
-            result,
-            &body_assumptions,
-        )?;
+        })?
+    };
+    for (contained_source, mut lowered) in contained_clauses.iter().zip(children) {
         if lowered.is_own() {
             witness_children.push(lowered.clone());
         }
