@@ -31,12 +31,11 @@ impl<'a> PredicateWord<'a> {
         let MachineOperandView::Shared(root) = view else {
             return None;
         };
-        (matches!(
+        matches!(
             root.node(),
             KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
-        ) && root.0.key.0.written_arithmetic
-            == super::super::written_unary::WrittenArithmetic::Leaves)
-            .then_some(Self::Arithmetic(root))
+        )
+        .then_some(Self::Arithmetic(root))
     }
 
     pub(in crate::kernel) fn from_predicate_view(view: MachineOperandView<'a>) -> Option<Self> {
@@ -162,6 +161,32 @@ impl<'a> PredicateWord<'a> {
         let rank = Self::Root(root).variant_rank()?;
         let other = other.variant_rank()?;
         (rank != other).then(|| rank.cmp(&other))
+    }
+
+    /// Order two operator roots as their written words order: a binary by
+    /// operator, format and its operands as stored binary operands, before
+    /// any unary, and two unaries by storage key.
+    fn compare_arithmetic(left: &KernelTerm, right: &KernelTerm) -> Ordering {
+        match (left.node(), right.node()) {
+            (
+                KernelTermNode::MachineBinary {
+                    operator,
+                    format,
+                    arguments: [a, b],
+                },
+                KernelTermNode::MachineBinary {
+                    operator: op,
+                    format: ty,
+                    arguments: [c, d],
+                },
+            ) => (operator, format)
+                .cmp(&(op, ty))
+                .then_with(|| StoredBinaryOperand::compare_roots(a, c))
+                .then_with(|| StoredBinaryOperand::compare_roots(b, d)),
+            (KernelTermNode::MachineBinary { .. }, _) => Ordering::Less,
+            (_, KernelTermNode::MachineBinary { .. }) => Ordering::Greater,
+            _ => left.scalar_storage_key().cmp(&right.scalar_storage_key()),
+        }
     }
 
     fn compare_native(root: &KernelTerm, other: &OldMachineTerm) -> Ordering {
@@ -301,9 +326,7 @@ impl Ord for PredicateWord<'_> {
             (Self::Match(_), Self::Arithmetic(_)) => Ordering::Greater,
             (Self::Arithmetic(_), Self::Match(_)) => Ordering::Less,
             (Self::Arithmetic(a), Self::Arithmetic(b)) if a == b => Ordering::Equal,
-            (Self::Arithmetic(a), Self::Arithmetic(b)) => {
-                a.scalar_storage_key().cmp(&b.scalar_storage_key())
-            }
+            (Self::Arithmetic(a), Self::Arithmetic(b)) => Self::compare_arithmetic(a, b),
             (Self::Arithmetic(a), Self::Native(b)) => Self::compare_native(a, b),
             (Self::Native(a), Self::Arithmetic(b)) => Self::compare_native(b, a).reverse(),
         }
@@ -439,6 +462,80 @@ mod tests {
                 unreachable!()
             };
             assert!(!compound.has_cached_native_argument());
+        }
+    }
+
+    /// An operator root over casts, nested operators and unaries orders and
+    /// hashes as the written word it exports to, against written words and
+    /// against the other typed roots.
+    #[test]
+    fn retained_arithmetic_over_compound_children_matches_written_order_and_hash() {
+        use MachineBinaryOp::{Add, Multiply};
+        use MachineIntegerType::{Int32, Int64};
+        use MachineUnaryOp::BitwiseNot;
+        use OldMachineTerm as Word;
+        use std::hash::DefaultHasher;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let binary = |op, left, right| Word::written_binary(Int32, op, left, right);
+        let x = || Word::var(Variable(99_272));
+        let y = || Word::var(Variable(99_273));
+        let narrow = |value: Word| Word::Cast {
+            spelling: crate::kernel::MachineCastSpelling::Generic,
+            from: Int64,
+            to: Int32,
+            value: Box::new(value),
+        };
+        let wide = || Word::var(Variable(99_274));
+        let samples = [
+            binary(Add, x(), Word::constant(1)),
+            binary(Add, narrow(wide()), Word::constant(1)),
+            binary(Add, narrow(wide()), x()),
+            binary(Add, Word::constant(1), narrow(wide())),
+            binary(Multiply, narrow(wide()), narrow(wide())),
+            binary(Add, binary(Multiply, x(), y()), narrow(wide())),
+            binary(Add, binary(Multiply, y(), x()), narrow(wide())),
+            binary(Add, binary(Multiply, x(), y()), binary(Add, x(), y())),
+            Word::written_unary(Int32, BitwiseNot, binary(Add, x(), y())),
+            Word::written_unary(Int32, BitwiseNot, narrow(wide())),
+            binary(
+                Add,
+                Word::written_unary(Int32, BitwiseNot, binary(Add, x(), y())),
+                Word::constant(2),
+            ),
+        ];
+        let roots = samples
+            .each_ref()
+            .map(|word| KernelTerm::written_machine_operand(Int32, word));
+        let hash = |operand: PredicateWord<'_>| {
+            let mut state = DefaultHasher::new();
+            operand.hash(&mut state);
+            state.finish()
+        };
+        let words = roots.each_ref().map(|root| {
+            PredicateWord::from_view(MachineOperandView::Shared(root)).expect("arithmetic")
+        });
+        for (i, sample) in samples.iter().enumerate() {
+            assert!(matches!(words[i], PredicateWord::Arithmetic(_)));
+            assert_eq!(hash(words[i]), hash(PredicateWord::Native(sample)), "{i}");
+            for (j, other) in samples.iter().enumerate() {
+                assert_eq!(
+                    words[i].cmp(&PredicateWord::Native(other)),
+                    sample.cmp(other),
+                    "{i} against written {j}"
+                );
+                assert_eq!(
+                    words[i].cmp(&words[j]),
+                    sample.cmp(other),
+                    "{i} against {j}"
+                );
+            }
+        }
+        for (root, sample) in roots.iter().zip(&samples) {
+            assert_eq!(
+                &crate::kernel::KernelTermExport::machine(root).unwrap(),
+                sample
+            );
         }
     }
 }
