@@ -1327,6 +1327,7 @@ fn candidate_unresolved_return_obligation_refuses_recovery() {
         &transfer,
         &arguments,
         true,
+        &[],
         &mut ExecutionBudget::new(),
     )
     .expect("candidate return transition should complete");

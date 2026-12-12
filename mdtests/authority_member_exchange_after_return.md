@@ -18,7 +18,7 @@ int32* issue(int32* pool, int32* p) {
     owns authority(slot(pool, _));
     consumes p[0..1];
     requires defined(count(slot(pool, _)) + 1);
-    produces slot(pool, p);
+    produces slot(pool, result);
     ensures result == p;
     ensures count(slot(pool, _)) == old(count(slot(pool, _))) + 1;
 } by {
