@@ -165,7 +165,7 @@ void child_init(struct child* obj, int32 payload) {
     unfold(child_storage(obj));
     step();
     step();
-    fold(child_ref(obj));
+    create(child_ref(obj));
     fold(child_storage(obj));
 }
 
@@ -178,7 +178,7 @@ void child_retain(struct child* obj) {
 } by {
     unfold(child_control(obj));
     step();
-    fold(child_ref(obj));
+    create(child_ref(obj));
     fold(child_control(obj));
 }
 
@@ -196,12 +196,12 @@ void child_release(struct child* obj) {
 } by {
     unfold(child_control(obj));
     if obj->refs == 1 {
-        unfold(child_ref(obj));
-        unfold(authority(child_ref(obj)));
+        destroy(child_ref(obj));
+        destroy(authority(child_ref(obj)));
         step_until(function.exit);
         close();
     } else {
-        unfold(child_ref(obj));
+        destroy(child_ref(obj));
         have 1 < obj->refs by {
             apply(click::integer::int32_lt_of_le_of_ne(1, obj->refs));
         }
@@ -356,7 +356,7 @@ int32 run_first_destroyed(int32 payload) {
     step();
     step();
     branch { true => { step(); close(); } false => {} }
-    fold(authority(child_ref(kid)));
+    create(authority(child_ref(kid)));
     fold(child_storage(kid));
     step();
     unfold(child_storage(kid));
@@ -446,7 +446,7 @@ int32 run_second_destroyed(int32 payload) {
     step();
     step();
     branch { true => { step(); close(); } false => {} }
-    fold(authority(child_ref(kid)));
+    create(authority(child_ref(kid)));
     fold(child_storage(kid));
     step();
     unfold(child_storage(kid));

@@ -6,7 +6,7 @@ use crate::kernel::*;
 use num_bigint::BigInt;
 use num_traits::Zero;
 
-fn le(a: IntegerTerm, b: IntegerTerm) -> Proposition {
+fn le(a: impl Into<SharedIntegerTerm>, b: impl Into<SharedIntegerTerm>) -> Proposition {
     Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::LessEqual.written(a.into(), b.into()),
         true,
@@ -58,7 +58,7 @@ fn trivial_fold_comparison(condition: BooleanOperandView<'_>) -> Option<StoredCo
 }
 
 fn in_range(
-    value: &IntegerTerm,
+    value: &SharedIntegerTerm,
     format: crate::kernel::primitives::MachineIntegerFormat,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
@@ -165,14 +165,16 @@ fn integer_arm(
     let Some((condition, arms)) = machine.operand_view().conditional_view() else {
         return false;
     };
-    let arms = arms.map(|arm| arm.observe(machine.ty()));
-    let other = other.as_ref();
-    if arms.iter().all(|arm| arm.as_ref() == Some(other)) {
+    let arms = arms.map(|arm| {
+        arm.observe(machine.ty())
+            .is_some_and(|arm| SharedIntegerTerm::from(arm).same_node(other))
+    });
+    if arms.iter().all(|matches| *matches) {
         return true;
     }
-    [(true, &arms[0]), (false, &arms[1])]
+    [(true, arms[0]), (false, arms[1])]
         .into_iter()
-        .any(|(truth, arm)| arm.as_ref() == Some(other) && guard_holds(condition, truth, available))
+        .any(|(truth, matches)| matches && guard_holds(condition, truth, available))
 }
 
 /// Select a narrow machine arm at its written format. Promoted Integer
@@ -216,14 +218,13 @@ fn narrow_machine_arm(
 }
 
 fn identity(
-    value: &IntegerTerm,
-    other: &IntegerTerm,
+    machine: &SharedMachineIntegerTerm,
+    other: &SharedIntegerTerm,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
     // Neutral bitwise operands are root-local computation, including source
     // shapes a generic theorem's native substitution has already folded.
-    if let IntegerTerm::Machine(machine) = value
-        && let Some((ty, op, operands)) = machine.operand_view().binary()
+    if let Some((ty, op, operands)) = machine.operand_view().binary()
         && ty == machine.ty()
     {
         for [zero, operand] in [operands, [operands[1], operands[0]]] {
@@ -232,38 +233,43 @@ fn identity(
                 .and_then(|n| ty.constant_from_term(&n))
                 .is_some_and(|n| n.to_integer().is_zero())
             {
-                if op == MachineBinaryOp::BitwiseAnd && other.as_const().is_some_and(Zero::is_zero)
+                if op == MachineBinaryOp::BitwiseAnd
+                    && other.as_constant().is_some_and(Zero::is_zero)
                 {
                     return true;
                 }
-                if op == MachineBinaryOp::BitwiseOr && operand.observe(ty).as_ref() == Some(other) {
+                if op == MachineBinaryOp::BitwiseOr
+                    && operand
+                        .observe(ty)
+                        .is_some_and(|observed| SharedIntegerTerm::from(observed).same_node(other))
+                {
                     return true;
                 }
             }
         }
     }
-    if let Some((ty, exact)) = identity::explicit_mathematical(value)
-        && identity::same_exact_value(&exact, other)
+    let value = IntegerTerm::Machine(machine.clone());
+    if let Some((ty, exact)) = identity::explicit_mathematical(&value)
+        && identity::same_exact_value_shared(&exact.into(), other)
         && in_range(other, ty.format(), available)
     {
         return true;
     }
-    if let Some((operand, ty)) = conversion::integer_conversion(value)
-        && operand.as_ref() == other
+    if let Some((operand, ty)) = conversion::integer_conversion(&value)
+        && operand.same_node(other)
         && in_range(other, ty.format(), available)
     {
         return true;
     }
-    if let Some(format) = conversion::cast(value, other)
+    // A cast reads a machine observation on both sides.
+    if let Some(original) = other.machine()
+        && let Some(format) = conversion::cast(&value, &IntegerTerm::Machine(original))
         && in_range(other, format, available)
     {
         return true;
     }
     // A constant left shift is multiplication by 2^k inside its format.
     // The signed operand's nonnegativity remains an explicit guard.
-    let IntegerTerm::Machine(machine) = value else {
-        return false;
-    };
     let Some((ty, MachineBinaryOp::ShiftLeft, [operand, count])) = machine.operand_view().binary()
     else {
         return false;
@@ -281,10 +287,11 @@ fn identity(
     let Some(operand) = operand.observe(ty) else {
         return false;
     };
-    let scale = IntegerTerm::Constant(BigInt::from(1) << count);
-    let exact = IntegerTerm::Multiply(operand.clone().into(), scale.clone().into());
-    let commuted = IntegerTerm::Multiply(scale.into(), operand.clone().into());
-    (other == &exact || other == &commuted)
+    let operand: SharedIntegerTerm = operand.into();
+    let scale: SharedIntegerTerm = IntegerTerm::Constant(BigInt::from(1) << count).into();
+    let exact: SharedIntegerTerm = IntegerTerm::Multiply(operand.clone(), scale.clone()).into();
+    let commuted: SharedIntegerTerm = IntegerTerm::Multiply(scale, operand.clone()).into();
+    (other.same_node(&exact) || other.same_node(&commuted))
         && (!ty.format().is_signed()
             || holds(&le(IntegerTerm::constant_i64(0), operand), available))
         && in_range(other, ty.format(), available)
@@ -857,21 +864,23 @@ pub(crate) fn known_bridge_leaf(
             })
         }
         goal if let Some((Op::Equal, [a, b], true)) = goal.written_integer_comparison() => {
-            // Both bridges read a machine observation on their first side,
-            // so only then is the other side's native form built.
-            // TODO((B) SharedIntegerTerm Deref removal): read the other side
-            // from its root once `identity` and `signed_quotient_observation`
-            // take shared operands.
+            // Both bridges read a machine observation on their first side.
+            // TODO((B) SharedIntegerTerm Deref removal): read a quotient's
+            // operands from its root once `signed_quotient_observation`
+            // takes shared operands.
             let bridge = |observed: &SharedIntegerTerm, other: &SharedIntegerTerm| {
                 let IntegerNode::Machine(machine) = observed.node() else {
                     return false;
                 };
-                let observed = IntegerTerm::Machine(machine);
-                identity(&observed, other.as_ref(), available)
+                identity(&machine, other, available)
                     || matches!(
                         other.node(),
                         IntegerNode::Binary(KernelIntegerOperator::TruncatingQuotient, ..)
-                    ) && signed_quotient_observation(&observed, other.as_ref(), available)
+                    ) && signed_quotient_observation(
+                        &IntegerTerm::Machine(machine),
+                        other.as_ref(),
+                        available,
+                    )
             };
             bridge(&a, &b)
                 || bridge(&b, &a)

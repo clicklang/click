@@ -1800,7 +1800,7 @@ pub(in crate::surface::proof) fn register_recorded_state_names(
     register_state_names(labels, &citable_states(retained_states), retained_states);
     // Each exited loop's pass count, `loop(i).iterations`.
     for (name, iterations) in retained_states.loop_iteration_bindings() {
-        if let crate::kernel::IntegerTerm::Variable(variable) = iterations {
+        if let Some(variable) = iterations.as_variable() {
             labels.integer_source_name(variable, name);
         }
     }
@@ -4465,6 +4465,8 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::Reveal(_) => "reveal",
         ProofStep::UnfoldResource(_) | ProofStep::UnfoldWitnesses { .. } => "unfold",
         ProofStep::FoldResource(_) => "fold",
+        ProofStep::CreateResource(_) => "create",
+        ProofStep::DestroyResource(_) => "destroy",
         ProofStep::ReleaseView(_) => "release_view",
         ProofStep::ObserveResource(_) | ProofStep::ObserveSubject(_) => "observe",
         ProofStep::Iterated(tactic) => tactic.name(),

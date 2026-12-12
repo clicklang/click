@@ -26,6 +26,9 @@ enum IntegerInput<'a> {
 
 enum CallInput<'a> {
     Captured(&'a SharedPureApplication),
+    /// A `-> Bool` call read from its kernel root, each argument a root
+    /// with its own class ([`root_call_argument`]).
+    Root(&'a str, &'a [crate::kernel::KernelTerm]),
     TypedMachine(&'a str, &'a [A]),
     WrittenMachine(&'a str, &'a [ApplicationSlot]),
 }
@@ -34,7 +37,9 @@ impl<'a> CallInput<'a> {
     fn name(&self) -> &'a str {
         match self {
             Self::Captured(application) => application.name(),
-            Self::TypedMachine(name, _) | Self::WrittenMachine(name, _) => name,
+            Self::TypedMachine(name, _) | Self::WrittenMachine(name, _) | Self::Root(name, _) => {
+                name
+            }
         }
     }
 
@@ -43,6 +48,7 @@ impl<'a> CallInput<'a> {
             Self::Captured(application) => application.arity(),
             Self::TypedMachine(_, arguments) => arguments.len(),
             Self::WrittenMachine(_, slots) => slots.len(),
+            Self::Root(_, arguments) => arguments.len(),
         }
     }
 
@@ -58,8 +64,54 @@ impl<'a> CallInput<'a> {
                 }
                 ApplicationSlot::Input(argument) => ApplicationArgumentView::Descriptor(argument),
             },
+            Self::Root(..) => unreachable!("a root call is a Boolean application"),
         }
     }
+}
+
+/// A Boolean call argument read from its root, with the class its exported
+/// descriptor would get: a machine root is its own operand at its width, a
+/// pointer is its handle's written view, and an array reference is its
+/// state's read key and element type over its pointer. `None` for any other
+/// argument, whose call keeps its exported application.
+enum RootCallArgument<'a> {
+    Machine(
+        ProgramType,
+        MachineIntegerType,
+        &'a crate::kernel::KernelTerm,
+    ),
+    Pointer(&'a crate::kernel::Pointer),
+    Array(ArgumentTag, &'a crate::kernel::Pointer),
+}
+
+fn root_call_argument(root: &crate::kernel::KernelTerm) -> Option<RootCallArgument<'_>> {
+    use crate::kernel::{KernelTermNode, KernelType, SharedPointer};
+    if let KernelType::Program(ty) = root.ty()
+        && let Some(format) = MachineIntegerType::from_program_type(*ty)
+    {
+        return (!root.requires_native_argument_input() && root.written_argument().is_none())
+            .then_some(RootCallArgument::Machine(*ty, format, root));
+    }
+    if let KernelTermNode::ArrayReference {
+        point,
+        pointer,
+        element_type,
+    } = root.node()
+    {
+        let view = pointer
+            .pointer_payload()
+            .and_then(SharedPointer::written_view)?;
+        return Some(RootCallArgument::Array(
+            ArgumentTag::Array(
+                point.as_ref().map(ProgramPoint::congruence_read_key),
+                *element_type,
+            ),
+            view,
+        ));
+    }
+    root.pointer_payload()
+        .and_then(SharedPointer::written_view)
+        .map(RootCallArgument::Pointer)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -652,6 +704,59 @@ impl TermClasses {
 
     /// The class of a `-> Bool` pure function's application: its head and
     /// argument classes, so applications to equal arguments are congruent.
+    /// A pointer argument's class: its metadata head applied to its
+    /// provenance, bounds, address and (for a wide pointer) count.
+    fn intern_pointer_argument(&mut self, pointer: &crate::kernel::Pointer) -> u64 {
+        let address = self.numeric_address(pointer.address());
+        // Address, allocation origin and selected bounds are
+        // distinct congruence operands. Only a complete value
+        // equality merges the latter two domains.
+        let root = self.provenance_node(pointer.provenance());
+        let bounds = self.bounds_node(pointer);
+        // A wide pointer's element count is one more
+        // operand, so equal counts are congruent; the head
+        // holds the thin remainder.
+        let count = pointer
+            .shared()
+            .element_count_operand()
+            .map(|view| match view {
+                crate::kernel::MachineOperandView::Shared(root) => {
+                    self.intern_shared_machine(root, crate::kernel::CarrierWidth::Bits64)
+                }
+                crate::kernel::MachineOperandView::Old(count) => self.intern_uint64(count),
+            });
+        let metadata = pointer
+            .as_ptr()
+            .with_address(crate::kernel::Address::null())
+            .with_provenance(crate::kernel::Address::null())
+            .with_root_bounds();
+        let head = self.opaque_argument(&A::Value(ProgramValue::Pointer(metadata)));
+        let node = self.intern_node(Node::Apply(head, root));
+        let node = self.intern_node(Node::Apply(node, bounds));
+        let mut node = self.intern_node(Node::Apply(node, address));
+        if let Some(count) = count {
+            node = self.intern_node(Node::Apply(node, count));
+        }
+        self.retain_pointer_value(node, pointer.clone());
+        node
+    }
+
+    /// [`Self::intern_bool_call`] for a `-> Bool` call read from its root,
+    /// every argument of which has a root class ([`root_call_argument`]).
+    fn intern_root_bool_call(
+        &mut self,
+        name: &str,
+        arguments: &[crate::kernel::KernelTerm],
+    ) -> u64 {
+        self.intern_expression(
+            None,
+            None,
+            None,
+            None,
+            Some((CallInput::Root(name, arguments), CallHead::Bool)),
+        )
+    }
+
     pub(super) fn intern_bool_call(&mut self, application: &SharedPureApplication) -> u64 {
         self.intern_expression(
             None,
@@ -705,7 +810,9 @@ impl TermClasses {
             OpaqueCount(&'a T),
             Argument(&'a A),
             CallArgument(ApplicationArgumentView<'a>),
+            RootArgument(&'a crate::kernel::KernelTerm),
             Value(&'a ProgramValue),
+            Pointer(&'a crate::kernel::Pointer),
             Wrap(ArgumentTag),
             Call(u64, usize),
             /// Exact observation followed by conversion back to its own type.
@@ -804,6 +911,15 @@ impl TermClasses {
                                 .rev()
                                 .map(|index| Work::CallArgument(application.argument(index))),
                         );
+                        continue;
+                    }
+                    if let CallInput::Root(name, arguments) = application {
+                        debug_assert!(matches!(identity, CallHead::Bool));
+                        let symbol = SharedPureApplication::intern(name.to_owned(), vec![]);
+                        let arity = arguments.len();
+                        let head = self.intern_node(Node::BoolFunction(symbol, arity));
+                        pending.push(Work::Call(head, arity));
+                        pending.extend(arguments.iter().rev().map(Work::RootArgument));
                         continue;
                     }
                     let CallInput::Captured(application) = application else {
@@ -1667,6 +1783,24 @@ impl TermClasses {
                     }
                     continue;
                 }
+                Work::RootArgument(root) => {
+                    match root_call_argument(root).expect("root call argument") {
+                        RootCallArgument::Machine(ty, format, root) => {
+                            pending.push(Work::Wrap(ArgumentTag::Value(ty)));
+                            pending.push(Work::CommonMachine(root, W::of_machine_type(format)));
+                        }
+                        RootCallArgument::Pointer(pointer) => pending.push(Work::Pointer(pointer)),
+                        RootCallArgument::Array(tag, pointer) => {
+                            pending.push(Work::Wrap(tag));
+                            pending.push(Work::Pointer(pointer));
+                        }
+                    }
+                    continue;
+                }
+                Work::Pointer(pointer) => {
+                    values.push(self.intern_pointer_argument(pointer));
+                    continue;
+                }
                 Work::Value(value) => {
                     let value = value.numeric_value();
                     if let ProgramValue::Int64(word) = value {
@@ -1705,43 +1839,7 @@ impl TermClasses {
                         continue;
                     }
                     if let ProgramValue::Pointer(pointer) = value {
-                        let address = self.numeric_address(pointer.address());
-                        // Address, allocation origin and selected bounds are
-                        // distinct congruence operands. Only a complete value
-                        // equality merges the latter two domains.
-                        let root = self.provenance_node(pointer.provenance());
-                        let bounds = self.bounds_node(pointer);
-                        // A wide pointer's element count is one more
-                        // operand, so equal counts are congruent; the head
-                        // holds the thin remainder.
-                        let count =
-                            pointer
-                                .shared()
-                                .element_count_operand()
-                                .map(|view| match view {
-                                    crate::kernel::MachineOperandView::Shared(root) => self
-                                        .intern_shared_machine(
-                                            root,
-                                            crate::kernel::CarrierWidth::Bits64,
-                                        ),
-                                    crate::kernel::MachineOperandView::Old(count) => {
-                                        self.intern_uint64(count)
-                                    }
-                                });
-                        let metadata = pointer
-                            .as_ptr()
-                            .with_address(crate::kernel::Address::null())
-                            .with_provenance(crate::kernel::Address::null())
-                            .with_root_bounds();
-                        let head = self.opaque_argument(&A::Value(ProgramValue::Pointer(metadata)));
-                        let node = self.intern_node(Node::Apply(head, root));
-                        let node = self.intern_node(Node::Apply(node, bounds));
-                        let mut node = self.intern_node(Node::Apply(node, address));
-                        if let Some(count) = count {
-                            node = self.intern_node(Node::Apply(node, count));
-                        }
-                        self.retain_pointer_value(node, pointer.clone());
-                        values.push(node);
+                        values.push(self.intern_pointer_argument(pointer));
                         continue;
                     } else {
                         values.push(self.opaque_argument(&A::Value(value.clone())));
@@ -2797,6 +2895,19 @@ impl TermClasses {
             }
             return Some(node);
         }
+        // A call without a written application whose arguments all have
+        // root classes is read from its root; any other keeps its exported
+        // application.
+        if let crate::kernel::BooleanOperandView::Shared(root) = operand
+            && root.ty() == &crate::kernel::KernelType::Bool
+            && let crate::kernel::KernelTermNode::Call { name, arguments } = root.node()
+            && root.written_boolean_application().is_none()
+            && arguments
+                .iter()
+                .all(|argument| root_call_argument(argument).is_some())
+        {
+            return Some(self.intern_root_bool_call(name, arguments));
+        }
         if let Some(call) = operand.written_call() {
             return Some(self.intern_bool_call(&call));
         }
@@ -3416,5 +3527,77 @@ impl TermClasses {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod root_bool_call_tests {
+    use super::*;
+    use crate::kernel::{
+        Address, BooleanOperandView, KernelTerm, KernelTermExport, KernelTermImport, KernelType,
+        OldMachineTerm, Pointer, ProgramType, Variable,
+    };
+
+    /// A machine root, a pointer and an array over that pointer.
+    pub(super) fn root_call_arguments(base: u64) -> Vec<KernelTerm> {
+        let machine = KernelTermImport::default()
+            .machine_arithmetic(
+                MachineIntegerType::Int32,
+                &OldMachineTerm::add(
+                    OldMachineTerm::var(Variable(base)),
+                    OldMachineTerm::var(Variable(base + 1)),
+                ),
+            )
+            .unwrap();
+        let pointer = KernelTerm::shared_pointer_value(
+            Pointer::new(
+                Address::symbolic(Variable(base + 2)),
+                ProgramType::Int32Pointer,
+            )
+            .shared()
+            .clone(),
+        );
+        let array = KernelTerm::shared_array_reference(None, pointer.clone(), ProgramType::Int32);
+        vec![machine, pointer, array]
+    }
+
+    /// A Boolean call read from its root gets the class of its exported
+    /// application, in either interning order, and exports no argument.
+    #[test]
+    fn root_bool_calls_share_their_exported_application_class() {
+        for root_first in [false, true] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let arguments = root_call_arguments(992_101);
+            let call =
+                KernelTerm::checked_call(KernelType::Bool, "root_guard".into(), arguments.clone());
+            assert!(call.written_boolean_application().is_none());
+            let mut graph = TermClasses::default();
+            let from_root = |graph: &mut TermClasses| {
+                let node = graph
+                    .bool_atom_node(BooleanOperandView::Shared(&call))
+                    .unwrap();
+                assert!(
+                    !root_first
+                        || arguments
+                            .iter()
+                            .all(|argument| !argument.has_cached_native_argument())
+                );
+                node
+            };
+            let (root, exported) = if root_first {
+                let root = from_root(&mut graph);
+                let application = KernelTermExport::written_boolean_call(&call).unwrap();
+                (root, graph.intern_bool_call(&application))
+            } else {
+                let application = KernelTermExport::written_boolean_call(&call).unwrap();
+                let exported = graph.intern_bool_call(&application);
+                (from_root(&mut graph), exported)
+            };
+            assert_eq!(graph.root(root), graph.root(exported));
+        }
+    }
+
+    mod scaling_tests {
+        include!("../../../scaling_tests/kernel/equality_graph/terms/congruence.rs");
     }
 }

@@ -3782,23 +3782,41 @@ impl IntegerTerm {
         item: Variable,
         body: Self,
     ) -> Self {
-        let native = Self::RangeFold {
+        // This native API returns one shallow root reading; its children retain
+        // common handles. Common producers retain KernelFold directly.
+        // TODO(M5): remove once its callers use `range_fold_shared`.
+        Self::range_fold_shared(
             index,
-            initial: SharedIntegerTerm::intern(initial),
+            SharedIntegerTerm::intern(initial),
             accumulator,
             item,
-            body: SharedIntegerTerm::intern(body),
+            SharedIntegerTerm::intern(body),
+        )
+        .as_ref()
+        .clone()
+    }
+
+    /// [`IntegerTerm::range_fold`] over shared children, returning the fold's
+    /// shared root without reading its native form.
+    pub(crate) fn range_fold_shared(
+        index: IntegerRangeFoldIndex,
+        initial: SharedIntegerTerm,
+        accumulator: Variable,
+        item: Variable,
+        body: SharedIntegerTerm,
+    ) -> SharedIntegerTerm {
+        let native = Self::RangeFold {
+            index,
+            initial,
+            accumulator,
+            item,
+            body,
         };
         let fold = KernelFold::import_integer(&mut KernelTermImport::default(), &native)
             .expect("Integer fold producer");
-        let root = fold.into_term();
-        // This native API returns one shallow root reading; its children retain
-        // common handles. Common producers retain KernelFold directly.
         KernelTermExport::default()
-            .integer(&root)
+            .integer(&fold.into_term())
             .expect("Integer fold result reading")
-            .as_ref()
-            .clone()
     }
 
     /// Apply the checked empty-range or one-element fold law when both
@@ -5121,8 +5139,14 @@ mod tests {
             Err(crate::kernel::reasoning::IntegerPureSubstitutionError::UnsupportedCarrier)
         );
         assert!(
-            crate::kernel::prove_integer_range_fold_append(index, initial, binder, binder, body,)
-                .is_none()
+            crate::kernel::prove_integer_range_fold_append(
+                index,
+                initial.into(),
+                binder,
+                binder,
+                body.into(),
+            )
+            .is_none()
         );
     }
 
@@ -5135,10 +5159,10 @@ mod tests {
         let body = IntegerTerm::var(Variable(31_000));
         let empty = crate::kernel::prove_integer_range_fold_empty(
             index.clone(),
-            IntegerTerm::constant_i64(9),
+            IntegerTerm::constant_i64(9).into(),
             Variable(31_000),
             Variable(31_001),
-            body.clone(),
+            body.clone().into(),
         );
         let Proposition::Implies(_, conclusion) = empty.proposition() else {
             unreachable!()
@@ -5152,10 +5176,10 @@ mod tests {
         assert!(right.as_const().is_some_and(|value| value == &9.into()));
         let append = crate::kernel::prove_integer_range_fold_append(
             index,
-            IntegerTerm::constant_i64(9),
+            IntegerTerm::constant_i64(9).into(),
             Variable(31_000),
             Variable(31_001),
-            body,
+            body.into(),
         )
         .expect("well-formed Integer append law");
         let Proposition::Implies(guard, conclusion) = append.proposition() else {
@@ -5455,10 +5479,10 @@ mod tests {
             );
             let theorem = crate::kernel::prove_integer_range_fold_append(
                 index,
-                IntegerTerm::constant_i64(7),
+                IntegerTerm::constant_i64(7).into(),
                 accumulator,
                 item,
-                body,
+                body.into(),
             )
             .unwrap();
             let Proposition::Implies(_, conclusion) = theorem.proposition() else {
@@ -5482,10 +5506,10 @@ mod tests {
         let body = IntegerTerm::add(IntegerTerm::var(accumulator), IntegerTerm::var(item));
         let theorem = crate::kernel::prove_integer_range_fold_append(
             index,
-            IntegerTerm::constant_i64(7),
+            IntegerTerm::constant_i64(7).into(),
             accumulator,
             item,
-            body,
+            body.into(),
         )
         .unwrap();
         let Proposition::Implies(_, conclusion) = theorem.proposition() else {
@@ -5513,10 +5537,10 @@ mod tests {
         let body = IntegerTerm::add(IntegerTerm::var(accumulator), IntegerTerm::var(item));
         let theorem = crate::kernel::prove_integer_range_fold_append(
             index,
-            IntegerTerm::var(item),
+            IntegerTerm::var(item).into(),
             accumulator,
             item,
-            body,
+            body.into(),
         )
         .expect("the concrete two-step range has an append theorem");
         let Proposition::Implies(_, conclusion) = theorem.proposition() else {

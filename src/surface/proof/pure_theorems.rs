@@ -2590,9 +2590,8 @@ fn verify_kernel_standard_theorem_axiom(
         let parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.integer_values.get(parameter.name()) {
-                // The truncation laws are still stated over native Integers.
                 Some(crate::kernel::SpecIntegerExpression::Term(value)) => {
-                    Ok(value.as_ref().clone())
+                    Ok(crate::kernel::SharedIntegerTerm::clone(value))
                 }
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be Integer",

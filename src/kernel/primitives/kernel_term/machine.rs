@@ -1674,6 +1674,12 @@ impl KernelTermExport {
                         SharedMachineIntegerTerm::from_shared(format, argument.clone())
                 {
                     PureFunctionArgument::SharedMachine(value)
+                } else if crate::kernel::AlgebraicArgument::is_root_argument(argument) {
+                    // An algebraic argument keeps its root; its old form is
+                    // exported only for a reader that asks for it.
+                    PureFunctionArgument::Algebraic(crate::kernel::AlgebraicArgument::from_root(
+                        argument.clone(),
+                    ))
                 } else {
                     self.argument(argument).expect("typed call argument")
                 }
