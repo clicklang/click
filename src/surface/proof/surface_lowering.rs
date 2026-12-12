@@ -1026,14 +1026,9 @@ impl<'a> Proof<'a> {
                 return Ok(retained.clone());
             }
         }
-        let surface = self.substitute_goal_surface_bindings_in_proposition(surface)?;
-        if let Some(goal) = self.proposition_obligation()
-            && let Some(retained) =
-                retained_introduced_antecedent(&goal.introduced_antecedents, &surface)
-        {
-            return Ok(retained.clone());
-        }
-        self.lower_surface_proposition(&surface, description)
+        // The goal's `intro` binders are bound in lowering, as every proof
+        // local is, not written into the citation first.
+        self.lower_surface_proposition(surface, description)
     }
 
     /// Materializes only proof-local substitutions named by this explicit
@@ -1157,11 +1152,6 @@ impl<'a> Proof<'a> {
         Ok((proposition, values))
     }
 
-    /// Substitutes only logical binders introduced while refining this
-    /// proposition goal. General proof locals participate in source-level
-    /// selection elsewhere; eagerly substituting them into every transport
-    /// candidate turns prompt form rejection into expensive semantic
-    /// alias search.
     /// Whether a name `proposition` reads is bound by this goal's retained
     /// binders or the scoped proof's locals, and so means something other
     /// than what the theorem's own requirements wrote.
@@ -1174,34 +1164,6 @@ impl<'a> Proof<'a> {
         names.into_iter().any(|name| {
             surface_bindings.is_some_and(|bindings| bindings.get(&name).is_some())
                 || self.has_proof_local_binding(&name)
-        })
-    }
-
-    pub(super) fn substitute_goal_surface_bindings_in_proposition(
-        &self,
-        proposition: &SyntaxProposition,
-    ) -> Result<SyntaxProposition, ClickError> {
-        let Some(goal) = self.proposition_obligation() else {
-            return Ok(proposition.clone());
-        };
-        let mut names = BinderSet::new();
-        collect_click_proposition_referenced_binders(proposition, &mut names);
-        let substitutions = names
-            .into_iter()
-            .filter_map(|name| {
-                goal.surface_bindings
-                    .get(&name)
-                    .cloned()
-                    .map(|value| (name, value))
-            })
-            .collect::<BTreeMap<_, _>>();
-        if substitutions.is_empty() {
-            return Ok(proposition.clone());
-        }
-        substitute_click_proposition(proposition, &substitutions).map_err(|message| {
-            self.step_error(format!(
-                "could not substitute proposition-goal binders: {message}"
-            ))
         })
     }
 

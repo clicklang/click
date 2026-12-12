@@ -5996,8 +5996,12 @@ impl Parser {
                     // A parenthesized list of two or more components is a
                     // lexicographic tuple, the loop slot's syntax; a single
                     // parenthesized expression stays one expression.
-                    let substitutions = contract_let_substitutions(&contract_lets)
-                        .map_err(|message| self.error(message))?;
+                    // A measure reads the contract `let`s it names as
+                    // bindings, lowered once where they are bound, as every
+                    // other contract expression does.
+                    let with_lets = |expression: SyntaxTerm| {
+                        apply_contract_lets_to_expression(expression, &contract_lets)
+                    };
                     let mut components = Vec::new();
                     if self.peek() == Some(&Token::LParen) {
                         let start = self.position;
@@ -6018,17 +6022,14 @@ impl Parser {
                         let measure = self.parse_measure_component()?;
                         self.expect(Token::Semicolon)?;
                         decreases = Some(FunctionDecrease::Unresolved(
-                            substitute_contract_expression(&measure, &substitutions)
-                                .map_err(|message| self.error(message))?,
+                            with_lets(measure).map_err(|message| self.error(message))?,
                         ));
                     } else {
                         self.expect(Token::Semicolon)?;
                         decreases = Some(FunctionDecrease::Lexicographic(
                             components
                                 .iter()
-                                .map(|component| {
-                                    substitute_contract_expression(component, &substitutions)
-                                })
+                                .map(|component| with_lets(component.clone()))
                                 .collect::<Result<Vec<_>, _>>()
                                 .map_err(|message| self.error(message))?,
                         ));

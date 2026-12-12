@@ -1440,6 +1440,7 @@ pub(super) fn observe_composite_resource_for_proof(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
     state: ExecutionState,
+    result: Option<FixedStateResult<'_>>,
     facts: PureFactStore,
     observation_source: &ExecutionState,
     call_events: &crate::kernel::proof::CheckedCallEvents,
@@ -1457,6 +1458,7 @@ pub(super) fn observe_composite_resource_for_proof(
         resource,
         parameter_binding,
         state,
+        result,
         &mut facts,
         |observed| {
             crate::kernel::proof::CheckedResourceObservation::prepare(
@@ -1490,6 +1492,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
     state: ExecutionState,
+    result: Option<FixedStateResult<'_>>,
     available_pure_facts: &mut F,
     prepare: impl FnOnce(
         &ResourceFact,
@@ -1500,7 +1503,18 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     claim_label: &str,
     tactic_index: usize,
 ) -> Result<crate::kernel::proof::PreparedResourceObservation, ClickError> {
-    let requested_resource = lower_resource_clause_at_state(resource, parameter_binding, &state)?;
+    let zero = crate::kernel::int32(OldMachineTerm::constant(0));
+    let native_result = result.unwrap_or(FixedStateResult::Native(&zero));
+    let requested_resource = match result {
+        Some(_) => lower_resource_clause_at_state_with_assumptions(
+            resource,
+            parameter_binding,
+            &state,
+            result,
+            &PureFactContext::new(),
+        )?,
+        None => lower_resource_clause_at_state(resource, parameter_binding, &state)?,
+    };
     let assumptions = available_pure_facts.assumptions().clone();
     let viewed_resource = ResourceFact::View(requested_resource.resource().clone());
     let abstract_resource = state
@@ -1600,7 +1614,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
                 parameter_binding,
                 &state,
                 &state,
-                FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
+                native_result,
                 available_pure_facts.assumptions(),
                 &count_witness,
                 spec_definitions,
@@ -1638,7 +1652,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             parameter_binding,
             &state,
             &state,
-            FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
+            native_result,
             available_pure_facts.assumptions(),
             &nonnegative_witness,
             spec_definitions,
@@ -1678,7 +1692,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             parameter_binding,
             &state,
             &state,
-            FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
+            native_result,
             available_pure_facts.assumptions(),
             &count_nonnegative_witness,
             spec_definitions,
@@ -1746,7 +1760,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         resource,
         parameter_binding,
         &state,
-        None,
+        result,
         available_pure_facts.assumptions(),
         resource_environment,
         spec_definitions,
@@ -1773,7 +1787,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         parameter_binding,
         &state,
         &state,
-        FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
+        native_result,
         available_pure_facts,
         spec_definitions,
         CompositeObservation::Explicit(&surface_substitutions, &prepared),
@@ -1815,6 +1829,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             parameter_binding,
             &observation_pre_state,
             &fact_state,
+            result,
             instantiated,
             available_pure_facts,
             surface_propositions,
@@ -1885,11 +1900,14 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     fact_state: &ExecutionState,
+    result: Option<FixedStateResult<'_>>,
     instantiated: &crate::kernel::InstantiatedCompositeResourceFacts,
     available_pure_facts: &F,
     surface_propositions: &mut SurfacePropositionMap,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(), String> {
+    let zero = crate::kernel::int32(OldMachineTerm::constant(0));
+    let native_result = result.unwrap_or(FixedStateResult::Native(&zero));
     let composite_body = definition
         .composite_body()
         .expect("observing a composite resource requires a composite body");
@@ -1899,7 +1917,7 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         parameter_binding,
         pre_state,
         fact_state,
-        FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
+        native_result,
         available_pure_facts.assumptions(),
         spec_definitions,
     )?
@@ -1913,7 +1931,7 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         resource,
         parameter_binding,
         fact_state,
-        None,
+        result,
         available_pure_facts.assumptions(),
     )
     .map_err(|error| error.raw_summary().to_string())?;
@@ -1936,7 +1954,7 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
             &contained,
             parameter_binding,
             fact_state,
-            None,
+            result,
             available_pure_facts.assumptions(),
         )
         .map_err(|error| error.raw_summary().to_string())?;
@@ -2973,6 +2991,7 @@ pub(super) fn unfold_composite_resource_for_proof(
         source_resource,
         parameter_binding,
         state,
+        None,
         facts,
         surface_propositions,
         spec_definitions,
@@ -3005,6 +3024,7 @@ pub(super) fn open_composite_resource_for_proof(
         source_resource,
         parameter_binding,
         state,
+        None,
         facts,
         surface_propositions,
         spec_definitions,
@@ -3024,6 +3044,7 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
     source_resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
     state: ExecutionState,
+    result: Option<FixedStateResult<'_>>,
     facts: PureFactStore,
     surface_propositions: &mut SurfacePropositionMap,
     spec_definitions: SpecDefinitions<'_>,
@@ -3042,6 +3063,7 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
         source_resource,
         parameter_binding,
         state,
+        result,
         &mut facts,
         surface_propositions,
         spec_definitions,
@@ -3093,6 +3115,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     source_resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
     mut state: ExecutionState,
+    result: Option<FixedStateResult<'_>>,
     available_pure_facts: &mut F,
     surface_propositions: &mut SurfacePropositionMap,
     spec_definitions: SpecDefinitions<'_>,
@@ -3102,6 +3125,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     witness_names: &[(String, String)],
     materialize_memory: bool,
 ) -> Result<UnfoldedCompositeResource, ClickError> {
+    let zero = crate::kernel::int32(OldMachineTerm::constant(0));
+    let native_result = result.unwrap_or(FixedStateResult::Native(&zero));
     let definition = composite_resource_law_definition(
         resource_environment,
         resource,
@@ -3120,7 +3145,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         resource,
         parameter_binding,
         &state,
-        None,
+        result,
         available_pure_facts.assumptions(),
         resource_environment,
         spec_definitions,
@@ -3139,7 +3164,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         parameter_binding,
         &state,
         &state,
-        FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
+        native_result,
         available_pure_facts.assumptions(),
         spec_definitions,
     )
@@ -3185,7 +3210,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         resource,
         parameter_binding,
         &state,
-        None,
+        result,
         available_pure_facts.assumptions(),
     )?;
     let requested_quantity = abstract_resource
@@ -3408,7 +3433,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 &contained,
                 parameter_binding,
                 &state,
-                None,
+                result,
                 &assumptions,
             )?;
             let Some(next) = remaining.without_fact(&lowered, &assumptions) else {
@@ -3475,7 +3500,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             &contained,
             parameter_binding,
             &state,
-            None,
+            result,
             &body_assumptions,
         )?;
         if lowered.is_own() {
@@ -3617,7 +3642,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             parameter_binding,
             &fact_state,
             &fact_state,
-            FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
+            native_result,
             available_pure_facts.assumptions(),
             &fact,
             spec_definitions,
@@ -6285,6 +6310,7 @@ mod guarded_unmatched_materialization_tests {
             resource,
             ParameterBinding::new(parsed.parameters(), &arguments),
             state,
+            None,
             PureFactStore::default(),
             &mut SurfacePropositionMap::default(),
             specs,
