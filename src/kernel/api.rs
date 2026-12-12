@@ -1904,7 +1904,7 @@ fn abstract_execution_state_for_join_across_with_policy(
     }
     if sibling_states
         .iter()
-        .any(|sibling| sibling.borrow_bindings != state.borrow_bindings)
+        .any(|sibling| sibling.borrow_bindings() != state.borrow_bindings())
     {
         return Err("stable-view occurrence bindings differ across branch join".to_string());
     }
@@ -4228,7 +4228,6 @@ pub(crate) fn execution_state_with_borrowed_contract_inputs(
     if state.borrow_ledger().is_some()
         || state.borrow_participant().is_some()
         || state.borrow_bindings().iter().next().is_some()
-        || !state.borrow_bindings_are_consistent()
     {
         return Err(BorrowRefusal::InvalidEvidence
             .diagnostic(BorrowRefusalOperation::Entry)
@@ -6294,8 +6293,6 @@ fn borrow_authority_states_match(left: &ExecutionState, right: &ExecutionState) 
     left.borrow_ledger() == right.borrow_ledger()
         && left.borrow_participant() == right.borrow_participant()
         && left.borrow_bindings() == right.borrow_bindings()
-        && left.borrow_bindings_are_consistent()
-        && right.borrow_bindings_are_consistent()
 }
 
 pub(in crate::kernel) fn proof_evidence_initial_state<'e>(
@@ -7322,10 +7319,10 @@ fn fold_endpoint_order(
 /// The empty Integer fold law, guarded by the endpoint ordering.
 pub fn prove_integer_range_fold_empty(
     index: IntegerRangeFoldIndex,
-    initial: IntegerTerm,
+    initial: SharedIntegerTerm,
     accumulator: Variable,
     item: Variable,
-    body: IntegerTerm,
+    body: SharedIntegerTerm,
 ) -> Theorem {
     let guard = match &index {
         IntegerRangeFoldIndex::Int32 { start, end } => fold_endpoint_order(
@@ -7345,11 +7342,11 @@ pub fn prove_integer_range_fold_empty(
                 .condition(end.as_ref().clone(), start.as_ref().clone())
         }
     };
-    let fold = IntegerTerm::range_fold(index, initial.clone(), accumulator, item, body);
+    let fold = IntegerTerm::range_fold_shared(index, initial.clone(), accumulator, item, body);
     implication(
         [Proposition::condition_is(guard, true)],
         Proposition::condition_is(
-            crate::kernel::IntegerComparisonOperator::Equal.written(fold.into(), initial.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(fold, initial),
             true,
         ),
     )
@@ -7359,10 +7356,10 @@ pub fn prove_integer_range_fold_empty(
 /// increment premise; neither carrier is expanded over the range.
 pub fn prove_integer_range_fold_append(
     index: IntegerRangeFoldIndex,
-    initial: IntegerTerm,
+    initial: SharedIntegerTerm,
     accumulator: Variable,
     item: Variable,
-    body: IntegerTerm,
+    body: SharedIntegerTerm,
 ) -> Option<Theorem> {
     if matches!(&index, IntegerRangeFoldIndex::Integer { .. }) && accumulator == item {
         return None;
@@ -7460,23 +7457,24 @@ pub fn prove_integer_range_fold_append(
     };
     let original_initial = initial.clone();
     let program_item = index.machine_item_type();
-    let prior = IntegerTerm::range_fold(index, initial, accumulator, item, body.clone());
+    let prior = IntegerTerm::range_fold_shared(index, initial, accumulator, item, body.clone());
+    // TODO((B) SharedIntegerTerm Deref removal): pass the body and prior
+    // fold as shared terms once the step instantiation takes them.
     let stepped = crate::kernel::reasoning::instantiate_integer_range_fold_step(
-        &body,
+        body.as_ref(),
         accumulator,
-        &prior,
+        prior.as_ref(),
         item,
         &item_value,
         program_item,
     )
     .ok()?;
     let extended_fold =
-        IntegerTerm::range_fold(extended, original_initial, accumulator, item, body);
+        IntegerTerm::range_fold_shared(extended, original_initial, accumulator, item, body);
     Some(implication(
         [guard],
         Proposition::condition_is(
-            crate::kernel::IntegerComparisonOperator::Equal
-                .written(extended_fold.into(), stepped.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(extended_fold, stepped.into()),
             true,
         ),
     ))
@@ -7784,7 +7782,13 @@ pub fn prove_integer_range_fold_over_equal_terms(
         true,
     );
     let Some(prior) = prior else {
-        let empty = prove_integer_range_fold_empty(index, initial.clone(), accumulator, item, body);
+        let empty = prove_integer_range_fold_empty(
+            index,
+            initial.clone().into(),
+            accumulator,
+            item,
+            body.into(),
+        );
         let Proposition::Implies(guard, _) = empty.proposition() else {
             return Err("the Integer fold empty law is not a guarded theorem");
         };
@@ -7806,10 +7810,10 @@ pub fn prove_integer_range_fold_over_equal_terms(
     let program_item = predecessor_index.machine_item_type();
     let append = prove_integer_range_fold_append(
         predecessor_index.clone(),
-        initial.clone(),
+        initial.clone().into(),
         accumulator,
         item,
-        body.clone(),
+        body.clone().into(),
     )
     .ok_or("the Integer fold append law could not instantiate its next-element step")?;
     let Proposition::Implies(guard, conclusion) = append.proposition() else {

@@ -2,9 +2,8 @@
 //! `integrations/linux-rbtree/`.
 //!
 //! The committed import lock and artifact load offline, and with the
-//! recorded GCC the lock is reproduced. No proof runs against the imported
-//! bodies yet; the tests pin the frontier so that progress and regressions
-//! both show up as a changed expectation.
+//! recorded GCC the lock is reproduced. The gate pins the projection and
+//! nightly verifies the sidecar contracts against the imported bodies.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -29,9 +28,14 @@ use crate::source::SourcePosition;
 const FIRST_REJECTION: &str =
     "././include/linux/compiler_types.h:176: expected union field name, got `;`";
 
+const HEADER_ROOTS: &[&str] = &[
+    "include/linux/rbtree.h:rb_link_node",
+    "include/linux/rbtree_augmented.h:rb_insert_augmented",
+    "include/linux/rbtree_augmented.h:rb_erase_augmented",
+];
+
 /// The functions the dependency-closure projection of the pinned unit
-/// defines: every function in `lib/rbtree.c` and every inline helper they
-/// reach, by kernel identity.
+/// defines, including the selected header roots and their transitive helpers.
 const PROJECTED_FUNCTIONS: &[&str] = &[
     r#""lib/rbtree.c"::____rb_erase_color"#,
     r#""lib/rbtree.c"::__rb_change_child"#,
@@ -44,6 +48,9 @@ const PROJECTED_FUNCTIONS: &[&str] = &[
     r#""lib/rbtree.c"::dummy_copy"#,
     r#""lib/rbtree.c"::dummy_propagate"#,
     r#""lib/rbtree.c"::dummy_rotate"#,
+    r#""lib/rbtree.c"::rb_link_node"#,
+    r#""lib/rbtree.c"::rb_insert_augmented"#,
+    r#""lib/rbtree.c"::rb_erase_augmented"#,
     "rb_erase",
     "rb_first",
     "rb_first_postorder",
@@ -62,7 +69,7 @@ const PROJECTED_FUNCTIONS: &[&str] = &[
 ];
 
 /// File-scope items the projection keeps and omits.
-const PROJECTED_ITEMS: (usize, usize) = (32, 2543);
+const PROJECTED_ITEMS: (usize, usize) = (37, 2538);
 
 /// Set to a non-empty value to fail, instead of reporting, when the host
 /// toolchain is not the recorded one.
@@ -408,6 +415,10 @@ fn linux_rbtree_closure_matches_its_manifest() {
         config["sources"]["lib/rbtree.c"],
         serde_json::json!({"projection": "dependency-closure"})
     );
+    let project = crate::project::Project::load(&fixture().join(project::FILE_NAME)).unwrap();
+    let linux = project.c_unit("linux").unwrap();
+    assert_eq!(linux.sources.len(), 1);
+    assert_eq!(linux.sources[0].functions, HEADER_ROOTS);
     let mut recorded = manifest["preprocess"]["argv"]
         .as_array()
         .unwrap()
@@ -600,18 +611,19 @@ fn linux_rbtree_locked_import_loads_offline() {
 fn linux_rbtree_locked_contracts_verify_offline() {
     let manifest = manifest();
     let sidecars = [
+        ("rbtree_link.click", 1usize),
         ("rbtree_helpers.click", 12usize),
         ("rbtree_postorder.click", 19usize),
         ("rbtree_replace.click", 5usize),
         ("rbtree_rotate.click", 2usize),
         ("rbtree_traversal.click", 13usize),
         ("rbtree_insert_helpers.click", 7usize),
-        ("rbtree_insert.click", 25usize),
+        ("rbtree_insert.click", 28usize),
         ("rbtree_erase_callbacks.click", 7usize),
         ("rbtree_change_child.click", 1usize),
         ("rbtree_erase_augmented.click", 4usize),
         ("rbtree_erase_color.click", 48usize),
-        ("rbtree_erase.click", 2usize),
+        ("rbtree_erase.click", 3usize),
     ];
     let layout = import_layout(
         &manifest,
@@ -627,6 +639,7 @@ fn linux_rbtree_locked_contracts_verify_offline() {
             "rbtree_spine_model.click",
             "rbtree_spine_resources.click",
             "rbtree_refold_to_root.click",
+            "rbtree_link.click",
             "rbtree_helpers.click",
             "rbtree_postorder.click",
             "rbtree_replace.click",
@@ -697,8 +710,12 @@ fn linux_rbtree_locked_artifact_frontier() {
     );
 
     // The dependency-closure projection keeps the definitions in
-    // `lib/rbtree.c` and what they name; everything it keeps must parse.
-    let projection = super::projection::project_dependency_closure(&source, &map, &[])
+    // `lib/rbtree.c`, selected header bodies and their dependencies.
+    let roots = HEADER_ROOTS
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>();
+    let projection = super::projection::project_dependency_closure(&source, &map, &roots)
         .expect("project the pinned translation unit");
     let projected = projection.text.clone();
     let projected_map = map.clone();

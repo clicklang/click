@@ -805,3 +805,30 @@ fn read_root_fingerprints_do_not_depend_on_earlier_sessions() {
     let _keep = unrelated_call_roots();
     assert_eq!(session_built_read_roots()[2].fingerprint(), first[2].fingerprint());
 }
+
+#[test]
+fn algebraic_call_arguments_keep_their_root_until_a_reader_asks() {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    let _session = crate::kernel::VerificationSession::enter();
+    let written = AlgebraicTerm {
+        algebraic_type: AlgebraicType::parameter("CallInput".into()),
+        node: AlgebraicTermNode::Variable(Variable(995_901)),
+    };
+    let root = KernelTermImport::for_exact_field_inputs().algebraic(&written);
+    let before = crate::omt_census::conversion_count();
+    let arguments =
+        KernelTermExport::default().machine_call_arguments(std::slice::from_ref(&root));
+    assert_eq!(crate::omt_census::conversion_count(), before);
+    let [PureFunctionArgument::Algebraic(argument)] = arguments.as_slice() else {
+        panic!("an algebraic argument: {arguments:?}");
+    };
+    assert_eq!(argument.root(), Some(&root));
+    // A reader's export is the old form the eager export built, and the
+    // argument is the same argument for equality, order and hashing.
+    let eager = PureFunctionArgument::algebraic(written.clone());
+    assert_eq!(argument.old_form(), &written);
+    assert_eq!(arguments[0], eager);
+    assert_eq!(arguments[0].cmp(&eager), std::cmp::Ordering::Equal);
+    let hasher = BuildHasherDefault::<DefaultHasher>::default();
+    assert_eq!(hasher.hash_one(&arguments[0]), hasher.hash_one(&eager));
+}

@@ -1378,29 +1378,7 @@ fn prepare_closing_path(
     let outcome = resolved_outcome.as_ref().unwrap_or(outcome);
     #[cfg(test)]
     let context_entries_before = crate::kernel::reasoning::path_facts::context_rebuild_entries();
-    // A verification condition may be local to one symbolic path. Branch
-    // guards and independently certified callee postconditions are evidence
-    // on that path, just as assumable definedness obligations are; omitting
-    // them here incorrectly rejects safe guarded calls after certification.
-    // Non-assumable obligations are deliberately excluded by
-    // `assumptions_with_path_context`, so this cannot prove a verification
-    // condition by assuming the condition itself.
-    let assumptions = if let Some(post_assumptions) = &path.post_assumptions {
-        // Entry resources were evaluated above under entry premises only.
-        // The completion producer retained this persistent body context,
-        // built as the path advanced; extend it by what the entry resources
-        // state and the assumable obligations, never the conditions whose
-        // truth certification still needs to establish. Rebuilding it from
-        // the path's facts would cost each path its whole history.
-        let post_assumptions = assumptions_with_propositions(post_assumptions, &entry.facts);
-        assumptions_with_path_context(&post_assumptions, &[], path.obligations())
-    } else {
-        // Keep the established resource-fact/path-fact precedence for legacy
-        // producers and paths with observable entry-resource propositions.
-        let execution_facts = path.execution_facts();
-        let assumptions = assumptions_with_propositions(&assumptions, &entry.facts);
-        assumptions_with_path_context(&assumptions, &execution_facts, path.obligations())
-    };
+    let assumptions = entry.closing_assumptions(path);
     #[cfg(test)]
     crate::kernel::reasoning::path_facts::record_contract_path_context_entries(
         crate::kernel::reasoning::path_facts::context_rebuild_entries() - context_entries_before,

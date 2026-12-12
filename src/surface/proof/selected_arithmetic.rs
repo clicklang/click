@@ -160,9 +160,12 @@ fn observed_operation_format(
     else {
         return None;
     };
+    // The identity reads an observation; a side that is not one has none.
     [left, right].into_iter().find_map(|side| {
-        crate::kernel::machine_integer::identity::additive_mathematical(side)
-            .map(|(ty, _)| ty.format())
+        crate::kernel::machine_integer::identity::additive_mathematical(
+            &crate::kernel::IntegerTerm::Machine(side.machine()?),
+        )
+        .map(|(ty, _)| ty.format())
     })
 }
 

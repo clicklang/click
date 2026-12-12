@@ -8526,24 +8526,10 @@ impl<'a> TermRewrite<'a> {
         {
             // Without a Match the native path's only mode is the 32-bit
             // literal word, which the shared walker applies itself, so these
-            // roots need no native operand. The walker folds arithmetic and
-            // selects a choice's arm as the native rewrite does.
-            let word_leaf = |root: &KernelTerm| {
-                matches!(
-                    root.node(),
-                    KernelTermNode::MachineLiteral(_)
-                        | KernelTermNode::Variable(_)
-                        | KernelTermNode::MemoryLoad { .. }
-                        | KernelTermNode::MachineCast { .. }
-                        | KernelTermNode::MachineBinary { .. }
-                        | KernelTermNode::MachineIf { .. }
-                        | KernelTermNode::WrittenMachine(_)
-                        | KernelTermNode::IntegerAddress { .. }
-                )
-            };
-            return (roots.iter().all(|root| word_leaf(root))
-                || self.can_replay_retained_read_operands(roots))
-            .then_some([(left, false), (right, false)]);
+            // roots need no native operand. The walker folds arithmetic,
+            // selects a choice's arm and rewrites calls, casts and folds as
+            // the native rewrite does.
+            return Some([(left, false), (right, false)]);
         }
         // A rename keeps a Match root as written, as the native rewrite does.
         if renaming() {
@@ -16074,6 +16060,46 @@ mod pointer_integer_rewrite_tests {
         let output = rewrite.integer_shared(&input);
         assert_eq!(crate::omt_census::conversion_count(), conversions);
         assert_eq!(SharedIntegerTerm::from(output).root(), &product(&y));
+    }
+
+    #[test]
+    fn a_comparison_of_a_call_root_is_rewritten_by_the_shared_walker() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let call = |id| {
+            KernelTermImport::default().machine(
+                format,
+                &OldMachineTerm::ClickFunctionApplication {
+                    name: "compared_call".into(),
+                    arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
+                        OldMachineTerm::var(Variable(id)),
+                    ))],
+                    declared: crate::kernel::DeclaredResultType::int32(),
+                },
+            )
+        };
+        let compare = |id| {
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::LessThan,
+                [call(id), KernelTerm::machine_word(format, 7)],
+            ))
+            .unwrap()
+        };
+        let word =
+            |id| KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id));
+        let (source, replacement) = (word(1_007_680), word(1_007_681));
+        let mut rewrite = TermRewrite::for_bits(
+            MachineOperandView::Shared(&source),
+            MachineOperandView::Shared(&replacement),
+        );
+        let input = compare(1_007_680);
+        let conversions = crate::omt_census::bits_conversion_count();
+        let output = rewrite.rewrite_written_field(&input);
+        assert_eq!(crate::omt_census::bits_conversion_count(), conversions);
+        assert_eq!(rewrite.refusal(), None);
+        assert!(rewrite.replaced_anything());
+        assert_eq!(output, compare(1_007_681));
     }
 
     #[test]

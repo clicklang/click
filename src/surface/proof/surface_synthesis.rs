@@ -8059,7 +8059,10 @@ fn raise_kernel_term_dispatch(
             )?
         }
         Node::WrittenMachine(input) => {
-            if input.format().format().bits() < 32 {
+            // A retained call keeps its arguments even when its result is a byte.
+            if input.format().format().bits() < 32
+                && term.node().written_word_mixed_call().is_none()
+            {
                 if let Some((destination, guard)) = term.node().written_word_boolean_cast() {
                     synthesize_observation_operand(
                         recurse(guard.root()?)?,
@@ -8416,6 +8419,12 @@ fn raise_kernel_term_dispatch(
                     ) {
                         synthesize_uint32_operand(expression)?
                     } else {
+                        // Sign-extend the low word directly. Casting through
+                        // uint32 first inserts a separate signedness change.
+                        spell_signed_low_word_operand(
+                            MachineOperandView::Shared(operand),
+                            &mut expression,
+                        );
                         synthesize_int32_operand(expression)?
                     };
                 }

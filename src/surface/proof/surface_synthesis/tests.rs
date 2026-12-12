@@ -5679,7 +5679,7 @@ fn local_test_read_operand(claim: &Proposition, value_type: ProgramType) -> OldM
     let term = if let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, _], true)) =
         claim.written_integer_comparison()
     {
-        let crate::kernel::IntegerTerm::Machine(observation) = left.as_ref() else {
+        let Some(observation) = left.machine() else {
             panic!("expected an exact Integer observation: {left:?}");
         };
         assert_eq!(observation.ty().program_type(), value_type);
@@ -12813,7 +12813,7 @@ fn integer_match_on_written_constructor_round_trips() {
     assert!(matches!(
         original.written_integer_comparison(),
         Some((crate::kernel::IntegerComparisonOperator::Equal, [left, _], true))
-            if matches!(left.as_ref(), crate::kernel::IntegerTerm::AlgebraicMatch { .. })
+            if matches!(left.node(), crate::kernel::IntegerNode::Match(_))
     ));
     let raised =
         synthesize_surface_proposition(&original, ParameterBinding::default(), &state).unwrap();

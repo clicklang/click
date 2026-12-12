@@ -3,8 +3,8 @@
 This directory pins the inputs of one real compilation: `lib/rbtree.c` from
 Linux v6.8.12, `x86_64_defconfig`, GCC 13.3.0, and the compiler-import lock
 for it. The lock and artifact load offline. Verified contracts against the
-pinned translation unit live beside `rbtree.click`, covering all 26 projected
-functions (`rbtree_helpers.click`, `rbtree_postorder.click`,
+pinned translation unit live beside `rbtree.click`, covering all 29 projected
+functions (`rbtree_link.click`, `rbtree_helpers.click`, `rbtree_postorder.click`,
 `rbtree_replace.click`, `rbtree_rotate.click`, `rbtree_traversal.click`,
 `rbtree_insert_helpers.click`, `rbtree_insert.click`,
 `rbtree_erase_callbacks.click`, `rbtree_change_child.click`,
@@ -28,7 +28,9 @@ a whole kernel tree.
   output, and the size and SHA-256 of every closure file.
 - [`rbtree.click`](rbtree.click) and [`click.project.json`](click.project.json):
   the base sidecar and the project, whose `linux` C unit is the recorded
-  invocation with `inputs/` as its root.
+  invocation with `inputs/` as its root. The two header entries select three
+  additional inline bodies in that same translation unit. They share its
+  macros, ABI, linkage and artifact.
 - [`rbtree_base.click`](rbtree_base.click), [`rbtree_model.click`](rbtree_model.click),
   [`rbtree_helpers.click`](rbtree_helpers.click),
   [`rbtree_postorder.click`](rbtree_postorder.click), [`rbtree_replace.click`](rbtree_replace.click),
@@ -37,6 +39,8 @@ a whole kernel tree.
   [`rbtree_insert.click`](rbtree_insert.click):
   shared models/resources and verified Click contracts directly against the
   pinned `inputs/lib/rbtree.c` translation unit:
+  - [`rbtree_link.click`](rbtree_link.click) checks `rb_link_node` on a
+    supplied empty slot and produces the owned red leaf.
   - `rbtree_helpers.click`: `rb_red_parent`, `rb_set_black`, `rb_set_parent`,
     `rb_set_parent_color`, `dummy_copy`, `dummy_propagate`, `dummy_rotate`,
     `__rb_change_child`, and `__rb_change_child_rcu`.
@@ -46,11 +50,13 @@ a whole kernel tree.
   - `rbtree_rotate.click`: `__rb_rotate_set_parents`.
   - `rbtree_traversal.click`: `rb_first`, `rb_last`, `rb_next`, and `rb_prev`.
   - `rbtree_insert_helpers.click` and `rbtree_insert.click`: `__rb_insert`,
-    `rb_insert_color`, and `__rb_insert_augmented`.
+    `rb_insert_color`, `__rb_insert_augmented` and `rb_insert_augmented`.
   - `rbtree_erase_callbacks.click`, `rbtree_change_child.click`,
     `rbtree_erase_augmented.click`, `rbtree_erase_color.click`, and
     `rbtree_erase.click`: `__rb_erase_augmented`, `____rb_erase_color`,
-    `__rb_erase_color`, and `rb_erase`.
+    `__rb_erase_color`, `rb_erase` and `rb_erase_augmented`. Both augmented
+    entry points establish structural results with non-writing callbacks.
+    Writable metadata is still an open launch requirement.
 - [`.click/captures/manifest.json`](.click/captures/manifest.json) and
   [`.click/captures/linux/lib/rbtree.c.i`](.click/captures/linux/lib/rbtree.c.i): the lock and
   the preprocessed artifact that `click capture` produced. The artifact is
@@ -67,7 +73,7 @@ offline. The source archive supplies the untracked `inputs/` directory.
 cargo build --release --bin click
 mkdir -p integrations/linux-rbtree/inputs
 tar -xzf integrations/linux-rbtree/input-closure.tar.gz -C integrations/linux-rbtree/inputs
-for name in helpers postorder replace rotate traversal insert_helpers insert \
+for name in link helpers postorder replace rotate traversal insert_helpers insert \
     erase_callbacks change_child erase_augmented erase_color erase
 do
     target/release/click verify --locked "integrations/linux-rbtree/rbtree_${name}.click" || exit 1
@@ -103,14 +109,14 @@ sidecars separately and asserts the selected proof count in each.
 `linux_rbtree_locked_import_loads_offline` checks the import independently. It extracts the
 closure into `inputs/` beside the committed project file, lock, and
 artifact, loads them without the compiler, and parses the projected unit with
-the optimizer-promise attributes refused. It pins the 26 functions the
+the optimizer-promise attributes refused. It pins the 29 functions the
 dependency-closure projection defines, and checks that a changed header
 cannot reuse the lock.
 
 `linux_rbtree_locked_artifact_frontier` runs everywhere. On the committed
 artifact, Click's C frontend rejects the whole unit first at
 `././include/linux/compiler_types.h:176`, an anonymous struct inside a union member in the
-artifact's first declaration, and the projection keeps 32 file-scope
+artifact's first declaration, and the projection keeps 37 file-scope
 declarations of 2,575.
 
 `linux_rbtree_pinned_translation_unit_locks_and_reproduces_its_frontier` needs

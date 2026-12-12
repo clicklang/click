@@ -39,7 +39,7 @@ claim about concurrent readers, atomic ordering, grace periods or races.
 ## Verification evidence
 
 The [integration inventory](../integrations/linux-rbtree/README.md#contents)
-maps sidecars to all 26 functions in the locked projection of 32 declarations
+maps sidecars to all 29 functions in the locked projection of 37 declarations
 from 2,575. The base `rbtree.click` selects the source. Its sibling sidecars
 contain the proofs, including postorder traversal and sequential RCU replacement.
 Import success, presence of a contract and proof of the full launch property
@@ -53,6 +53,24 @@ supply focused proofs and mutation tests on extracts. The PR gate checks
 source pins, the projection frontier and selected examples. The three larger
 projects, offline pinned contract verification and expansion audits run
 separately in nightly. A passing PR gate alone cannot certify this milestone.
+
+### What the pinned contracts establish
+
+Read the postconditions together with the consumed and returned resources.
+`rb_at` owns the fields of each nonempty node and both subtrees recursively.
+`ctx_at` owns the path and siblings around a hole. Exclusive field ownership
+prevents a repeated node in the finite decomposition.
+
+| Entry | Connection to the input tree |
+| --- | --- |
+| [Insertion repair](../integrations/linux-rbtree/rbtree_insert.click) | `rb_insert_color` starts **after linking**. It preserves the in-order sequence of the plugged context and red subtree, returning a balanced root with consistent parents. For an empty slot with a valid context and matching parent, `linked_leaf_ready_for_insert` proves all six model preconditions for the red leaf. |
+| [Erasure](../integrations/linux-rbtree/rbtree_erase.click) | `rb_erase` returns the removed node's three fields separately. The new root is balanced and parent-consistent. Its sequence is the old context around the concatenated left and right sequences of the removed node. |
+| [Traversal](../integrations/linux-rbtree/rbtree_traversal.click) | First and last return the model endpoints. Next and previous prove adjacency for a nonnull result and establish that the input was the corresponding endpoint for a null result. The latter case returns the tree through `rb_remainder_at`. |
+| [Replacement](../integrations/linux-rbtree/rbtree_replace.click) | `rb_replace_node` preserves the context and returns `rb_substitute` at the hole. This changes the identity, reparents both children and retains the color and subtree shape. |
+
+The insertion and color-repair loops decrease the remaining context. Successor
+descent and traversal down a branch decrease the remaining subtree. Traversal
+back up decreases the context. These measures cover finite trees.
 
 ## Violated invariant
 
@@ -70,14 +88,15 @@ intended obligation.
 
 ## Open work
 
-### Pinned source
+### Linking and repair
 
-The projection starts from definitions in `lib/rbtree.c`. It omits
-`rb_link_node` and the public inline wrappers `rb_insert_augmented` and
-`rb_erase_augmented`. Check their original header bodies through additional
-projection roots or an equivalent checked use of those bodies. Keep the
-current capture and its compiler options reproducible. Compare the pinned
-entry contracts with the table above and close any weaker cases.
+The [link proof](../integrations/linux-rbtree/rbtree_link.click) checks
+the original chained assignment, packed parent and store to the caller's
+empty slot. It returns the owned red leaf. Connect the caller's concrete
+slot to the surrounding tree by recovering `ctx_at(node, root)` for the
+root, left and right cases. The caller must supply the correct parent.
+The model theorem establishes the repair conditions once the slot and
+context agree.
 
 ### Augmented
 
@@ -85,14 +104,25 @@ Connect the concrete subtree-size proofs to the general entry points.
 Cover arbitrary transferred subtrees in double rotations, flip chains
 ending in rotations, and non-leaf erasure with writable propagate, copy
 and rotate callbacks. Check both the callback footprint and the resulting
-metadata. Structural proofs with non-writing callbacks cover only part of
-this requirement.
+metadata. The pinned
+[rotation](../integrations/linux-rbtree/rbtree_insert.click) and
+[erase callback](../integrations/linux-rbtree/rbtree_erase_callbacks.click)
+contracts used by both public header wrappers grant no metadata writes. A proof using those contracts can
+establish the structural result only.
+
+The pinned bodies impose the following obligations on a subtree-size instance.
+
+| Call site | Metadata transition to check |
+| --- | --- |
+| `__rb_insert` and `____rb_erase_color` in `lib/rbtree.c` | After each rotation, transfer the previous subtree size to the promoted node and recompute the demoted node from its new children. In a double rotation the first callback runs before the second rotation, while repair is incomplete. Cover both orientations. |
+| `__rb_erase_augmented` in `include/linux/rbtree_augmented.h`, both successor cases | Copy the victim's size to its successor. Keep the copied value available until propagation updates it. |
+| Deeper successor only | After detaching the successor, propagate from its former parent up to but excluding the successor. This path runs before the replacement's left link is installed. |
+| All splice cases | Propagate toward the root from the original parent for zero or one child, or from the installed successor for two children. Allow a null starting point. Return valid metadata to any subsequent color repair. |
 
 ## Acceptance criteria
 
 - Run the [offline reproduction](../integrations/linux-rbtree/README.md#verify-the-pinned-proofs)
-  from a clean checkout. Extend it to cover every required entry point as
-  the header proofs land. Preserve all input hashes and report any missing
+  from a clean checkout. Preserve all input hashes and report any missing
   body, skipped claim or stale capture as a failure.
 - Check the precise model changes above, including structural termination
   on every continuing back edge. Keep reasoning proportional to the model

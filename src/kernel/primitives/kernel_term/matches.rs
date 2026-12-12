@@ -458,7 +458,7 @@ impl KernelMatch {
             .expect("native algebraic match types"),
         )
     }
-    fn export_scrutinee(
+    pub(crate) fn export_scrutinee(
         &self,
         export: &mut KernelTermExport,
     ) -> Result<Box<AlgebraicTerm>, &'static str> {

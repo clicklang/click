@@ -177,6 +177,14 @@ impl KernelMatch {
         };
         Ok((scrutinee, arms))
     }
+
+    /// This Integer match's scrutinee, without exporting its arms.
+    pub(crate) fn integer_scrutinee(&self) -> Result<Box<AlgebraicTerm>, &'static str> {
+        if self.result_type != KernelType::Integer {
+            return Err("expected Integer match");
+        }
+        self.export_scrutinee(&mut KernelTermExport::default())
+    }
 }
 
 impl IntegerComparisonOperator {

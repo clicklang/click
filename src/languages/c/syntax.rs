@@ -7572,8 +7572,8 @@ struct Parser {
     /// function. A call can only change an automatic scalar through such an
     /// escaped address; static-storage scalars are handled separately.
     address_taken_variables: BTreeSet<BindingName>,
-    /// Cursor parameters that must remain value-only for a postfix byte copy.
-    postfix_copy_value_parameters: BTreeSet<BindingName>,
+    /// Taking the address later would invalidate the recorded sequencing argument.
+    value_only_parameters: BTreeMap<BindingName, &'static str>,
     next_static_binding: u32,
     file_static_bindings: BTreeMap<String, StaticBindingId>,
     /// The number the next call inside an expression gets: its result is
@@ -8073,7 +8073,7 @@ impl Parser {
             next_local_binding: 0,
             out_of_scope_names: BTreeSet::new(),
             address_taken_variables: BTreeSet::new(),
-            postfix_copy_value_parameters: BTreeSet::new(),
+            value_only_parameters: BTreeMap::new(),
             next_static_binding: 0,
             file_static_bindings: BTreeMap::new(),
             next_call_result: 0,
@@ -9617,8 +9617,7 @@ impl Parser {
             header.return_pointee_constant,
         );
         let previous_address_taken_variables = std::mem::take(&mut self.address_taken_variables);
-        let previous_postfix_copy_value_parameters =
-            std::mem::take(&mut self.postfix_copy_value_parameters);
+        let previous_value_only_parameters = std::mem::take(&mut self.value_only_parameters);
         let previous_callback_sources = std::mem::take(&mut self.callback_statement_sources);
         let previous_source_regions = std::mem::replace(
             &mut self.source_regions,
@@ -9652,7 +9651,7 @@ impl Parser {
             &mut self.address_taken_variables,
             previous_address_taken_variables,
         );
-        self.postfix_copy_value_parameters = previous_postfix_copy_value_parameters;
+        self.value_only_parameters = previous_value_only_parameters;
         let (mut body, body_end_scope) = body_result?;
         self.pop_scope();
         self.out_of_scope_names.clear();
@@ -16253,11 +16252,64 @@ impl Parser {
         }
     }
 
+    /// In `p->a = p->b = value`, computing the outer address only reads
+    /// p. The inner store cannot modify an unaddressed pointer parameter.
+    /// Require disjoint member intervals as well (C11 6.5p2), and keep the
+    /// usual assignment conversion and single evaluation of the inner value.
+    fn independent_member_assignment(
+        &mut self,
+        destination: &CExpression,
+        value: &CExpression,
+    ) -> bool {
+        fn member(expression: &CExpression) -> Option<(&BindingName, u32, u32)> {
+            let CExpression::Subobject { pointer, width } = expression else {
+                return None;
+            };
+            let (base, offset) = match pointer.as_ref() {
+                CExpression::PointerOffsetBytes { pointer, bytes } => (pointer.as_ref(), *bytes),
+                base => (base, 0),
+            };
+            let CExpression::Variable(name) = base else {
+                return None;
+            };
+            Some((name, offset, offset.checked_add(*width)?))
+        }
+        let CExpression::Assignment {
+            target: CAssignmentTarget::Field { pointer, .. },
+            value,
+            ..
+        } = value
+        else {
+            return false;
+        };
+        let (Some((base, start, end)), Some((other, inner_start, inner_end))) =
+            (member(destination), member(pointer))
+        else {
+            return false;
+        };
+        if base != other
+            || (start < inner_end && inner_start < end)
+            || !base.local_id().is_some_and(LocalBindingId::is_parameter)
+            || self.address_taken_variables.contains(base)
+            || self.volatile_locals.contains(base)
+            || !self.reads_only_locals_other_than(value, &[])
+        {
+            return false;
+        }
+        self.value_only_parameters
+            .insert(base.clone(), "chained assignment base");
+        true
+    }
+
     fn lower_store_operands(
         &mut self,
         destination: CExpression,
         value: CExpression,
     ) -> Result<(Vec<CStatement>, CExpression, CExpression), CSyntaxError> {
+        if self.independent_member_assignment(&destination, &value) {
+            let (prefix, value) = self.lower_expression_calls(value)?;
+            return Ok((prefix, destination, value));
+        }
         let Some(mut checks) = self.postfix_byte_copy_checks(&destination, &value) else {
             return self.lower_expression_pair(destination, value);
         };
@@ -16347,7 +16399,8 @@ impl Parser {
             if is_parameter(cursor) {
                 // Pointer parameters have no addressable slot in the model.
                 // Require that the rest of the source never forms their address.
-                self.postfix_copy_value_parameters.insert(cursor.clone());
+                self.value_only_parameters
+                    .insert(cursor.clone(), "postfix copy cursor");
                 continue;
             }
             let address = CExpression::Cast {
@@ -18536,9 +18589,9 @@ impl Parser {
                 ));
             }
             if let CExpression::Variable(name) = &target {
-                if self.postfix_copy_value_parameters.contains(name) {
+                if let Some(reason) = self.value_only_parameters.get(name) {
                     return Err(self.error_here(format!(
-                        "cannot take the address of postfix copy cursor parameter `{name}`"
+                        "cannot take the address of {reason} parameter `{name}`"
                     )));
                 }
                 self.address_taken_variables.insert(name.clone());

@@ -2515,7 +2515,7 @@ impl Renderer<'_> {
                 {
                     self.integer_observation(&observation);
                 } else {
-                    self.integer(i.old_form());
+                    self.native_integer(i.old_form());
                 }
             }
             Term::PointerOffset(o) => self.offset(o.root()),
@@ -2624,7 +2624,7 @@ impl Renderer<'_> {
         self.depth += 1;
         match value {
             AlgebraicValue::Program(value) => self.cvalue(value),
-            AlgebraicValue::Integer(value) => self.integer(value),
+            AlgebraicValue::Integer(value) => self.native_integer(value),
             AlgebraicValue::Algebraic(value) => self.algebraic(value),
         }
         self.depth -= 1;
@@ -2862,59 +2862,69 @@ impl Renderer<'_> {
         self.bitvector_operand(b);
         self.push(")");
     }
-    fn integer(&mut self, i: &IntegerTerm) {
+    /// Render a native Integer value: its node is interned first, so the
+    /// renderer walks only shared kernel nodes.
+    fn native_integer(&mut self, i: &IntegerTerm) {
+        self.integer(&crate::kernel::SharedIntegerTerm::from(i.clone()));
+    }
+    fn integer(&mut self, i: &crate::kernel::SharedIntegerTerm) {
+        use crate::kernel::{IntegerNode, KernelIntegerOperator as Op};
         if self.truncated {
             return;
         }
-        match i {
-            IntegerTerm::Constant(value) if value.bits() > 256 => {
+        match i.node() {
+            IntegerNode::Constant(value) if value.bits() > 256 => {
                 self.fmt(format_args!("<integer constant: {} bits>", value.bits()))
             }
-            IntegerTerm::Constant(value) => self.fmt(format_args!("{value}")),
+            IntegerNode::Constant(value) => self.fmt(format_args!("{value}")),
             // An Integer model field prints as the field it is; the mint
             // registered it, because the value lives inside the instance fact
             // and the term carries nothing to recover it from.
-            IntegerTerm::Variable(variable) => match self.labels.model_field_surface(*variable) {
+            IntegerNode::Variable(variable) => match self.labels.model_field_surface(variable) {
                 Some(spelling) if self.trace_facts => {
-                    let name = self.variable_name(*variable, "integer");
+                    let name = self.variable_name(variable, "integer");
                     self.fmt(format_args!("{name}={spelling}"));
                 }
                 Some(spelling) => self.push(&spelling),
                 None => {
-                    let name = self.variable_name(*variable, "integer");
+                    let name = self.variable_name(variable, "integer");
                     self.push(&name);
                 }
             },
-            IntegerTerm::Machine(value) => self.integer_observation(value),
-            IntegerTerm::Negate(value) => {
+            IntegerNode::Machine(value) => self.integer_observation(&value),
+            IntegerNode::Negate(value) => {
                 self.push("(-");
-                self.integer_shared(value);
+                self.integer_shared(&value);
                 self.push(")");
             }
-            IntegerTerm::Add(left, right) => self.integer_binary(left, "+", right),
-            IntegerTerm::Subtract(left, right) => self.integer_binary(left, "-", right),
-            IntegerTerm::Multiply(left, right) => self.integer_binary(left, "*", right),
-            IntegerTerm::TruncatingQuotient(left, right)
-            | IntegerTerm::TruncatingRemainder(left, right) => {
-                self.push(if matches!(i, IntegerTerm::TruncatingQuotient(_, _)) {
+            IntegerNode::Binary(Op::Add, left, right) => self.integer_binary(&left, "+", &right),
+            IntegerNode::Binary(Op::Subtract, left, right) => {
+                self.integer_binary(&left, "-", &right)
+            }
+            IntegerNode::Binary(Op::Multiply, left, right) => {
+                self.integer_binary(&left, "*", &right)
+            }
+            IntegerNode::Binary(operator, left, right) => {
+                self.push(if operator == Op::TruncatingQuotient {
                     "truncating_quotient("
                 } else {
                     "truncating_remainder("
                 });
-                self.integer_shared(left);
+                self.integer_shared(&left);
                 self.push(", ");
-                self.integer_shared(right);
+                self.integer_shared(&right);
                 self.push(")");
             }
-            IntegerTerm::PureFunctionApplication(application) => {
+            IntegerNode::Application(application) => {
                 self.push(application.name());
                 self.push("(");
                 self.pure_arguments(application.arguments());
                 self.push(")");
             }
-            IntegerTerm::AlgebraicMatch { scrutinee, arms } => {
+            IntegerNode::Match(matched) => {
+                let (scrutinee, arms) = matched.integer_parts().expect("Integer match parts");
                 self.push("match ");
-                self.algebraic(scrutinee);
+                self.algebraic(&scrutinee);
                 self.push(" { ");
                 for (index, arm) in arms.iter().enumerate() {
                     if self.truncated {
@@ -2929,28 +2939,31 @@ impl Renderer<'_> {
                 }
                 self.push(" }");
             }
-            IntegerTerm::If {
-                condition,
+            IntegerNode::If {
+                guard,
                 then_term,
                 else_term,
             } => {
+                let condition = crate::kernel::StoredConditionTerm::from_root(guard.clone())
+                    .expect("Integer conditional guard");
                 self.push("if(");
                 self.condition_operand(condition.producer_view());
                 self.push(", ");
-                self.integer_shared(then_term);
+                self.integer_shared(&then_term);
                 self.push(", ");
-                self.integer_shared(else_term);
+                self.integer_shared(&else_term);
                 self.push(")");
             }
-            IntegerTerm::RangeFold {
-                index,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => {
+            IntegerNode::Fold(fold) => {
+                let crate::kernel::IntegerFoldNode {
+                    index,
+                    initial,
+                    accumulator,
+                    item,
+                    body,
+                } = fold.integer_parts().expect("Integer fold parts");
                 self.push("range-fold(index=");
-                match index {
+                match &index {
                     IntegerRangeFoldIndex::Int32 { start, end }
                     | IntegerRangeFoldIndex::UInt64 { start, end } => {
                         self.observed_word(start.machine_operand());
@@ -2964,11 +2977,11 @@ impl Renderer<'_> {
                     }
                 }
                 self.push(", acc=acc, item=item, init=");
-                self.integer_shared(initial);
+                self.integer_shared(&initial);
                 self.push(", body=");
-                self.bound_names.push((*accumulator, "acc".into()));
-                self.bound_names.push((*item, "item".into()));
-                self.integer_shared(body);
+                self.bound_names.push((accumulator, "acc".into()));
+                self.bound_names.push((item, "item".into()));
+                self.integer_shared(&body);
                 self.bound_names.pop();
                 self.bound_names.pop();
                 self.push(")");
@@ -2995,7 +3008,7 @@ impl Renderer<'_> {
             return;
         }
         self.depth += 1;
-        self.integer(value.as_ref());
+        self.integer(value);
         self.depth -= 1;
     }
     fn integer_binary(
@@ -4826,7 +4839,7 @@ mod tests {
                 child = SharedIntegerTerm::from(IntegerTerm::Add(child.clone(), child));
             }
             let rendered = render_proposition(&Proposition::Equal(
-                Term::Integer(child.as_ref().clone().into()),
+                Term::Integer(child.to_stored()),
                 Term::Integer(IntegerTerm::from(0).into()),
             ));
             assert!(rendered.len() <= MAX_BYTES + 64);

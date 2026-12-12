@@ -338,11 +338,21 @@ fn cast_identity_bounds(goal: &Proposition, premises: &[Proposition]) -> Option<
     else {
         return None;
     };
-    let (observed, original): (&IntegerTerm, &IntegerTerm) = [(a, b), (b, a)]
+    // Both sides of a cast identity are observations: `cast_operands`
+    // keeps only candidates `cast` accepts, and `cast` and
+    // `narrow_widening` need an observation on each side. A side that is
+    // not one gives no identity.
+    let (observed, original) = [(a, b), (b, a)]
         .into_iter()
-        .map(|(observed, original)| (observed.as_ref(), original.as_ref()))
+        .filter_map(|(observed, original)| {
+            Some((
+                IntegerTerm::Machine(observed.machine()?),
+                original.machine()?,
+            ))
+        })
         .find(|(observed, original)| {
-            narrow_widening(observed, original) || cast_operands(observed).contains(original)
+            let original = IntegerTerm::Machine(original.clone());
+            narrow_widening(observed, &original) || cast_operands(observed).contains(&original)
         })?;
     // The identity's destination is the format of the observation's value
     // reading (rule W), as `integer_cast_identity` checks it.
@@ -361,8 +371,8 @@ fn cast_identity_bounds(goal: &Proposition, premises: &[Proposition]) -> Option<
                     return false;
                 };
                 let (endpoint, operand) = if lower { (left, right) } else { (right, left) };
-                operand.as_ref() == original
-                    && endpoint.as_const().is_some_and(|endpoint| {
+                operand.machine().as_ref() == Some(&original)
+                    && endpoint.as_constant().is_some_and(|endpoint| {
                         if lower {
                             endpoint >= &min
                         } else {

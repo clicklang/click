@@ -707,7 +707,8 @@ fn load_locked(config: &Config, lock: &Lock) -> Result<Vec<PreparedCImport>, Str
         }
         let text = std::str::from_utf8(&existing)
             .map_err(|e| format!("compiler output is not UTF-8: {e}"))?;
-        let native_roots = has_switch(&source.args, "-std=c89") && !source.functions.is_empty();
+        let native_roots = has_switch(&source.args, "-std=c89")
+            && source.functions.iter().any(|name| !name.contains(':'));
         let (mut clean, map) = if native_roots {
             CSourceMap::decode_native_roots(text)?
         } else {
@@ -1438,12 +1439,7 @@ fn validate_config(config: &Config, use_for: ConfigUse) -> Result<(), String> {
         }
         let mut function_names = HashSet::new();
         for name in &source.functions {
-            let mut bytes = name.bytes();
-            if !bytes
-                .next()
-                .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
-                || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-            {
+            if !super::projection::valid_function_root(name) {
                 return Err(format!(
                     "source `{}`: invalid C function root `{name}`",
                     source.logical_source
@@ -1483,7 +1479,9 @@ fn validate_config(config: &Config, use_for: ConfigUse) -> Result<(), String> {
 }
 
 fn validate_source_args(source: &SourceConfig, config: &Config) -> Result<(), String> {
-    if has_switch(&source.args, "-fvisibility=hidden") && source.functions.is_empty() {
+    if has_switch(&source.args, "-fvisibility=hidden")
+        && !source.functions.iter().any(|name| !name.contains(':'))
+    {
         return Err(format!(
             "source `{}`: `-fvisibility=hidden` requires explicit function roots",
             source.logical_source

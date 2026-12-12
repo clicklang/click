@@ -207,6 +207,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 &step,
                 ProofStep::Reveal(_)
                     | ProofStep::UnfoldResource(_)
+                    | ProofStep::DestroyResource(_)
                     | ProofStep::UnfoldWitnesses { .. }
             )
         {
@@ -232,7 +233,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         }
         // A bare `fold` is checked as a bare step is: its fast path, then the
         // implicit `close()` for each body fact it leaves open.
-        if matches!(step, ProofStep::FoldResource(_)) {
+        if matches!(
+            step,
+            ProofStep::FoldResource(_) | ProofStep::CreateResource(_)
+        ) {
             return driver_proof.driver().apply_bare_statement_step(step);
         }
         if let ProofStep::StepProved { step: inner, proof } = &step {
@@ -536,6 +540,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 arguments,
             } => driver_proof.apply_induction(hypothesis, arguments),
             ProofStep::Reveal(target) => driver_proof.apply_definition(target),
+            ProofStep::DestroyResource(resource) => {
+                let resolved = driver_proof.resolve_proof_resource_arguments(resource)?;
+                driver_proof.apply_lifecycle(&resolved, resource, false)
+            }
             ProofStep::UnfoldResource(resource) | ProofStep::UnfoldWitnesses { resource, .. } => {
                 let names = match &step {
                     ProofStep::UnfoldWitnesses { names, .. } => names.as_slice(),
@@ -561,7 +569,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 let resource = driver_proof.resolve_proof_resource_arguments(resource)?;
                 driver_proof.apply_release_view(&resource)
             }
-            ProofStep::FoldResource(_) => {
+            ProofStep::FoldResource(_) | ProofStep::CreateResource(_) => {
                 unreachable!("fold was routed through obligation generation")
             }
             ProofStep::ObserveResource(resource) => {
@@ -614,7 +622,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             crate::surface::proof::theorem_application::with_bare_replay_requirements(|| {
                 driver_proof.check_theorem_with_selected_premises(&application, premises)
             });
-        let transition = checked?;
+        let (transition, generic_instance) = checked?;
         if !requirements.is_some_and(|requirements| {
             requirements
                 .iter()
@@ -636,9 +644,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 Arc::new(step),
             ),
         };
-        Ok(driver_proof
-            .driver()
-            .spell_applied_conclusions(&application, applied))
+        Ok(driver_proof.driver().spell_applied_conclusions(
+            &application,
+            generic_instance.as_deref(),
+            applied,
+        ))
     }
 
     pub(in crate::surface::proof) fn apply_step_at(
@@ -682,7 +692,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let body =
             ProofCertificate::from_validated_steps(vec![step.clone(), ProofStep::CloseByFact]);
         let mut current = driver_proof.clone();
-        for conclusion in driver_proof.theorem_application_surface_conclusions(application) {
+        for conclusion in driver_proof.theorem_application_surface_conclusions(application, None) {
             check_verification_deadline()?;
             if current
                 .lower_surface_proposition(&conclusion, "`apply` conclusion")
@@ -726,6 +736,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     pub(in crate::surface::proof) fn spell_applied_conclusions(
         &self,
         application: &TheoremApplication,
+        generic_instance: Option<&TheoremDefinition>,
         applied: Proof<'a>,
     ) -> Proof<'a> {
         let driver_proof = self.proof;
@@ -742,7 +753,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         }) {
             return applied;
         }
-        let conclusions = driver_proof.theorem_application_surface_conclusions(application);
+        let conclusions =
+            driver_proof.theorem_application_surface_conclusions(application, generic_instance);
         let node = applied.node.clone();
         let mut spelled = applied;
         for conclusion in conclusions {
