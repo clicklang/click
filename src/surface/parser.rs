@@ -1177,9 +1177,6 @@ struct Parser {
     /// Every user-defined tactic declared so far in this file, so a proof
     /// can tell `name(args)` applying one from other syntax.
     tactic_names: BTreeSet<String>,
-    /// The names `mark name;` has given so far, so `at(name, ...)` keeps
-    /// reading a mark that shares a name with an ended point alias.
-    mark_names: BTreeSet<String>,
     contract_proof_bindings: BTreeMap<String, Vec<ResourceClause>>,
     resource_ids: crate::kernel::ResourceBinderIds,
     /// How many `at(point, ..)` expressions enclose the one being parsed.
@@ -2375,7 +2372,6 @@ impl Parser {
             pending_tactic_signature: false,
             signature_name: None,
             tactic_names: BTreeSet::new(),
-            mark_names: BTreeSet::new(),
             contract_proof_bindings: BTreeMap::new(),
             resource_ids: Default::default(),
             at_depth: 0,
@@ -8569,6 +8565,10 @@ impl Parser {
             self.expect(Token::RParen)?;
             return Ok(resource);
         }
+        if self.starts_shadowed() {
+            let (depth, name) = self.parse_shadowed()?;
+            return Ok(ResourceSubject::Shadowed { depth, name });
+        }
         if let Some(length) = self.empty_resource_token_len(self.position) {
             self.position += length;
             return Ok(ResourceSubject::Emp);
@@ -8616,7 +8616,10 @@ impl Parser {
                     kind: ProgramPointKind::Entry,
                 })
             );
-            let resource = self.parse_resource_subject_in_state(at_function_entry)?;
+            self.at_depth += 1;
+            let resource = self.parse_resource_subject_in_state(at_function_entry);
+            self.at_depth -= 1;
+            let resource = resource?;
             self.expect(Token::RParen)?;
             let mut names = BTreeSet::new();
             collect_current_resource_subject_variables(&resource, &mut names);
@@ -12406,12 +12409,6 @@ impl Parser {
     fn parse_other_proof_tactic(&mut self, name: String) -> Result<ProofTactic, ClickError> {
         if name == "have" {
             return self.parse_have_tactic();
-        }
-        if name == "mark" {
-            let mark = self.expect_ident("mark name")?;
-            self.expect(Token::Semicolon)?;
-            self.mark_names.insert(mark.clone());
-            return Ok(ProofTactic::Mark(mark));
         }
         if name == "with" {
             self.expect(Token::LParen)?;
@@ -18543,14 +18540,8 @@ impl Parser {
         }
 
         // A declaration or binder named `shadowed` keeps its own meaning.
-        if self.peek_ident() == Some("shadowed")
-            && self.peek_next() == Some(&Token::LParen)
-            && matches!(self.tokens.get(self.position + 2), Some(Token::Number(_)))
-            && self.tokens.get(self.position + 3) == Some(&Token::Comma)
-            && !self.names.is_bound("shadowed")
-            && self.specification_binding_kind("shadowed").is_none()
-        {
-            return self.parse_shadowed_field();
+        if self.starts_shadowed() {
+            return self.parse_shadowed_term();
         }
 
         if self.peek_ident() == Some("at") && self.peek_next() == Some(&Token::LParen) {
@@ -19422,8 +19413,9 @@ impl Parser {
                 self.position += 1;
                 return Ok(ProgramPointSelector::ProgramPoint(point));
             }
-            self.position += 1;
-            return Ok(ProgramPointSelector::Mark(name));
+            return Err(self.error(format!(
+                "unknown program point `{name}`; bind it with `let {name} = <point>;`"
+            )));
         }
         Ok(ProgramPointSelector::ProgramPoint(
             self.parse_program_point_ref()?,
@@ -19434,7 +19426,7 @@ impl Parser {
         if let Some(point) = self.names.point_aliases.get(name) {
             return Ok(Some(point.clone()));
         }
-        if self.names.ended_point_aliases.contains(name) && !self.mark_names.contains(name) {
+        if self.names.ended_point_aliases.contains(name) {
             let in_scope = self
                 .names
                 .point_aliases
@@ -19905,11 +19897,16 @@ impl Parser {
         Ok(written.unwrap_or(name))
     }
 
-    /// `shadowed(k, name).field`: a field of the instance value `name` named
-    /// before its `k`-th latest binding. The value is resolved in lowering,
-    /// from the path's proof scope; here `name` must name a resource
-    /// instance.
-    fn parse_shadowed_field(&mut self) -> Result<SyntaxTerm, ClickError> {
+    fn starts_shadowed(&self) -> bool {
+        self.peek_ident() == Some("shadowed")
+            && self.peek_next() == Some(&Token::LParen)
+            && matches!(self.tokens.get(self.position + 2), Some(Token::Number(_)))
+            && self.tokens.get(self.position + 3) == Some(&Token::Comma)
+            && !self.names.is_bound("shadowed")
+            && self.specification_binding_kind("shadowed").is_none()
+    }
+
+    fn parse_shadowed(&mut self) -> Result<(u32, String), ClickError> {
         self.position += 2;
         let Some(Token::Number(depth)) = self.peek().cloned() else {
             return Err(self.error(
@@ -19930,15 +19927,26 @@ impl Parser {
                 "`shadowed(k, name)` reads the current proof scope, so it is not written inside `at(point, ..)`",
             ));
         }
-        let Some((identity, resource_name)) = self.names.resource_bindings.get(&owner).cloned()
-        else {
+        if !self
+            .names
+            .resource_bindings
+            .get(&owner)
+            .is_some_and(|(identity, _)| identity.instance().is_some())
+        {
             return Err(self.unknown_instance(&owner, "resource instance"));
-        };
-        if self.peek() != Some(&Token::Dot) {
-            return Err(
-                self.error("`shadowed(k, name)` is read by a field: `shadowed(k, name).field`")
-            );
         }
+        Ok((depth, owner))
+    }
+
+    fn parse_shadowed_term(&mut self) -> Result<SyntaxTerm, ClickError> {
+        let (depth, owner) = self.parse_shadowed()?;
+        if self.peek() != Some(&Token::Dot) {
+            return Ok(SyntaxTerm::Resource(Box::new(ResourceSubject::Shadowed {
+                depth,
+                name: owner,
+            })));
+        }
+        let (identity, resource_name) = self.names.resource_bindings[&owner].clone();
         self.position += 1;
         let field = self.expect_ident("resource field name")?;
         Ok(SyntaxTerm::ResourceField(ResourceFieldAccess {
@@ -21235,7 +21243,6 @@ mod tactic_classification_tests {
     /// a contract `Contract`, a callee `f`, and a user tactic `name`, each
     /// declaring one supplied binder `cell`, and a held instance `c`.
     const FORM_INSTANCES: &[(&str, &str)] = &[
-        ("mark", "mark name;"),
         ("point-let", "let name = statement(0).entry;"),
         ("step", "step();"),
         ("step-result", "let { result: value } = step();"),

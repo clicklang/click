@@ -1072,14 +1072,6 @@ fn append_path(
             append_added_facts(&mut detail, facts, labels, &format!("{indent}  "));
             depth += 1;
         } else if let Some(step) = capture.steps.get(&path_node.node) {
-            if step
-                .header
-                .trim()
-                .rsplit_once(": ")
-                .is_some_and(|(_, kind)| kind == "mark")
-            {
-                continue;
-            }
             let site = step.source_tactic_path.as_deref().and_then(tactic_location);
             if target.is_some_and(|target| {
                 site.as_ref()
