@@ -1923,6 +1923,8 @@ impl TermClasses {
                             pending.push(Work::Pointer(pointer));
                         }
                         None => {
+                            // TODO(M5): give the remaining argument kinds root
+                            // routes; this exports the argument alone.
                             let argument = crate::kernel::KernelTermExport::default()
                                 .argument(root)
                                 .expect("root call argument");
@@ -2008,6 +2010,7 @@ impl TermClasses {
                         }
                         // A match, conditional, call or memory read is
                         // interned from its own export, as before.
+                        // TODO(M5): read these subroots from their roots.
                         _ => {
                             let term = crate::kernel::KernelTermExport::default()
                                 .algebraic(root)
