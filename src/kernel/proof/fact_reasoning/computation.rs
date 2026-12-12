@@ -113,10 +113,10 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
             }
         }
         Proposition::Equal(Term::Integer(left), Term::Integer(right)) => {
-            if unchanged_integer_folds_equal(left.old_form(), right.old_form()) {
+            let operands = [&left.clone().into_shared(), &right.clone().into_shared()];
+            if unchanged_integer_folds_equal(operands[0], operands[1]) {
                 Some(true)
             } else {
-                let operands = [&left.clone().into_shared(), &right.clone().into_shared()];
                 integer_affine_comparison(IntegerComparisonOperator::Equal, operands).or_else(
                     || integer_linear_comparison(IntegerComparisonOperator::Equal, operands),
                 )
@@ -202,17 +202,19 @@ fn unchanged_fold_initial(operand: MachineOperandView<'_>) -> Option<MachineOper
     (body.variable() == Some(&accumulator)).then_some(initial)
 }
 
-fn unchanged_fold_observation(value: &IntegerTerm) -> Option<IntegerTerm> {
-    let IntegerTerm::Machine(value) = value else {
-        return None;
-    };
+/// The observation of an int32 machine fold that leaves its initial value
+/// unchanged, read from the term's root without its native reading.
+fn unchanged_fold_observation(value: &SharedIntegerTerm) -> Option<SharedIntegerTerm> {
+    let value = value.root().exact_shared_integer_observation()?;
     if value.ty() != MachineIntegerType::Int32 {
         return None;
     }
-    unchanged_fold_initial(value.operand_view())?.observe(value.ty())
+    unchanged_fold_initial(value.operand_view())?
+        .observe(value.ty())
+        .map(SharedIntegerTerm::from)
 }
 
-fn unchanged_integer_folds_equal(left: &IntegerTerm, right: &IntegerTerm) -> bool {
+fn unchanged_integer_folds_equal(left: &SharedIntegerTerm, right: &SharedIntegerTerm) -> bool {
     let a = unchanged_fold_observation(left);
     let b = unchanged_fold_observation(right);
     (a.is_some() || b.is_some()) && a.as_ref().unwrap_or(left) == b.as_ref().unwrap_or(right)
@@ -221,7 +223,10 @@ fn unchanged_integer_folds_equal(left: &IntegerTerm, right: &IntegerTerm) -> boo
 /// An observed machine fold retains the identities of its free variables.
 /// Its accumulator and item can be renamed within the fold body.
 fn observed_machine_folds_alpha_equal(left: &SharedIntegerTerm, right: &SharedIntegerTerm) -> bool {
-    let (IntegerTerm::Machine(a), IntegerTerm::Machine(b)) = (left.as_ref(), right.as_ref()) else {
+    let (Some(a), Some(b)) = (
+        left.root().exact_shared_integer_observation(),
+        right.root().exact_shared_integer_observation(),
+    ) else {
         return false;
     };
     a.operand_view().fold().is_some()
@@ -329,8 +334,7 @@ fn literal_integer_order(
     left: &SharedIntegerTerm,
     right: &SharedIntegerTerm,
 ) -> Option<bool> {
-    let (IntegerTerm::Constant(a), IntegerTerm::Constant(b)) = (left.as_ref(), right.as_ref())
-    else {
+    let (Some(a), Some(b)) = (left.as_constant(), right.as_constant()) else {
         return None;
     };
     if left == right {
@@ -435,8 +439,8 @@ fn stored_uint8_literal(
 }
 
 /// Retained native comparisons may read the operands as exact Integers.
-fn stored_uint8_observation(term: &IntegerTerm) -> Option<num_bigint::BigInt> {
-    let IntegerTerm::Machine(value) = term else {
+fn stored_uint8_observation(term: &SharedIntegerTerm) -> Option<num_bigint::BigInt> {
+    let Some(value) = term.root().exact_shared_integer_observation() else {
         return None;
     };
     stored_uint8_literal(value.ty(), value.operand_view()).map(|byte| byte.to_integer())
@@ -459,8 +463,8 @@ fn bitwise_or_has_set_bit(value: MachineOperandView<'_>, width: u32) -> bool {
             .any(|operand| literal_word_bits(operand, width).is_some_and(|bits| bits != 0))
 }
 
-fn observed_bitwise_or_has_set_bit(value: &IntegerTerm) -> bool {
-    let IntegerTerm::Machine(value) = value else {
+fn observed_bitwise_or_has_set_bit(value: &SharedIntegerTerm) -> bool {
+    let Some(value) = value.root().exact_shared_integer_observation() else {
         return false;
     };
     bitwise_or_has_set_bit(value.operand_view(), value.ty().format().bits())
@@ -548,9 +552,9 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
     if let Some((operator, operands)) = written_integer_comparison(condition.operand_view()) {
         let [left, right] = &operands;
         if matches!(operator, Op::Equal | Op::NotEqual)
-            && ((left.as_const().is_some_and(num_traits::Zero::is_zero)
+            && ((left.as_constant().is_some_and(num_traits::Zero::is_zero)
                 && observed_bitwise_or_has_set_bit(right))
-                || (right.as_const().is_some_and(num_traits::Zero::is_zero)
+                || (right.as_constant().is_some_and(num_traits::Zero::is_zero)
                     && observed_bitwise_or_has_set_bit(left)))
         {
             return Some(operator == Op::NotEqual);
@@ -574,8 +578,8 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         let right_byte = stored_uint8_observation(right);
         if (left_byte.is_some() || right_byte.is_some())
             && let (Some(a), Some(b)) = (
-                left_byte.as_ref().or_else(|| left.as_const()),
-                right_byte.as_ref().or_else(|| right.as_const()),
+                left_byte.as_ref().or_else(|| left.as_constant()),
+                right_byte.as_ref().or_else(|| right.as_constant()),
             )
         {
             return Some(operator.accepts_order(a.cmp(b)));
@@ -640,7 +644,8 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
             && relation == CompareRelation::Equal
             && (a.conditional_view().is_some() || b.conditional_view().is_some())
             && let (Some(a), Some(b)) = (a.observe(format), b.observe(format))
-            && let Some(equal) = conditional_int32_equality(&a, &b)
+            && let Some(equal) =
+                conditional_int32_equality(&SharedIntegerTerm::from(a), &SharedIntegerTerm::from(b))
         {
             return Some(equal);
         }
@@ -786,14 +791,14 @@ pub(super) fn known_int32_match_comparison_value(
 /// Evaluate only a chain of selected machine arms. Constructor rewriting
 /// already substitutes the fields, so each guard is checked in its written
 /// form without resolving reads, variable aliases, or calls.
-fn conditional_int32_observation(value: &IntegerTerm) -> Option<IntegerTerm> {
-    let IntegerTerm::Machine(value) = value else {
-        return None;
-    };
+fn conditional_int32_observation(value: &SharedIntegerTerm) -> Option<SharedIntegerTerm> {
+    let value = value.root().exact_shared_integer_observation()?;
     if value.ty() != MachineIntegerType::Int32 {
         return None;
     }
-    selected_int32_arm(value.operand_view())?.observe(MachineIntegerType::Int32)
+    selected_int32_arm(value.operand_view())?
+        .observe(MachineIntegerType::Int32)
+        .map(SharedIntegerTerm::from)
 }
 
 fn selected_int32_arm(mut operand: MachineOperandView<'_>) -> Option<MachineOperandView<'_>> {
@@ -856,7 +861,7 @@ fn int32_conditional_guard(guard: BooleanOperandView<'_>) -> Option<bool> {
 /// of their match arms. Unequal keys carry no disequality evidence.
 fn conditional_matches_alpha_equal(left: &SharedIntegerTerm, right: &SharedIntegerTerm) -> bool {
     let has_match_arm = |term: &SharedIntegerTerm| {
-        let IntegerTerm::Machine(machine) = term.as_ref() else {
+        let Some(machine) = term.root().exact_shared_integer_observation() else {
             return false;
         };
         machine.ty() == MachineIntegerType::Int32
@@ -879,13 +884,18 @@ fn conditional_matches_alpha_equal(left: &SharedIntegerTerm, right: &SharedInteg
         && super::super::fact_keys::integer_terms_alpha_equivalent(left, right) == Some(true)
 }
 
-fn conditional_int32_equality(left: &IntegerTerm, right: &IntegerTerm) -> Option<bool> {
+fn conditional_int32_equality(left: &SharedIntegerTerm, right: &SharedIntegerTerm) -> Option<bool> {
     let a = conditional_int32_observation(left);
     let b = conditional_int32_observation(right);
     if a.is_none() && b.is_none() {
         return None;
     }
-    int32_observations_equal(a.as_ref().unwrap_or(left), b.as_ref().unwrap_or(right))
+    let (a, b) = (a.as_ref().unwrap_or(left), b.as_ref().unwrap_or(right));
+    if a == b {
+        Some(true)
+    } else {
+        Some(a.as_constant()? == b.as_constant()?)
+    }
 }
 
 fn int32_observations_equal(a: &IntegerTerm, b: &IntegerTerm) -> Option<bool> {
@@ -1570,17 +1580,14 @@ pub(super) fn integer_affine_comparison(
     Some(operator.accepts_order(difference.cmp(&zero)))
 }
 
-fn integer_product_identity(term: &IntegerTerm) -> Option<&SharedIntegerTerm> {
+fn integer_product_identity(term: &SharedIntegerTerm) -> Option<SharedIntegerTerm> {
     use num_traits::{One, Zero};
-    let IntegerTerm::Multiply(a, b) = term else {
+    let IntegerNode::Binary(KernelIntegerOperator::Multiply, a, b) = term.node() else {
         return None;
     };
-    if matches!(a.as_ref(), IntegerTerm::Constant(n) if n.is_zero())
-        || matches!(b.as_ref(), IntegerTerm::Constant(n) if n.is_one())
-    {
+    if a.as_constant().is_some_and(Zero::is_zero) || b.as_constant().is_some_and(One::is_one) {
         Some(a)
-    } else if matches!(b.as_ref(), IntegerTerm::Constant(n) if n.is_zero())
-        || matches!(a.as_ref(), IntegerTerm::Constant(n) if n.is_one())
+    } else if b.as_constant().is_some_and(Zero::is_zero) || a.as_constant().is_some_and(One::is_one)
     {
         Some(b)
     } else {
@@ -1595,26 +1602,30 @@ pub(super) fn integer_distribution_step([left, right]: [&SharedIntegerTerm; 2]) 
         IntegerTerm::Multiply(a.clone(), b.clone()).into()
     }
     fn direction(a: &SharedIntegerTerm, b: &SharedIntegerTerm) -> bool {
-        let IntegerTerm::Multiply(x, y) = a.as_ref() else {
+        let IntegerNode::Binary(KernelIntegerOperator::Multiply, x, y) = a.node() else {
             return false;
         };
-        for (sum, factor, left) in [(x, y, true), (y, x, false)] {
-            let (p, q, subtract) = match sum.as_ref() {
-                IntegerTerm::Add(p, q) => (p, q, false),
-                IntegerTerm::Subtract(p, q) => (p, q, true),
-                _ => continue,
+        let IntegerNode::Binary(
+            written @ (KernelIntegerOperator::Add | KernelIntegerOperator::Subtract),
+            bu,
+            bv,
+        ) = b.node()
+        else {
+            return false;
+        };
+        for (sum, factor, left) in [(&x, &y, true), (&y, &x, false)] {
+            let IntegerNode::Binary(operator, p, q) = sum.node() else {
+                continue;
             };
+            if operator != written {
+                continue;
+            }
             let (u, v) = if left {
-                (product(p, factor), product(q, factor))
+                (product(&p, factor), product(&q, factor))
             } else {
-                (product(factor, p), product(factor, q))
+                (product(factor, &p), product(factor, &q))
             };
-            let expected = if subtract {
-                IntegerTerm::Subtract(u, v)
-            } else {
-                IntegerTerm::Add(u, v)
-            };
-            if &expected == b.as_ref() {
+            if u == bu && v == bv {
                 return true;
             }
         }
@@ -1650,14 +1661,18 @@ pub(super) fn integer_linear_comparison(
             order.push(term);
         } else if seen.insert(term.id()) {
             pending.push((term.clone(), true));
-            match term.as_ref() {
-                IntegerTerm::Add(a, b)
-                | IntegerTerm::Subtract(a, b)
-                | IntegerTerm::Multiply(a, b) => {
-                    pending.push((b.clone(), false));
-                    pending.push((a.clone(), false));
+            match term.node() {
+                IntegerNode::Binary(
+                    KernelIntegerOperator::Add
+                    | KernelIntegerOperator::Subtract
+                    | KernelIntegerOperator::Multiply,
+                    a,
+                    b,
+                ) => {
+                    pending.push((b, false));
+                    pending.push((a, false));
                 }
-                IntegerTerm::Negate(a) => pending.push((a.clone(), false)),
+                IntegerNode::Negate(a) => pending.push((a, false)),
                 _ => {}
             }
         }
@@ -1665,29 +1680,33 @@ pub(super) fn integer_linear_comparison(
     // Evaluate constant coefficient DAGs once, independently of facts.
     let mut constants: HashMap<u64, BigInt> = HashMap::new();
     for term in &order {
-        let value = match term.as_ref() {
-            IntegerTerm::Constant(value) => Some(value.clone()),
-            IntegerTerm::Add(a, b) | IntegerTerm::Subtract(a, b) | IntegerTerm::Multiply(a, b) => {
-                match (constants.get(&a.id()), constants.get(&b.id())) {
-                    (Some(a), Some(b)) => {
-                        let bits = if matches!(term.as_ref(), IntegerTerm::Multiply(..)) {
-                            (a.bits() as usize + 1).saturating_mul(b.bits() as usize + 1)
-                        } else {
-                            a.bits().max(b.bits()) as usize + 1
-                        };
-                        if crate::instrumentation::deadline_exceeded_with_work(bits) {
-                            return None;
-                        }
-                        Some(match term.as_ref() {
-                            IntegerTerm::Add(..) => a + b,
-                            IntegerTerm::Subtract(..) => a - b,
-                            _ => a * b,
-                        })
+        let value = match term.node() {
+            IntegerNode::Constant(value) => Some(value.clone()),
+            IntegerNode::Binary(
+                op @ (KernelIntegerOperator::Add
+                | KernelIntegerOperator::Subtract
+                | KernelIntegerOperator::Multiply),
+                a,
+                b,
+            ) => match (constants.get(&a.id()), constants.get(&b.id())) {
+                (Some(a), Some(b)) => {
+                    let bits = if op == KernelIntegerOperator::Multiply {
+                        (a.bits() as usize + 1).saturating_mul(b.bits() as usize + 1)
+                    } else {
+                        a.bits().max(b.bits()) as usize + 1
+                    };
+                    if crate::instrumentation::deadline_exceeded_with_work(bits) {
+                        return None;
                     }
-                    _ => None,
+                    Some(match op {
+                        KernelIntegerOperator::Add => a + b,
+                        KernelIntegerOperator::Subtract => a - b,
+                        _ => a * b,
+                    })
                 }
-            }
-            IntegerTerm::Negate(a) => constants.get(&a.id()).map(|value| -value),
+                _ => None,
+            },
+            IntegerNode::Negate(a) => constants.get(&a.id()).map(|value| -value),
             _ => None,
         };
         if let Some(value) = value {
@@ -1718,21 +1737,21 @@ pub(super) fn integer_linear_comparison(
             constant += value * weight;
             continue;
         }
-        match term.as_ref() {
-            IntegerTerm::Add(a, b) => {
+        match term.node() {
+            IntegerNode::Binary(KernelIntegerOperator::Add, a, b) => {
                 *weights.entry(a.id()).or_default() += &weight;
                 *weights.entry(b.id()).or_default() += weight;
             }
-            IntegerTerm::Subtract(a, b) => {
+            IntegerNode::Binary(KernelIntegerOperator::Subtract, a, b) => {
                 *weights.entry(a.id()).or_default() += &weight;
                 *weights.entry(b.id()).or_default() -= weight;
             }
-            IntegerTerm::Negate(a) => *weights.entry(a.id()).or_default() -= weight,
-            IntegerTerm::Multiply(a, b) => {
+            IntegerNode::Negate(a) => *weights.entry(a.id()).or_default() -= weight,
+            IntegerNode::Binary(KernelIntegerOperator::Multiply, a, b) => {
                 let scale = constants
                     .get(&a.id())
-                    .map(|value| (value, b))
-                    .or_else(|| constants.get(&b.id()).map(|value| (value, a)));
+                    .map(|value| (value, &b))
+                    .or_else(|| constants.get(&b.id()).map(|value| (value, &a)));
                 if let Some((scale, value)) = scale {
                     if crate::instrumentation::deadline_exceeded_with_work(
                         (scale.bits() as usize + 1).saturating_mul(weight.bits() as usize + 1),
@@ -1772,7 +1791,7 @@ fn integer_monomial(
     use num_traits::{One, ToPrimitive};
     let mut seen = std::collections::HashSet::new();
     let mut order = Vec::new();
-    let mut pending = vec![(root, false)];
+    let mut pending = vec![(root.clone(), false)];
     while let Some((term, expanded)) = pending.pop() {
         if crate::instrumentation::deadline_exceeded_with_work(1) {
             return None;
@@ -1784,14 +1803,14 @@ fn integer_monomial(
         if !seen.insert(term.id()) {
             continue;
         }
-        pending.push((term, true));
+        pending.push((term.clone(), true));
         if !constants.contains_key(&term.id()) {
-            match term.as_ref() {
-                IntegerTerm::Multiply(a, b) => {
+            match term.node() {
+                IntegerNode::Binary(KernelIntegerOperator::Multiply, a, b) => {
                     pending.push((b, false));
                     pending.push((a, false));
                 }
-                IntegerTerm::Negate(a) => pending.push((a, false)),
+                IntegerNode::Negate(a) => pending.push((a, false)),
                 _ => {}
             }
         }
@@ -1818,12 +1837,12 @@ fn integer_monomial(
             coefficient *= value.pow(exponent);
             continue;
         }
-        match term.as_ref() {
-            IntegerTerm::Multiply(a, b) => {
+        match term.node() {
+            IntegerNode::Binary(KernelIntegerOperator::Multiply, a, b) => {
                 *multiplicity.entry(a.id()).or_default() += &count;
                 *multiplicity.entry(b.id()).or_default() += count;
             }
-            IntegerTerm::Negate(a) => {
+            IntegerNode::Negate(a) => {
                 if count.bit(0) {
                     coefficient = -coefficient;
                 }
@@ -1843,30 +1862,40 @@ pub(super) fn integer_operation_bound_comparison(
     operator: IntegerComparisonOperator,
     operands: [&SharedIntegerTerm; 2],
 ) -> Option<bool> {
-    fn scaled(term: &SharedIntegerTerm) -> Option<&SharedMachineIntegerTerm> {
-        match term.as_ref() {
-            IntegerTerm::Machine(value) => Some(value),
-            IntegerTerm::Multiply(a, b) => match (a.as_ref(), b.as_ref()) {
-                (IntegerTerm::Constant(_), IntegerTerm::Machine(value))
-                | (IntegerTerm::Machine(value), IntegerTerm::Constant(_)) => Some(value),
-                _ => None,
-            },
+    fn scaled(term: &SharedIntegerTerm) -> Option<SharedMachineIntegerTerm> {
+        match term.node() {
+            IntegerNode::Machine(value) => Some(value),
+            IntegerNode::Binary(KernelIntegerOperator::Multiply, a, b) => {
+                match (a.node(), b.node()) {
+                    (IntegerNode::Constant(_), IntegerNode::Machine(value))
+                    | (IntegerNode::Machine(value), IntegerNode::Constant(_)) => Some(value),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
-    fn observation(term: &SharedIntegerTerm) -> Option<&SharedMachineIntegerTerm> {
-        scaled(term).or_else(|| match term.as_ref() {
-            IntegerTerm::Add(a, b) if a.as_const().is_some() => scaled(b),
-            IntegerTerm::Add(a, b) if b.as_const().is_some() => scaled(a),
-            IntegerTerm::Subtract(a, b) if b.as_const().is_some() => scaled(a),
+    fn observation(term: &SharedIntegerTerm) -> Option<SharedMachineIntegerTerm> {
+        scaled(term).or_else(|| match term.node() {
+            IntegerNode::Binary(KernelIntegerOperator::Add, a, b) if a.as_constant().is_some() => {
+                scaled(&b)
+            }
+            IntegerNode::Binary(KernelIntegerOperator::Add, a, b) if b.as_constant().is_some() => {
+                scaled(&a)
+            }
+            IntegerNode::Binary(KernelIntegerOperator::Subtract, a, b)
+                if b.as_constant().is_some() =>
+            {
+                scaled(&a)
+            }
             _ => None,
         })
     }
     use IntegerComparisonOperator as Op;
     let (left, right) = match (operator, operands) {
         (Op::LessThan, [value, bound]) | (Op::GreaterThan, [bound, value]) => {
-            if let (IntegerTerm::Machine(value), IntegerTerm::Constant(bound)) =
-                (value.as_ref(), bound.as_ref())
+            if let (IntegerNode::Machine(value), IntegerNode::Constant(bound)) =
+                (value.node(), bound.node())
                 && positive_literal_remainder_divisor(value.ty(), value.operand_view()).as_ref()
                     == Some(bound)
             {
@@ -1879,28 +1908,32 @@ pub(super) fn integer_operation_bound_comparison(
     };
     // A rewrite may leave the old count's zero addend in a retained sum.
     // Its observation has the same type range as the written machine value.
-    fn unshifted_observation(term: &SharedIntegerTerm) -> Option<&SharedMachineIntegerTerm> {
-        let term = match term.as_ref() {
-            IntegerTerm::Add(a, b) if a.as_const().is_some_and(num_traits::Zero::is_zero) => b,
-            IntegerTerm::Add(a, b) | IntegerTerm::Subtract(a, b)
-                if b.as_const().is_some_and(num_traits::Zero::is_zero) =>
+    fn unshifted_observation(term: &SharedIntegerTerm) -> Option<SharedMachineIntegerTerm> {
+        let term = match term.node() {
+            IntegerNode::Binary(KernelIntegerOperator::Add, a, b)
+                if a.as_constant().is_some_and(num_traits::Zero::is_zero) =>
             {
-                a
+                b
             }
-            _ => term,
+            IntegerNode::Binary(
+                KernelIntegerOperator::Add | KernelIntegerOperator::Subtract,
+                a,
+                b,
+            ) if b.as_constant().is_some_and(num_traits::Zero::is_zero) => a,
+            _ => term.clone(),
         };
-        let IntegerTerm::Machine(value) = term.as_ref() else {
+        let IntegerNode::Machine(value) = term.node() else {
             return None;
         };
         Some(value)
     }
-    if let (Some(endpoint), Some(value)) = (left.as_const(), unshifted_observation(right))
-        && endpoint == &crate::kernel::machine_integer::range::observation_range(value).0
+    if let (Some(endpoint), Some(value)) = (left.as_constant(), unshifted_observation(right))
+        && endpoint == &crate::kernel::machine_integer::range::observation_range(&value).0
     {
         return Some(true);
     }
-    if let (Some(value), Some(endpoint)) = (unshifted_observation(left), right.as_const())
-        && endpoint == &crate::kernel::machine_integer::range::observation_range(value).1
+    if let (Some(value), Some(endpoint)) = (unshifted_observation(left), right.as_constant())
+        && endpoint == &crate::kernel::machine_integer::range::observation_range(&value).1
     {
         return Some(true);
     }
@@ -1911,7 +1944,8 @@ pub(super) fn integer_operation_bound_comparison(
     {
         for upper in [false, true] {
             crate::instrumentation::record_deterministic_work(1);
-            let Some(bound) = crate::kernel::machine_integer::bounds::operation_bound(value, upper)
+            let Some(bound) =
+                crate::kernel::machine_integer::bounds::operation_bound(&value, upper)
             else {
                 continue;
             };
@@ -1993,28 +2027,32 @@ fn integer_affine_difference(
             continue;
         }
         stack.push((term.clone(), true));
-        match term.as_ref() {
-            IntegerTerm::Add(left, right) | IntegerTerm::Subtract(left, right) => {
-                stack.push((right.clone(), false));
-                stack.push((left.clone(), false));
+        match term.node() {
+            IntegerNode::Binary(
+                KernelIntegerOperator::Add | KernelIntegerOperator::Subtract,
+                left,
+                right,
+            ) => {
+                stack.push((right, false));
+                stack.push((left, false));
             }
-            IntegerTerm::Negate(value) => stack.push((value.clone(), false)),
-            IntegerTerm::Machine(value) => {
-                if let Some(result) = KernelFold::reduce_bounded_int32_in(value, &mut fold_reads)
+            IntegerNode::Negate(value) => stack.push((value, false)),
+            IntegerNode::Machine(value) => {
+                if let Some(result) = KernelFold::reduce_bounded_int32_in(&value, &mut fold_reads)
                     && let Some(value) = observe_machine_fold_result(value.ty(), &result)
                 {
                     stack.push((value.clone(), false));
                     reduced_operands.insert(term.id(), value);
                 }
             }
-            IntegerTerm::If { .. } => {
+            IntegerNode::If { .. } => {
                 if let Some(arm) = selected_closed_integer_arm(term.root()) {
                     let arm = SharedIntegerTerm::from_root(arm.clone());
                     stack.push((arm.clone(), false));
                     reduced_operands.insert(term.id(), arm);
                 }
             }
-            IntegerTerm::AlgebraicMatch { .. } => {
+            IntegerNode::Match(_) => {
                 if let Some(value) =
                     crate::kernel::proof::term_rewrite::TermRewrite::reduce_known_integer_match(
                         &term,
@@ -2024,9 +2062,9 @@ fn integer_affine_difference(
                     reduced_operands.insert(term.id(), value);
                 }
             }
-            other => {
-                if let Some(value) = integer_product_identity(other) {
-                    stack.push((value.clone(), false));
+            _ => {
+                if let Some(value) = integer_product_identity(&term) {
+                    stack.push((value, false));
                 }
             }
         }
@@ -2049,30 +2087,31 @@ fn integer_affine_difference(
             *coefficients.entry(value.id()).or_default() += coefficient;
             continue;
         }
-        if let IntegerTerm::Machine(value) = term.as_ref()
+        let node = term.node();
+        if let IntegerNode::Machine(value) = &node
             && let Some(value) = value.literal_conversion_value()
         {
             constant += value.to_integer() * coefficient;
             continue;
         }
-        match term.as_ref() {
-            IntegerTerm::Add(left, right) => {
+        if let Some(value) = integer_product_identity(term) {
+            *coefficients.entry(value.id()).or_default() += coefficient;
+            continue;
+        }
+        match node {
+            IntegerNode::Binary(KernelIntegerOperator::Add, left, right) => {
                 *coefficients.entry(left.id()).or_default() += &coefficient;
                 *coefficients.entry(right.id()).or_default() += &coefficient;
             }
-            IntegerTerm::Subtract(left, right) => {
+            IntegerNode::Binary(KernelIntegerOperator::Subtract, left, right) => {
                 *coefficients.entry(left.id()).or_default() += &coefficient;
                 *coefficients.entry(right.id()).or_default() -= &coefficient;
             }
-            IntegerTerm::Negate(value) => {
+            IntegerNode::Negate(value) => {
                 *coefficients.entry(value.id()).or_default() -= &coefficient;
             }
-            IntegerTerm::Constant(value) => constant += value * coefficient,
-            other if integer_product_identity(other).is_some() => {
-                let value = integer_product_identity(other).unwrap();
-                *coefficients.entry(value.id()).or_default() += coefficient;
-            }
-            IntegerTerm::RangeFold { .. } => {
+            IntegerNode::Constant(value) => constant += value * coefficient,
+            IntegerNode::Fold(_) => {
                 // The interner reuses an id only while a record is alive, so
                 // hold each record until the difference is complete.
                 let leaf =

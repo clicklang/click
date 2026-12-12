@@ -931,7 +931,7 @@ fn constant_comparison_subject(
     }
     let (_, [left, right]) =
         crate::kernel::machine_integer::comparison::written_integer_comparison(condition)?;
-    match (left.as_const().is_some(), right.as_const().is_some()) {
+    match (left.as_constant().is_some(), right.as_constant().is_some()) {
         (false, true) => Some(ConstantComparisonSubject::Integer(left.id())),
         (true, false) => Some(ConstantComparisonSubject::Integer(right.id())),
         _ => None,

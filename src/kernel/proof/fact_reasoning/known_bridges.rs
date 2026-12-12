@@ -857,10 +857,13 @@ pub(crate) fn known_bridge_leaf(
             })
         }
         goal if let Some((Op::Equal, [a, b], true)) = goal.written_integer_comparison() => {
-            identity(&a, &b, available)
-                || identity(&b, &a, available)
-                || signed_quotient_observation(&a, &b, available)
-                || signed_quotient_observation(&b, &a, available)
+            // TODO((B) SharedIntegerTerm Deref removal): read these operands
+            // from their roots once the integer node view lands.
+            let (a_native, b_native) = (a.as_ref(), b.as_ref());
+            identity(a_native, b_native, available)
+                || identity(b_native, a_native, available)
+                || signed_quotient_observation(a_native, b_native, available)
+                || signed_quotient_observation(b_native, a_native, available)
                 || super::super::arithmetic_special::signed_max_shift_identity_count_bound(&a, &b)
                     .is_some_and(|bound| holds(&bound, available))
         }
@@ -873,12 +876,14 @@ pub(crate) fn known_bridge_leaf(
             } else {
                 (right, left)
             };
-            mask_bound(a, b, available)
-                || ((matches!(a.as_ref(), IntegerTerm::Multiply(..)) && b.as_const().is_some()
-                    || matches!(b.as_ref(), IntegerTerm::Multiply(..)) && a.as_const().is_some())
+            // TODO((B) SharedIntegerTerm Deref removal): read these operands
+            // from their roots once the integer node view lands.
+            mask_bound(a.as_ref(), b.as_ref(), available)
+                || ((matches!(a.as_ref(), IntegerTerm::Multiply(..)) && b.as_constant().is_some()
+                    || matches!(b.as_ref(), IntegerTerm::Multiply(..)) && a.as_constant().is_some())
                     && signed_product_bound(goal, available))
-                || unsigned_remainder_bound(a, b, available)
-                || signed_division_sign(a, b, available)
+                || unsigned_remainder_bound(a.as_ref(), b.as_ref(), available)
+                || signed_division_sign(a.as_ref(), b.as_ref(), available)
                 || crate::kernel::machine_integer::comparison::structural_comparison_from_integer_operands(
                     op, operands.each_ref(), true
                 ).and_then(|view| view.nonnegative_division_bound_guards()).is_some_and(|guards|

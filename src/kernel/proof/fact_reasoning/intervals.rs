@@ -27,7 +27,7 @@ fn bounds(
     value: &SharedIntegerTerm,
     selected: &HashMap<SharedIntegerTerm, Bounds>,
 ) -> Option<Bounds> {
-    if let Some(n) = value.as_const().and_then(ToPrimitive::to_i128) {
+    if let Some(n) = value.as_constant().and_then(ToPrimitive::to_i128) {
         return Some((n, n));
     }
     if let Some(range) = selected.get(value) {
@@ -235,20 +235,20 @@ pub(super) fn reduces_one_operation(goal: &Proposition, premises: &[Proposition]
             let Some((a, b, strict)) = parts(&reading) else {
                 continue;
             };
-            let (term, bound, lower) = if let Some(n) = a.as_const().and_then(ToPrimitive::to_i128)
-            {
-                let Some(bound) = n.checked_add(i128::from(strict)) else {
+            let (term, bound, lower) =
+                if let Some(n) = a.as_constant().and_then(ToPrimitive::to_i128) {
+                    let Some(bound) = n.checked_add(i128::from(strict)) else {
+                        continue;
+                    };
+                    (b, bound, true)
+                } else if let Some(n) = b.as_constant().and_then(ToPrimitive::to_i128) {
+                    let Some(bound) = n.checked_sub(i128::from(strict)) else {
+                        continue;
+                    };
+                    (a, bound, false)
+                } else {
                     continue;
                 };
-                (b, bound, true)
-            } else if let Some(n) = b.as_const().and_then(ToPrimitive::to_i128) {
-                let Some(bound) = n.checked_sub(i128::from(strict)) else {
-                    continue;
-                };
-                (a, bound, false)
-            } else {
-                continue;
-            };
             let Some(intrinsic) = bounds(&term, &HashMap::new()) else {
                 continue;
             };
