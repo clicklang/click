@@ -2236,7 +2236,6 @@ impl<'a> Proof<'a> {
             Some(&states.entry_state),
             self.facts().assumptions(),
         )
-        .map(crate::kernel::SharedIntegerTerm::from)
         .map_err(|refusal| {
             let message =
                 crate::surface::proof_diagnostics::render::describe_spec_capture_refusal(&refusal);
@@ -2453,7 +2452,6 @@ impl<'a> Proof<'a> {
             view.fixed_state,
             view.spec_definitions,
         )
-        .map(crate::kernel::SharedIntegerTerm::from)
         .map_err(|message| {
             self.step_error(format!(
                 "could not capture `instantiate` argument: {message}"

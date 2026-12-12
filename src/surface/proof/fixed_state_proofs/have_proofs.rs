@@ -748,7 +748,7 @@ pub(in crate::surface::proof) fn capture_fixed_state_integer_expression(
     contract_environment: ContractEnvironment<'_>,
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
-) -> Result<crate::kernel::IntegerTerm, String> {
+) -> Result<crate::kernel::SharedIntegerTerm, String> {
     capture_fixed_state_integer_expression_with_guards(
         expression,
         integer_values,
@@ -769,7 +769,7 @@ pub(in crate::surface::proof) fn capture_fixed_state_integer_expression_with_gua
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
     algebraic_values: PersistentBinderMap<SpecAlgebraicExpression>,
-) -> Result<(crate::kernel::IntegerTerm, Vec<Proposition>), String> {
+) -> Result<(crate::kernel::SharedIntegerTerm, Vec<Proposition>), String> {
     let states = FixedStateLowering::for_expression(
         expression,
         contract_environment,
@@ -1003,9 +1003,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
             )
             .map(|value| {
                 (
-                    crate::kernel::StoredResourceField::Input(
-                        crate::kernel::AlgebraicValue::Integer(value),
-                    ),
+                    crate::kernel::StoredResourceField::integer_input(&value),
                     Vec::new(),
                 )
             })
