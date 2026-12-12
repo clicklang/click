@@ -168,16 +168,17 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         KernelTermExport::condition_machine_operand(&self.root).ok()
     }
 
-    pub(in crate::kernel) fn written_read(&self) -> Option<&WrittenMachineRead> {
+    /// The owned read this word is, in its written slot or as its typed
+    /// descriptor.
+    pub(in crate::kernel) fn written_read(
+        &self,
+    ) -> Option<std::borrow::Cow<'_, WrittenMachineRead>> {
         match self.root.node() {
             KernelTermNode::ImportedScalar(input) => {
                 let (format, read) = input.exact_machine_read()?;
-                (format == Self::FORMAT).then_some(read)
+                (format == Self::FORMAT).then_some(std::borrow::Cow::Borrowed(read))
             }
-            node => match node.written_word_slot()? {
-                WrittenWordSlot::Read(read, _) => Some(read),
-                _ => None,
-            },
+            _ => self.root.owned_integer_read(),
         }
     }
 
@@ -189,7 +190,7 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
 
     pub(in crate::kernel) fn into_stored(self) -> StoredMachineTerm {
         if let Some(read) = self.written_read() {
-            return StoredMachineTerm::from_written_read(Self::FORMAT, read.clone());
+            return StoredMachineTerm::from_written_read(Self::FORMAT, read.into_owned());
         }
         StoredMachineTerm::from_root(self.root).expect("retained machine producer")
     }

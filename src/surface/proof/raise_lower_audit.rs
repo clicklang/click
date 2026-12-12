@@ -1639,11 +1639,19 @@ pass
         );
     }
 
-    /// Definedness is an obligation: a raised sum whose no-overflow bounds are
-    /// not premises at the step still lowers to the fact it raised, and the
-    /// record lists the bounds it owes.
+    /// Definedness is an obligation the premises discharge: the raised sum of
+    /// two 32-bit field reads lowers over the same owned reads the callee's
+    /// `ensures` name, so those premises establish its no-overflow bounds and
+    /// the record owes nothing. (Before 32-bit reads were descriptors the sum
+    /// lowered over the caller's copy, and owed its bounds.)
+    ///
+    /// NOTE: this was the only end-to-end exemplar of a non-empty owes
+    /// column. No small verifying fixture tried (chained, equal, ranged,
+    /// branch-scoped and narrow-typed bounds; struct copies) owes now; an
+    /// exemplar is on the cleanup list. `owing_definedness` itself keeps its
+    /// unit coverage in the conversion-conditions scaling test.
     #[test]
-    fn a_raised_form_owes_its_definedness_conditions() {
+    fn a_raised_form_owes_no_definedness_its_premises_establish() {
         let name = "aggregate_return_initialized_verifies.md";
         let fixture = crate::cli::parse_mdtest(
             std::path::Path::new(name),
@@ -1669,7 +1677,7 @@ pass
         assert!(!sums.is_empty(), "{lines:#?}");
         assert!(
             sums.iter()
-                .all(|fields| fields[0] == "same" && !fields[12].is_empty()),
+                .all(|fields| fields[0] == "same" && fields[12].is_empty()),
             "{sums:#?}"
         );
     }

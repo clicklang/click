@@ -15742,11 +15742,16 @@ mod shared_load_atom_comparison_tests {
         assert!(!resources_equal_ignoring_memories(&first, &other_kind));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         for root in [&first_root, &later_root] {
-            let Some(crate::kernel::IntegerReadForm::Slot(_, cache)) = root.integer_read_form()
-            else {
-                panic!("expected the original held read");
-            };
-            assert!(cache.get().is_none());
+            // An owned 32-bit read is its typed descriptor.
+            assert!(matches!(
+                root.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+            ));
+            assert!(
+                root.owned_integer_read().is_some(),
+                "expected the original held read"
+            );
+            assert!(!root.has_cached_machine_leaf());
         }
     }
 

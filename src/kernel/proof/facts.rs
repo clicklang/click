@@ -3893,14 +3893,17 @@ mod integer_equality_fact_index_tests {
         assert!(!raw.has_cached_machine_leaf());
 
         let held = KernelTerm::from_owned_machine_read(format, read);
-        let Some(crate::kernel::IntegerReadForm::Slot(_, legacy)) = held.integer_read_form() else {
-            panic!("held read");
-        };
+        // An owned 32-bit read is its typed descriptor.
+        assert!(matches!(
+            held.integer_read_form(),
+            Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+        ));
+        assert!(held.owned_integer_read().is_some(), "held read");
         assert_eq!(
             guarded_implication_operand_atom(MachineOperandView::Shared(&held)),
             expected
         );
-        assert!(legacy.get().is_none());
+        assert!(!held.has_cached_machine_leaf());
     }
 
     #[test]
