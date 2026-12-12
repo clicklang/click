@@ -2442,7 +2442,7 @@ const STORED_GUARD_PROOF: &str = r#"int adler_stored_guard(int remaining, uint64
   maintain by {
    have 0 < remaining;
    apply(adler_outer_nonempty_remaining(remaining));
-   mark head;
+   let head = loop(0).head;
    apply(adler_outer_remaining_step(at(head, remaining), at(head, remaining)));
    apply(adler_outer_remaining_step_divisible(at(head, remaining)));
    step();

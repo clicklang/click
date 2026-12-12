@@ -38,7 +38,7 @@ fn write(state: &mut Lanes, index: usize, value: u32) {
         close();
     }
     step_until(statement(0).region(5).entry);
-    mark before_write;
+    let before_write = statement(0).region(5).entry;
     have state.values[0] == old(state.values[0]) by close();
     have state.values[2] == old(state.values[2]) by close();
     have state.values[3] == old(state.values[3]) by close();

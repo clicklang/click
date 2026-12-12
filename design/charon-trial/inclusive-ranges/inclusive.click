@@ -12,7 +12,7 @@ fn count_through(n: u32) -> u32 {
         invariant iter.is_empty() == false implies iter.end() == n;
         invariant to_integer(total) == (if iter.is_empty() { to_integer(n) + 1 } else { to_integer(iter.start()) });
         maintain by {
-            mark iteration;
+            let iteration = loop(0).head;
             have iter.is_empty() == false;
             have iter.end() == n;
             have total == iter.start();
@@ -66,7 +66,7 @@ fn every_byte() -> u32 {
         invariant iter.is_empty() == false implies total == (iter.start() as u32);
         invariant iter.is_empty() implies total == 256u32;
         maintain by {
-            mark iteration;
+            let iteration = loop(0).head;
             have iter.is_empty() == false;
             have total == (iter.start() as u32);
             if at(iteration, iter.start()) < 255u8 {

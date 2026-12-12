@@ -4,6 +4,9 @@ fn tail(bytes: &[u8], size: usize) -> usize {
     requires size != 0u64;
     ensures result == bytes.len() % size;
 } by {
+    have bytes.len() % size <= bytes.len();
+    apply(integer::uint64_subtract_to_integer(bytes.len(), bytes.len() % size));
+    have to_integer(bytes.len() - bytes.len() % size) <= to_integer(bytes.len());
     step_until(function.exit);
     close();
 }
@@ -35,7 +38,7 @@ fn walk(bytes: &[u8]) -> usize {
                 have to_integer(bytes.len() - bytes.len() % 4u64 - iter.v.len()) < to_integer(bytes.len());
                 have to_integer(bytes.len() - bytes.len() % 4u64 - iter.v.len()) + 4 <= 18446744073709551615;
                 have (bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len())) + 4u64 == bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64 - iter.v.len()) + 4u64);
-                mark head;
+                let head = loop(0).head;
                 step_until(loop(0).back_edge);
                 have iter.v.len() == at(head, iter.v.len()) - 4u64;
                 apply(integer::uint64_subtract_to_integer(at(head, iter.v.len()), 4u64));
