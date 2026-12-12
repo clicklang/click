@@ -19,8 +19,8 @@ fn signed_containment_order_graph_queries_scale_without_fact_index() {
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 1..=size {
                 assert!(exact_less_equal_for_memory_resolution(
-                    &endpoint(0),
-                    &endpoint(index),
+                    (&endpoint(0)).into(),
+                    (&endpoint(index)).into(),
                     &context,
                 ));
             }
@@ -57,13 +57,13 @@ fn recorded_order_fact_graph_matches_scale_without_fact_index() {
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 1..=size {
                 assert!(exact_less_equal_for_memory_resolution(
-                    &endpoint(index),
-                    &upper,
+                    (&endpoint(index)).into(),
+                    (&upper).into(),
                     &context,
                 ));
                 assert!(exact_less_equal_for_memory_resolution(
-                    &lower,
-                    &endpoint(index),
+                    (&lower).into(),
+                    (&endpoint(index)).into(),
                     &context,
                 ));
             }
@@ -102,7 +102,7 @@ fn retained_memory_bound_candidates_do_not_export_shared_endpoints() {
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let candidates: Vec<_> =
-                recorded_less_equal_candidates(&lower, &upper, &context).collect();
+                recorded_less_equal_candidates(V::Old(&lower), V::Old(&upper), &context).collect();
             assert!(!candidates.is_empty());
             assert!(candidates.iter().any(|(l, _, _)| {
                 crate::kernel::reasoning::int32_operand_values_equal_for_memory_resolution(
@@ -112,9 +112,13 @@ fn retained_memory_bound_candidates_do_not_export_shared_endpoints() {
                 )
             }));
             assert!(
-                recorded_less_equal_candidates(&lower, &variable(9_331_003), &context)
-                    .next()
-                    .is_none()
+                recorded_less_equal_candidates(
+                    V::Old(&lower),
+                    V::Old(&variable(9_331_003)),
+                    &context
+                )
+                .next()
+                .is_none()
             );
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -131,15 +135,30 @@ fn retained_memory_bound_sources_keep_written_direction_and_branch_isolation() {
     let source = StoredConditionTerm::signed_less_than(lower.clone(), upper.clone());
     let parent = PureFactContext::new().assume_condition_field(reversed, true);
     assert!(
-        recorded_less_equal_candidates(&lower, &upper, &parent)
-            .next()
-            .is_none()
+        recorded_less_equal_candidates(
+            MachineOperandView::Old(&lower),
+            MachineOperandView::Old(&upper),
+            &parent
+        )
+        .next()
+        .is_none()
     );
     let branch = parent.clone().assume_condition_field(source.clone(), true);
-    assert!(recorded_less_equal_candidates(&lower, &upper, &branch).any(|(_, _, strict)| strict));
     assert!(
-        recorded_less_equal_candidates(&lower, &upper, &parent)
-            .next()
-            .is_none()
+        recorded_less_equal_candidates(
+            MachineOperandView::Old(&lower),
+            MachineOperandView::Old(&upper),
+            &branch
+        )
+        .any(|(_, _, strict)| strict)
+    );
+    assert!(
+        recorded_less_equal_candidates(
+            MachineOperandView::Old(&lower),
+            MachineOperandView::Old(&upper),
+            &parent
+        )
+        .next()
+        .is_none()
     );
 }

@@ -250,6 +250,7 @@ pub(crate) use contracts::{
 };
 pub(in crate::kernel) use contracts::{
     memory_range_byte_count_span_views, memory_range_element_count_guard_views,
+    memory_range_element_count_view,
 };
 mod integer;
 pub(crate) use integer::{ApplicationArgumentView, clear_machine_observation_memo};
