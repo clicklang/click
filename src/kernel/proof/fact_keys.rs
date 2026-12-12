@@ -3515,6 +3515,17 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
         ));
     }
     if let Some((format, relation, operands)) = operand.comparison() {
+        // A word comparison needs no widening: its directed operands, swapped
+        // back for a greater-than relation, are its operands as written.
+        if format.format().bits() >= 32 {
+            return alpha_comparison_key::<ALLOW_LOADS>(
+                format,
+                alpha_machine_relation(relation),
+                operands,
+                bindings,
+                next_binder,
+            );
+        }
         let written = operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
         let view = machine_comparison_view(
             format,
@@ -6033,6 +6044,76 @@ mod machine_quantifier_identity_tests {
                         "opposite polarity"
                     );
                 }
+            }
+        }
+    }
+
+    /// A word comparison over arithmetic keys its operands as views: it is
+    /// alpha-equal to its Integer reading and to itself under a renamed
+    /// binder, and differs from the comparison of a different sum.
+    #[test]
+    fn quantified_word_comparisons_over_arithmetic_share_identity() {
+        let _session = crate::kernel::VerificationSession::enter();
+        use IntegerComparisonOperator as Op;
+        for (format, one) in [
+            (MachineIntegerType::Int32, OldMachineTerm::constant(1)),
+            (
+                MachineIntegerType::UInt32,
+                OldMachineTerm::uint32_constant(1),
+            ),
+        ] {
+            let sum = |variable, addend: &OldMachineTerm| {
+                OldMachineTerm::written_binary(
+                    format,
+                    crate::kernel::MachineBinaryOp::Add,
+                    OldMachineTerm::var(Variable(variable)),
+                    addend.clone(),
+                )
+            };
+            for (relation, operator) in [
+                (CompareRelation::Equal, Op::Equal),
+                (CompareRelation::LessThan, Op::LessThan),
+                (CompareRelation::GreaterEqual, Op::GreaterEqual),
+            ] {
+                let native = |variable, addend: &OldMachineTerm| {
+                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                        format,
+                        relation,
+                        [&sum(variable, addend), &OldMachineTerm::var(Variable(984))],
+                    )
+                };
+                let integer = operator.written(
+                    IntegerTerm::from_machine(format, sum(981, &one))
+                        .unwrap()
+                        .into(),
+                    IntegerTerm::from_machine(format, OldMachineTerm::var(Variable(984)))
+                        .unwrap()
+                        .into(),
+                );
+                let quantified = |variable, condition| {
+                    crate::kernel::quantifiers::test_forall(
+                        crate::kernel::BinderName::written("i"),
+                        Variable(variable),
+                        Sort::ProgramInteger(format),
+                        Proposition::condition_is(condition, true),
+                    )
+                };
+                let fact = quantified(981, native(981, &one));
+                assert!(
+                    propositions_are_alpha_equal(&fact, &quantified(981, integer)),
+                    "{format:?} {relation:?} Integer reading"
+                );
+                assert!(
+                    propositions_are_alpha_equal(&fact, &quantified(983, native(983, &one))),
+                    "{format:?} {relation:?} renamed binder"
+                );
+                assert!(
+                    !propositions_are_alpha_equal(
+                        &fact,
+                        &quantified(981, native(981, &sum(985, &one)))
+                    ),
+                    "{format:?} {relation:?} different sum"
+                );
             }
         }
     }

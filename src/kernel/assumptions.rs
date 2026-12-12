@@ -960,6 +960,11 @@ fn word_comparison_match_key_views(
         {
             return promotion_side_key(root, equality);
         }
+        if let MachineOperandView::Shared(root) = operand
+            && leaf_keys_as_written(root, equality)
+        {
+            return NumericWordKey::of_view(operand);
+        }
         let word = operand.written_predicate_operand();
         if equality {
             let canonical = crate::kernel::eval::canonical_term(word.sign_cast32_bits());
@@ -983,6 +988,20 @@ fn word_comparison_match_key_views(
         ConditionMatchKey::UnsignedOrder(strict, sides)
     } else {
         ConditionMatchKey::Order(strict, sides)
+    }
+}
+
+/// Whether a typed leaf keys a comparison side as its written word does,
+/// with no canonical form to take: a machine variable, an owned read, and,
+/// outside an equality that normalizes its 32-bit constants, a literal.
+fn leaf_keys_as_written(root: &KernelTerm, equality: bool) -> bool {
+    match root.node() {
+        KernelTermNode::Variable(_) => root.is_machine_variable(),
+        KernelTermNode::MemoryLoad { .. } => {
+            crate::kernel::eval::written_read_operand(MachineOperandView::Shared(root)).is_some()
+        }
+        KernelTermNode::MachineLiteral(_) => !equality,
+        _ => false,
     }
 }
 
@@ -17224,7 +17243,9 @@ fn condition_source(condition: impl Into<StoredConditionTerm>, truth: bool) -> P
 #[cfg(test)]
 mod promotion_key_tests {
     use super::*;
-    use crate::kernel::{KernelType, MachineCastSpelling, MachineIntegerType as Ty};
+    use crate::kernel::{
+        KernelTermExport, KernelType, MachineCastSpelling, MachineIntegerType as Ty,
+    };
 
     /// A typed promotion is filed under the condition key of its written
     /// cast word, for equality and order, on either side.
@@ -17277,6 +17298,59 @@ mod promotion_key_tests {
                     key(MachineOperandView::Old(&word)),
                     "{source:?} to {destination:?} {relation:?}"
                 );
+            }
+        }
+    }
+    /// A typed variable or literal side is filed under the key of its written
+    /// word, for equality and order, at every word format, without export.
+    #[test]
+    fn a_typed_leaf_keys_conditions_as_its_written_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (index, format) in [Ty::Int32, Ty::UInt32, Ty::Int64, Ty::UInt64]
+            .into_iter()
+            .enumerate()
+        {
+            let leaves = [
+                KernelTerm::variable(
+                    KernelType::Program(format.program_type()),
+                    Variable(1_047_100 + index as u64),
+                ),
+                KernelTerm::written_machine_literal(format, 9),
+                KernelTerm::written_machine_literal(format, u128::from(u32::MAX)),
+            ];
+            let words = leaves.each_ref().map(|root| {
+                MachineOperandView::Shared(root)
+                    .written_predicate_operand()
+                    .into_owned()
+            });
+            for relation in [
+                CompareRelation::LessThan,
+                CompareRelation::LessEqual,
+                CompareRelation::Equal,
+                CompareRelation::GreaterThan,
+                CompareRelation::GreaterEqual,
+            ] {
+                for (left, left_word) in leaves.iter().zip(&words) {
+                    for (right, right_word) in leaves.iter().zip(&words) {
+                        let exports = KernelTermExport::machine_export_count();
+                        let typed = word_comparison_match_key_views(
+                            format,
+                            relation,
+                            [
+                                MachineOperandView::Shared(left),
+                                MachineOperandView::Shared(right),
+                            ],
+                        );
+                        if relation != CompareRelation::Equal {
+                            assert_eq!(KernelTermExport::machine_export_count(), exports);
+                        }
+                        assert_eq!(
+                            typed,
+                            word_comparison_match_key(format, relation, left_word, right_word),
+                            "{format:?} {relation:?} {left_word:?} {right_word:?}"
+                        );
+                    }
+                }
             }
         }
     }
