@@ -10925,6 +10925,10 @@ pub(super) struct ResourceEnvironment {
     iterated_projections:
         std::sync::Arc<BTreeMap<String, std::sync::Arc<crate::kernel::IteratedProjection>>>,
     fold_sources: std::sync::Arc<std::sync::OnceLock<BTreeMap<String, ResourceFoldSource>>>,
+    /// Each composite definition compiled once against its own
+    /// parameters, as the kernel instantiates it at a held fact.
+    compiled_definitions:
+        std::sync::Arc<std::sync::OnceLock<Vec<crate::kernel::CompositeResourceDefinition>>>,
     /// C layouts are file-local, but resource bodies are shared by every
     /// function in that file. Retain them so struct-pointer arithmetic in a
     /// composite body keeps its physical element width.
@@ -10955,6 +10959,7 @@ impl ResourceEnvironment {
     ) -> Self {
         Self {
             fold_sources: Default::default(),
+            compiled_definitions: Default::default(),
             iterated_projections: std::sync::Arc::new(
                 definitions
                     .iter()

@@ -61,7 +61,7 @@ pub(crate) use functions::memory_range_is_initialized;
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::{
     InstantiatedCompositeResourceFacts, instantiate_composite_resource_facts_at,
-    instantiate_private_member_body_facts,
+    instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
 };
 pub(crate) use functions::{
     rewrite_resource_instance_selecting_children, unfold_resource_instance_naming_cells,

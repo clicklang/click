@@ -7031,6 +7031,22 @@ pub(in crate::surface) fn composite_resource_definitions(
     Ok(definitions)
 }
 
+/// The environment's composite definitions, compiled on first use and
+/// kept, so a proof step instantiates a held fact's body without compiling
+/// any definition again.
+pub(in crate::surface) fn compiled_composite_resource_definitions<'e>(
+    resource_environment: &'e ResourceEnvironment,
+    spec_definitions: SpecDefinitions<'_>,
+) -> Result<&'e [CompositeResourceDefinition], ClickError> {
+    if let Some(definitions) = resource_environment.compiled_definitions.get() {
+        return Ok(definitions);
+    }
+    let definitions = composite_resource_definitions(resource_environment, spec_definitions)?;
+    Ok(resource_environment
+        .compiled_definitions
+        .get_or_init(|| definitions))
+}
+
 pub(in crate::surface) fn append_entry_resource_specs(
     resource: &ResourceClause,
     parameters: &[crate::languages::interface::ImportedParameter],

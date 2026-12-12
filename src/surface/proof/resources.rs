@@ -2203,7 +2203,13 @@ fn project_held_resource_observable_facts(
         available_pure_facts,
         spec_definitions,
         CompositeObservation::Implicit,
-        None,
+        Some(
+            crate::surface::verification::compiled_composite_resource_definitions(
+                resource_environment,
+                spec_definitions,
+            )
+            .map_err(|error| error.raw_summary().to_string())?,
+        ),
     )
     .map(|(memory, _, _)| memory)
 }
@@ -2483,12 +2489,10 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
         &substitutions,
         &contained_resources,
         parameter_binding,
-        pre_state,
         &fact_state,
-        result,
         available_pure_facts,
-        spec_definitions,
         observation,
+        compiled_definitions,
     )?;
     Ok((memory, contained_resources, true))
 }
@@ -2500,12 +2504,10 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
     substitutions: &BTreeMap<String, SyntaxTerm>,
     contained_resources: &ResourceContext,
     parameter_binding: ParameterBinding<'_>,
-    pre_state: &ExecutionState,
     fact_state: &ExecutionState,
-    result: FixedStateResult<'_>,
     propositions: &mut F,
-    spec_definitions: SpecDefinitions<'_>,
     observation: CompositeObservation<'_>,
+    compiled_definitions: Option<&[CompositeResourceDefinition]>,
 ) -> Result<(), String> {
     append_resource_context_observable_facts_with_store(contained_resources, propositions);
 
@@ -2528,19 +2530,28 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
         propositions,
     )?;
 
+    // The declared facts are the definition's, compiled once against its
+    // parameters and instantiated at this held fact's arguments.
     if matches!(observation, CompositeObservation::Implicit) {
-        append_composite_resource_declared_facts(
-            definition,
-            composite_body,
-            substitutions,
-            contained_resources,
-            parameter_binding,
-            pre_state,
+        let compiled = compiled_definitions
+            .ok_or("an implicit observation requires the compiled resource definitions")?;
+        let instantiated = crate::kernel::instantiate_composite_resource_facts_in(
+            &ResourceFact::own(parent_resource.clone()),
+            compiled,
             fact_state,
-            result,
-            propositions,
-            spec_definitions,
-        )?;
+            contained_resources,
+            propositions.assumptions(),
+        )
+        .ok_or_else(|| {
+            format!(
+                "could not instantiate resource `{}` facts: {}",
+                definition.name(),
+                render_resource_facts_diagnostic(contained_resources.facts(), parameter_binding)
+            )
+        })?;
+        for fact in instantiated.propositions {
+            propositions.insert(fact);
+        }
     }
     Ok(())
 }
@@ -2665,51 +2676,6 @@ pub(super) fn append_lowered_resource_clause_loadable_fact(
             propositions.push(guard);
         }
     }
-}
-
-fn append_composite_resource_declared_facts<F: ResourcePureFacts>(
-    definition: &ResourceDefinition,
-    composite_body: &CompositeResourceBody,
-    substitutions: &BTreeMap<String, SyntaxTerm>,
-    contained_resources: &ResourceContext,
-    parameter_binding: ParameterBinding<'_>,
-    pre_state: &ExecutionState,
-    fact_state: &ExecutionState,
-    result: FixedStateResult<'_>,
-    propositions: &mut F,
-    spec_definitions: SpecDefinitions<'_>,
-) -> Result<(), String> {
-    for fact in composite_body.facts() {
-        let fact = substitute_click_proposition(fact, substitutions).map_err(|message| {
-            format!(
-                "could not instantiate resource `{}` fact: {message}",
-                definition.name()
-            )
-        })?;
-        let (lowered, facts) = lower_outcome_proposition_with_auxiliary_facts(
-            parameter_binding,
-            pre_state,
-            fact_state,
-            result,
-            propositions.assumptions(),
-            &fact,
-            spec_definitions,
-        )
-        .map_err(|message| {
-            format!(
-                "could not lower resource `{}` pure fact `{}`: {message}\n  pure facts: {}\n  resource facts: {}",
-                definition.name(),
-                describe_click_proposition(&fact),
-                describe_pure_facts(&propositions.materialize()),
-                render_resource_facts_diagnostic(contained_resources.facts(), parameter_binding)
-            )
-        })?;
-        for fact in facts {
-            propositions.insert(fact);
-        }
-        propositions.insert(lowered);
-    }
-    Ok(())
 }
 
 fn append_resource_context_observable_facts_with_store<F: ResourcePureFacts>(
