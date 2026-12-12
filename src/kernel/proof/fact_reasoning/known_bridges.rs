@@ -318,12 +318,16 @@ pub(crate) fn literal_mask_bounds(observed: &SharedMachineIntegerTerm) -> Option
     ])
 }
 
-fn mask_bound(a: &IntegerTerm, b: &IntegerTerm, available: &impl Fn(&Proposition) -> bool) -> bool {
-    let (observed, lower) = match (a, b) {
-        (IntegerTerm::Constant(zero), IntegerTerm::Machine(value)) if zero.is_zero() => {
+fn mask_bound(
+    a: &SharedIntegerTerm,
+    b: &SharedIntegerTerm,
+    available: &impl Fn(&Proposition) -> bool,
+) -> bool {
+    let (observed, lower) = match (a.node(), b.node()) {
+        (IntegerNode::Constant(zero), IntegerNode::Machine(value)) if zero.is_zero() => {
             (value, true)
         }
-        (IntegerTerm::Machine(value), _) => (value, false),
+        (IntegerNode::Machine(value), _) => (value, false),
         _ => return false,
     };
     let Some((ty, MachineBinaryOp::BitwiseAnd, [left, right])) = observed.operand_view().binary()
@@ -345,11 +349,11 @@ fn mask_bound(a: &IntegerTerm, b: &IntegerTerm, available: &impl Fn(&Proposition
         if mask < BigInt::zero() {
             continue;
         }
-        if lower || b.as_const() == Some(&mask) {
+        if lower || b.as_constant() == Some(&mask) {
             return true;
         }
         if let Some(operand) = operand.observe(ty)
-            && &operand == b
+            && SharedIntegerTerm::from(operand.clone()).same_node(b)
             && holds(&le(IntegerTerm::constant_i64(0), operand), available)
         {
             return true;
@@ -359,11 +363,11 @@ fn mask_bound(a: &IntegerTerm, b: &IntegerTerm, available: &impl Fn(&Proposition
 }
 
 fn unsigned_remainder_bound(
-    lower: &IntegerTerm,
-    upper: &IntegerTerm,
+    lower: &SharedIntegerTerm,
+    upper: &SharedIntegerTerm,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    let IntegerTerm::Machine(remainder) = lower else {
+    let IntegerNode::Machine(remainder) = lower.node() else {
         return false;
     };
     let Some((ty, MachineBinaryOp::Remainder, [dividend, divisor])) =
@@ -373,7 +377,9 @@ fn unsigned_remainder_bound(
     };
     if ty != remainder.ty()
         || ty.format().is_signed()
-        || dividend.observe(ty).as_ref() != Some(upper)
+        || !dividend
+            .observe(ty)
+            .is_some_and(|dividend| SharedIntegerTerm::from(dividend).same_node(upper))
     {
         return false;
     }
@@ -393,23 +399,29 @@ fn unsigned_remainder_bound(
 }
 
 fn signed_division_sign(
-    left: &IntegerTerm,
-    right: &IntegerTerm,
+    left: &SharedIntegerTerm,
+    right: &SharedIntegerTerm,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    let (result, nonnegative) = if left.as_const().is_some_and(Zero::is_zero) {
+    let (result, nonnegative) = if left.as_constant().is_some_and(Zero::is_zero) {
         (right, true)
-    } else if right.as_const().is_some_and(Zero::is_zero) {
+    } else if right.as_constant().is_some_and(Zero::is_zero) {
         (left, false)
     } else {
         return false;
     };
-    let (dividend, divisor, quotient, overflow_exclusion) = match result {
-        IntegerTerm::TruncatingQuotient(n, d) | IntegerTerm::TruncatingRemainder(n, d) => {
-            let quotient = matches!(result, IntegerTerm::TruncatingQuotient(..));
+    let node = result.node();
+    let (dividend, divisor, quotient, overflow_exclusion) = match &node {
+        IntegerNode::Binary(
+            operator @ (KernelIntegerOperator::TruncatingQuotient
+            | KernelIntegerOperator::TruncatingRemainder),
+            n,
+            d,
+        ) => {
+            let quotient = *operator == KernelIntegerOperator::TruncatingQuotient;
             (n.clone(), d.clone(), quotient, None)
         }
-        IntegerTerm::Machine(result) => {
+        IntegerNode::Machine(result) => {
             let Some((
                 ty @ (MachineIntegerType::Int32 | MachineIntegerType::Int64),
                 op @ (MachineBinaryOp::Divide | MachineBinaryOp::Remainder),
@@ -896,10 +908,8 @@ pub(crate) fn known_bridge_leaf(
             } else {
                 (right, left)
             };
-            // The native bridges each need a machine observation or an exact
+            // The bridges each need a machine observation or an exact
             // quotient or remainder on one side.
-            // TODO((B) SharedIntegerTerm Deref removal): read these operands
-            // from their roots once the bridges take shared operands.
             let native_candidate = |side: &SharedIntegerTerm| {
                 matches!(
                     side.node(),
@@ -918,9 +928,9 @@ pub(crate) fn known_bridge_leaf(
                 )
             };
             ((native_candidate(a) || native_candidate(b))
-                && (mask_bound(a.as_ref(), b.as_ref(), available)
-                    || unsigned_remainder_bound(a.as_ref(), b.as_ref(), available)
-                    || signed_division_sign(a.as_ref(), b.as_ref(), available)))
+                && (mask_bound(a, b, available)
+                    || unsigned_remainder_bound(a, b, available)
+                    || signed_division_sign(a, b, available)))
                 || ((product(a) && b.as_constant().is_some()
                     || product(b) && a.as_constant().is_some())
                     && signed_product_bound(goal, available))
