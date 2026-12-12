@@ -679,7 +679,16 @@ mod algebraic_root_walk_tests {
         let mut term = KernelMatch::test_scrutinee(vec![
             AlgebraicValueType::Program(ProgramType::Int32),
             AlgebraicValueType::Program(ProgramType::Bool),
+            AlgebraicValueType::Program(ProgramType::Int32Pointer),
         ]);
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(997_602)).offset_by_shared_elements(
+                MachineOperandView::Shared(&crate::kernel::test_terms::int32_variable(997_603))
+                    .retain(MachineIntegerType::Int32),
+                4,
+            ),
+            ProgramType::Int32Pointer,
+        );
         term.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
             fields: vec![
@@ -689,6 +698,7 @@ mod algebraic_root_walk_tests {
                         .boolean_value()
                         .expect("Bool field"),
                 ),
+                AlgebraicValue::Program(ProgramValue::Pointer(pointer)),
             ],
         };
         term
@@ -737,6 +747,8 @@ mod algebraic_root_walk_tests {
             &mut expected_variables,
         );
         assert!(expected_variables.contains(&Variable(997_600)));
+        assert!(expected_variables.contains(&Variable(997_602)));
+        assert!(expected_variables.contains(&Variable(997_603)));
         let imported = KernelTermImport::for_exact_field_inputs().algebraic(&native);
         let descriptor =
             KernelTerm::native_descriptor(PureFunctionArgument::algebraic(native.clone()));
