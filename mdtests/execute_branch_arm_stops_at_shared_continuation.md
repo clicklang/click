@@ -26,7 +26,6 @@ void mark_one(int32 a[], int32 n, int32 i, int32 m, int32 c) {
     owns a[0..n];
     ensures a[m] == old(a[m]);
 } by {
-    mark entry;
     branch {
         true => {
             step();

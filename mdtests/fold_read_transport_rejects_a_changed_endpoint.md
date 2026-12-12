@@ -24,10 +24,9 @@ void set_end(int32 *v, int32 i, int32 n) {
     owns v[0..n];
     ensures ones(v, 0, i + 1) == old(ones(v, 0, i));
 } by {
-    mark entry;
-    have ones(at(entry, v), 0, i) == ones(at(entry, v), 0, i) by close();
+    have ones(at(function.entry, v), 0, i) == ones(at(function.entry, v), 0, i) by close();
     step();
-    have ones(at(entry, v), 0, i) == ones(v, 0, i + 1) by {
+    have ones(at(function.entry, v), 0, i) == ones(v, 0, i + 1) by {
         close();
         close();
     }

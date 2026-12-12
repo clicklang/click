@@ -21,7 +21,7 @@ void g(struct node* old, struct node* new) {
     ensures true;
 } by {
     step();
-    mark s1;
+    let s1 = region(1).entry;
     step();
     have separate(memory(old->pc), memory(new->pc)) by { close(); }
     have separate(statement(1).footprint, memory(new->pc)) by {

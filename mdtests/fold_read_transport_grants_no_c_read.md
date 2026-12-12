@@ -57,9 +57,8 @@ int32 set_then_read(int32 *v, int32 i) {
     requires zeros(v, 0, i) == 0;
     owns v[i..(i + 1)];
 } by {
-    mark entry;
     step();
-    have forall (k: int32) { 0 <= k and k < i implies v[k] == at(entry, v[k]) } by {
+    have forall (k: int32) { 0 <= k and k < i implies v[k] == at(function.entry, v[k]) } by {
         intro() {
             intro() {
                 have i != k by { deduce(k < i); }
@@ -74,8 +73,8 @@ int32 set_then_read(int32 *v, int32 i) {
         }
     }
     have 0 <= i by { deduce(0 < i); }
-    have zeros(v, 0, i) == at(entry, zeros(v, 0, i)) by {
-        apply(same_zeros(v, at(entry, v), 0, i, i));
+    have zeros(v, 0, i) == at(function.entry, zeros(v, 0, i)) by {
+        apply(same_zeros(v, at(function.entry, v), 0, i, i));
     }
     have zeros(v, 0, i) == 0 by { close(); }
     step();

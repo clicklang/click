@@ -43,7 +43,7 @@ int32 f(struct cell* root) {
     unfold(child);
     have separate(memory((root->base.left as (void *) as (struct cell *))->value), memory(root->value));
     step(); step(); step(); step();
-    mark before_store;
+    let before_store = region(4).entry;
     step();
     have contains(memory(root->value), memory((&root->value)[0..1])) by { close(); }
     have contains(memory((root->base.left as (void *) as (struct cell *))->value), memory((&((root->base.left as (void *) as (struct cell *))->value))[0..1])) by { close(); }

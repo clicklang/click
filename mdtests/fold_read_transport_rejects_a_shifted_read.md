@@ -23,10 +23,9 @@ void set_end(int32 *v, int32 i, int32 n) {
     owns v[0..n];
     ensures ahead(v, 0, i) == old(ahead(v, 0, i));
 } by {
-    mark entry;
-    have ahead(at(entry, v), 0, i) == ahead(at(entry, v), 0, i) by close();
+    have ahead(at(function.entry, v), 0, i) == ahead(at(function.entry, v), 0, i) by close();
     step();
-    have ahead(at(entry, v), 0, i) == ahead(v, 0, i) by {
+    have ahead(at(function.entry, v), 0, i) == ahead(v, 0, i) by {
         close();
         close();
     }

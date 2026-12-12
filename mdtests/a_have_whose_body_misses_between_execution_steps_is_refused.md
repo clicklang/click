@@ -24,7 +24,6 @@ void mark_one(int32 a[], int32 n, int32 i, int32 m) {
     owns a[0..n];
     ensures a[m] == old(a[m]);
 } by {
-    mark entry;
     step();
     have a[m] == 7 by {
         close();

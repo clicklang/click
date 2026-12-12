@@ -23,11 +23,10 @@ void mark_one(int32 a[], int32 n, int32 i, int32 m, int32 c) {
     owns a[0..n];
     ensures a[m] == old(a[m]);
 } by {
-    mark entry;
     branch {
         true => {
             step();
-            have at(entry, a[m]) == 5 by { close(); }
+            have at(function.entry, a[m]) == 5 by { close(); }
         }
         false => {
         }
@@ -36,5 +35,5 @@ void mark_one(int32 a[], int32 n, int32 i, int32 m, int32 c) {
 ```
 
 ```expect
-fail: could not establish `at(entry, a[m]) == 5`
+fail: could not establish `at(function.entry, a[m]) == 5`
 ```

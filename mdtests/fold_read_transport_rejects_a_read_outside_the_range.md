@@ -24,10 +24,9 @@ void set_end(int32 *v, int32 i, int32 n) {
     owns v[0..n];
     ensures peek(v, 0, i) == old(peek(v, 0, i));
 } by {
-    mark entry;
-    have peek(at(entry, v), 0, i) == peek(at(entry, v), 0, i) by close();
+    have peek(at(function.entry, v), 0, i) == peek(at(function.entry, v), 0, i) by close();
     step();
-    have peek(at(entry, v), 0, i) == peek(v, 0, i) by {
+    have peek(at(function.entry, v), 0, i) == peek(v, 0, i) by {
         close();
         close();
     }

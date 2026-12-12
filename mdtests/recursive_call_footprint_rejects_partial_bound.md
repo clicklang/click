@@ -24,7 +24,7 @@ void caller(struct node* child, struct node* other, int32* slot) {
     have separate(list(child), memory(*slot)) by { close(); }
     have separate(list(other), memory(*slot)) by { close(); }
     apply(separation::separate_star(list(child), list(other), memory(*slot)));
-    mark before_call;
+    let before_call = region(0).entry;
     step();
     have contains(list(child), statement(0).footprint) by { close(); }
 }

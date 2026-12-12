@@ -35,7 +35,7 @@ int32 planned(int32 u) {
 } by {
     step();
     step();
-    mark before_store;
+    let before_store = region(2).entry;
     step();
     have u != 0 implies g[0] == at(before_store, g[0]) by {
         if u == 0 {
