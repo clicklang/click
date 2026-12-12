@@ -2896,7 +2896,7 @@ impl MemorySegment {
 }
 
 impl RangeIndexKind {
-    pub(in crate::kernel) fn machine_format(self) -> MachineIntegerType {
+    pub(crate) fn machine_format(self) -> MachineIntegerType {
         match self {
             Self::Int32 => MachineIntegerType::Int32,
             Self::UInt64 => MachineIntegerType::UInt64,
