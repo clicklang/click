@@ -366,7 +366,7 @@ pub(super) fn freed_pointer_return_conversion(
     value: &StoredExecutionValue,
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
-    let value = value.native_payload()?;
+    let pointer = value.shared_pointer()?;
     let return_type = function.return_type();
     if return_type == ProgramType::Void
         || return_type.is_pointer()
@@ -375,7 +375,7 @@ pub(super) fn freed_pointer_return_conversion(
     {
         return None;
     }
-    freed_pointer_use(state, value, assumptions)
+    freed_shared_pointer_use(state, pointer, assumptions)
 }
 
 /// The undefined behavior of the implicit conversion a call performs when it

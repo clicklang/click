@@ -2602,8 +2602,8 @@ pub(super) fn freed_expression_value_pointer_use(
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
     value
-        .native_payload()
-        .and_then(|native| freed_pointer_use(state, native, assumptions))
+        .shared_pointer()
+        .and_then(|pointer| freed_shared_pointer_use(state, pointer, assumptions))
 }
 
 fn slice_from_raw_parts(

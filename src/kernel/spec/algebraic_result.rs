@@ -115,9 +115,12 @@ impl AlgebraicFieldResult {
             KernelType::Bool => *expected == AlgebraicValueType::Program(ProgramType::Bool),
             KernelType::Program(ty) => match expected {
                 AlgebraicValueType::Program(expected) => ty == expected,
-                AlgebraicValueType::ObjectPointer(_, _) => SpecValue::Shared(self.root().clone())
-                    .native_payload()
-                    .is_some_and(|value| expected.accepts_program_value(value)),
+                AlgebraicValueType::ObjectPointer(pointer_type, class) => {
+                    self.root().pointer_payload().is_some_and(|pointer| {
+                        pointer.node().program_type == *pointer_type
+                            && pointer.supports_object_class(class)
+                    })
+                }
                 _ => false,
             },
             _ => false,

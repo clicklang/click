@@ -620,28 +620,33 @@ impl SpecValue {
             let condition = StoredConditionTerm::from_root(root).expect("logical float comparison");
             return Ok(Some(Proposition::condition_is(condition, true)));
         }
+        // Two pointers compare through their written views; a retained
+        // handle is borrowed in place.
+        if let (Some(a), Some(b)) = (self.pointer(), right.pointer()) {
+            if a == b
+                && !a.is_null()
+                && let Some(held) = match op {
+                    ComparisonOperator::Equal => Some(true),
+                    ComparisonOperator::NotEqual => Some(false),
+                    _ => None,
+                }
+            {
+                // Lowering is structural: `p == p` keeps its comparison.
+                return Ok(Some(Proposition::condition_is(
+                    StoredConditionTerm::logical_pointer_equal(a, b),
+                    held,
+                )));
+            }
+            return Ok(crate::kernel::spec::pointer_comparison_proposition(
+                a, op, b,
+            ));
+        }
         let (Some(left), Some(right)) = (
             native_comparison_operand(self)?,
             native_comparison_operand(right)?,
         ) else {
             return Ok(None);
         };
-        if let (ProgramValue::Pointer(a), ProgramValue::Pointer(b)) =
-            (left.numeric_value(), right.numeric_value())
-            && a == b
-            && !a.is_null()
-            && let Some(held) = match op {
-                ComparisonOperator::Equal => Some(true),
-                ComparisonOperator::NotEqual => Some(false),
-                _ => None,
-            }
-        {
-            // Lowering is structural: `p == p` keeps its comparison.
-            return Ok(Some(Proposition::condition_is(
-                StoredConditionTerm::logical_pointer_equal(a, b),
-                held,
-            )));
-        }
         let proposition = bool_comparison_proposition(&left, op, &right)
             .transpose()?
             .or_else(|| program_value_comparison_proposition(&left, op, &right));

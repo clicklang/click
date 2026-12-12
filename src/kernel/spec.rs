@@ -11765,6 +11765,65 @@ fn program_float_comparison(
     ))
 }
 
+/// The comparison `left operator right` of two pointers, read from their
+/// written views; a retained handle is borrowed in place
+/// ([`ExecutionValue::pointer`]).
+pub(super) fn pointer_comparison_proposition(
+    left: &Pointer,
+    operator: ComparisonOperator,
+    right: &Pointer,
+) -> Option<Proposition> {
+    if !left.is_null()
+        && !right.is_null()
+        && left
+            .program_type()
+            .pointer_types_compatible(right.program_type())
+        && matches!(
+            operator,
+            ComparisonOperator::Equal | ComparisonOperator::NotEqual
+        )
+    {
+        let condition = StoredConditionTerm::pointer_equal(left, right);
+        return Some(Proposition::condition_is(
+            condition,
+            operator == ComparisonOperator::Equal,
+        ));
+    }
+    if !(left
+        .program_type()
+        .pointer_types_compatible(right.program_type())
+        || left.is_null()
+        || right.is_null())
+    {
+        return None;
+    }
+    let (condition, value) = match operator {
+        ComparisonOperator::Equal => (
+            pointer_equality_condition(left.address().clone(), right.address().clone()),
+            true,
+        ),
+        ComparisonOperator::NotEqual => (
+            pointer_equality_condition(left.address().clone(), right.address().clone()),
+            false,
+        ),
+        ComparisonOperator::LessThan
+        | ComparisonOperator::LessEqual
+        | ComparisonOperator::GreaterThan
+        | ComparisonOperator::GreaterEqual
+            if left.base == right.base =>
+        {
+            let left = byte_offset_from_pointer_offset(&left.offset)?;
+            let right = byte_offset_from_pointer_offset(&right.offset)?;
+            (pointer_order_condition(left, right, operator), true)
+        }
+        ComparisonOperator::LessThan
+        | ComparisonOperator::LessEqual
+        | ComparisonOperator::GreaterThan
+        | ComparisonOperator::GreaterEqual => return None,
+    };
+    Some(Proposition::condition_is(condition, value))
+}
+
 pub(super) fn program_value_comparison_proposition(
     left: &ProgramValue,
     operator: ComparisonOperator,
@@ -11789,20 +11848,8 @@ pub(super) fn program_value_comparison_proposition(
         (ProgramValue::Parameter(_), _) | (_, ProgramValue::Parameter(_)) => return None,
         _ => {}
     }
-    if let (ProgramValue::Pointer(a), ProgramValue::Pointer(b)) = (left, right)
-        && !a.is_null()
-        && !b.is_null()
-        && a.program_type().pointer_types_compatible(b.program_type())
-        && matches!(
-            operator,
-            ComparisonOperator::Equal | ComparisonOperator::NotEqual
-        )
-    {
-        let condition = StoredConditionTerm::pointer_equal(a, b);
-        return Some(Proposition::condition_is(
-            condition,
-            operator == ComparisonOperator::Equal,
-        ));
+    if let (ProgramValue::Pointer(a), ProgramValue::Pointer(b)) = (left, right) {
+        return pointer_comparison_proposition(a, operator, b);
     }
     if matches!(left, ProgramValue::Int128(_) | ProgramValue::UInt128(_))
         || matches!(right, ProgramValue::Int128(_) | ProgramValue::UInt128(_))
@@ -11844,39 +11891,6 @@ pub(super) fn program_value_comparison_proposition(
             .map(|condition| Proposition::condition_is(condition, true));
     }
     let pointer_condition = match (left, right) {
-        (ProgramValue::Pointer(left), ProgramValue::Pointer(right))
-            if left
-                .program_type()
-                .pointer_types_compatible(right.program_type())
-                || left.is_null()
-                || right.is_null() =>
-        {
-            match operator {
-                ComparisonOperator::Equal => Some((
-                    pointer_equality_condition(left.address().clone(), right.address().clone()),
-                    true,
-                )),
-                ComparisonOperator::NotEqual => Some((
-                    pointer_equality_condition(left.address().clone(), right.address().clone()),
-                    false,
-                )),
-                ComparisonOperator::LessThan
-                | ComparisonOperator::LessEqual
-                | ComparisonOperator::GreaterThan
-                | ComparisonOperator::GreaterEqual
-                    if left.base == right.base =>
-                {
-                    let left = byte_offset_from_pointer_offset(&left.offset)?;
-                    let right = byte_offset_from_pointer_offset(&right.offset)?;
-                    Some((pointer_order_condition(left, right, operator), true))
-                }
-                ComparisonOperator::LessThan
-                | ComparisonOperator::LessEqual
-                | ComparisonOperator::GreaterThan
-                | ComparisonOperator::GreaterEqual => None,
-            }
-        }
-        (ProgramValue::Pointer(_), ProgramValue::Pointer(_)) => None,
         (ProgramValue::Pointer(pointer), ProgramValue::Int32(bits))
         | (ProgramValue::Int32(bits), ProgramValue::Pointer(pointer))
             if MachineOperandView::Shared(bits.operand_root()).word32_constant() == Some(0) =>

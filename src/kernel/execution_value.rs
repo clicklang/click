@@ -286,6 +286,11 @@ impl ExecutionValue {
             _ => None,
         }
     }
+    /// The type of the pointer this value holds, read without exporting it.
+    pub(crate) fn pointer_type(&self) -> Option<ProgramType> {
+        self.shared_pointer()
+            .map(|pointer| pointer.node().program_type)
+    }
     pub(in crate::kernel) fn shared_pointer(&self) -> Option<&SharedPointer> {
         match self {
             Self::Native(ProgramValue::Pointer(pointer)) => Some(pointer.shared()),
@@ -1380,6 +1385,15 @@ impl StoredExecutionValue {
 
     pub fn program_type(&self) -> ProgramType {
         self.0.value.program_type()
+    }
+
+    pub(in crate::kernel) fn shared_pointer(&self) -> Option<&SharedPointer> {
+        match &self.0.value {
+            StoredProgramPayload::Value(value) => value.shared_pointer(),
+            StoredProgramPayload::Machine { .. } | StoredProgramPayload::PointerInteger { .. } => {
+                None
+            }
+        }
     }
 
     pub fn pointer(&self) -> Option<&Pointer> {
