@@ -1740,6 +1740,70 @@ fn collect_rootless_scalar_carriers(
     }
 }
 
+/// A resource field walked from its stored root, as its native field would
+/// be walked, without building that field. A native input is walked in place.
+fn collect_resource_field_root_carriers(
+    field: crate::kernel::ResourceFieldRoot<'_>,
+    variables: &mut CarrierVariables,
+    seen: &mut BTreeSet<u64>,
+) {
+    use crate::kernel::ResourceFieldRoot as Field;
+    match field {
+        Field::Input(value) => collect_algebraic_value_carriers(value, variables, seen),
+        Field::Program(value) => {
+            if variables.visit() {
+                collect_retained_program_carriers(value, variables);
+            }
+        }
+        Field::Integer(root) => {
+            if variables.visit() {
+                collect_integer_shared_carriers(
+                    &SharedIntegerTerm::from_root(root.clone()),
+                    variables,
+                    seen,
+                );
+            }
+        }
+        Field::Algebraic(root) => {
+            if variables.visit() {
+                collect_algebraic_operand_carriers_seen(
+                    std::slice::from_ref(root),
+                    variables,
+                    seen,
+                );
+            }
+        }
+    }
+}
+
+/// A retained program value walked from what it stores: a stored machine
+/// call or numeric word by its root, a written pointer through its written
+/// view, and a native value or written pointer-sized integer by its parts.
+/// Other producers keep their compatibility reading.
+fn collect_retained_program_carriers(
+    value: &crate::kernel::execution_value::RetainedProgramValue,
+    variables: &mut CarrierVariables,
+) {
+    if let Some(root) = stored_machine_call_or_match(value.value()) {
+        if variables.visit() {
+            collect_machine_operand_carriers(MachineOperandView::Shared(root), variables);
+        }
+    } else if let Some(root) = stored_numeric_root(value.value()) {
+        collect_numeric_program_carriers(root, variables);
+    } else if let Some(pointer) = value
+        .value()
+        .shared()
+        .and_then(KernelTerm::pointer_payload)
+        .and_then(crate::kernel::SharedPointer::written_view)
+    {
+        if variables.visit() {
+            collect_pointer_value_components(pointer, variables);
+        }
+    } else {
+        collect_rootless_scalar_carriers(value, variables);
+    }
+}
+
 fn collect_pointer_value_components(
     pointer: &crate::kernel::Pointer,
     variables: &mut CarrierVariables,
@@ -2609,18 +2673,8 @@ fn collect_resource_carriers(resource: &Resource, carriers: &mut CarrierVariable
                 collect_machine_operand_carriers(end.operand_view(), carriers);
             }
             Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
-                for argument in arguments.iter() {
-                    match argument {
-                        crate::kernel::ResourceFieldValue::Program(value) => {
-                            collect_program_value_carriers(value, carriers)
-                        }
-                        crate::kernel::ResourceFieldValue::Integer(value) => {
-                            collect_integer_carriers(value, carriers, &mut BTreeSet::new());
-                        }
-                        crate::kernel::ResourceFieldValue::Algebraic(value) => {
-                            collect_algebraic_carriers(value, carriers)
-                        }
-                    }
+                for argument in arguments.roots() {
+                    collect_resource_field_root_carriers(argument, carriers, &mut BTreeSet::new());
                     if carriers.exhausted() {
                         return;
                     }
@@ -4595,8 +4649,8 @@ impl<'a> TermRewrite<'a> {
                     collect_machine_operand_carriers(end.operand_view(), &mut variables);
                 }
                 Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
-                    for argument in arguments.iter() {
-                        collect_algebraic_value_carriers(argument, &mut variables, &mut seen);
+                    for argument in arguments.roots() {
+                        collect_resource_field_root_carriers(argument, &mut variables, &mut seen);
                     }
                 }
                 _ => {}
@@ -14189,6 +14243,85 @@ mod tests {
                 assert_eq!(carriers.algebraic, expected.algebraic);
                 assert_eq!(carriers.pointer_terms, expected.pointer_terms);
             }
+        }
+    }
+
+    #[test]
+    fn resource_field_roots_collect_the_carriers_of_their_native_fields() {
+        let _session = VerificationSession::enter();
+        let word = OldMachineTerm::var(Variable(10994401));
+        let uint32 = |word| {
+            AlgebraicValue::Program(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(word),
+            ))
+        };
+        let call = |argument| {
+            uint32(OldMachineTerm::ClickFunctionApplication {
+                name: "field_carriers".into(),
+                arguments: vec![argument],
+                declared: crate::kernel::DeclaredResultType::int32(),
+            })
+        };
+        let values = [
+            ("literal", uint32(OldMachineTerm::uint32_constant(7))),
+            ("variable", uint32(word.clone())),
+            (
+                "arithmetic",
+                uint32(OldMachineTerm::add(
+                    word.clone(),
+                    OldMachineTerm::uint32_constant(1),
+                )),
+            ),
+            (
+                "pointer",
+                AlgebraicValue::Program(ProgramValue::typed_pointer(
+                    Address::symbolic(Variable(10994402)),
+                    ProgramType::Int32Pointer,
+                )),
+            ),
+            (
+                "boolean",
+                AlgebraicValue::Program(ProgramValue::from_written_bool(OldMachineTerm::var(
+                    Variable(10994403),
+                ))),
+            ),
+            (
+                "call result",
+                call(PureFunctionArgument::SharedMachine(
+                    SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word.clone()),
+                )),
+            ),
+            (
+                "integer",
+                AlgebraicValue::Integer(IntegerTerm::Add(
+                    IntegerTerm::var(Variable(10994404)).into(),
+                    IntegerTerm::constant_i64(1).into(),
+                )),
+            ),
+        ];
+        for (case, value) in values {
+            let collect = |arguments: ResourceFieldValues| {
+                let resource = Resource::Composite {
+                    name: "Fields".into(),
+                    arguments,
+                };
+                let mut carriers = CarrierVariables::for_rewrite(false);
+                carriers.pointer_terms = Some(Vec::new());
+                collect_resource_carriers(&resource, &mut carriers);
+                carriers
+            };
+            let native = collect(ResourceFieldValues::from(vec![value.clone()]));
+            let root = collect(ResourceFieldValues::from_minted(vec![value]));
+            assert!(
+                !native.program_values.is_empty()
+                    || !native.integer.is_empty()
+                    || case == "literal",
+                "{case}: the case has carriers"
+            );
+            assert_eq!(root.program_values, native.program_values, "{case}");
+            assert_eq!(root.integer, native.integer, "{case}");
+            assert_eq!(root.algebraic, native.algebraic, "{case}");
+            assert_eq!(root.pointer_terms, native.pointer_terms, "{case}");
         }
     }
 
