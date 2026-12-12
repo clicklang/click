@@ -2318,13 +2318,25 @@ fn interior_read_expands_to_a_replayable_cell_restriction() {
         .iter()
         .map(|(name, text)| (name.as_str(), text.as_str()))
         .collect::<Vec<_>>();
-    let expanded = expand_c_claim_source(&source, &files, "clear", ContractProofClaim::Grouped)
-        .unwrap_or_else(|error| panic!("{}", error.report()));
-    assert!(
-        expanded.contains("separation::separate_restrict("),
-        "{expanded}"
-    );
-    assert!(!expanded.contains("preserve("), "{expanded}");
-    without_implicit_solve(|| verify_c_sources(&expanded, &files))
-        .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
+    // Keep the range and its containment evidence in indexing syntax.
+    // Only the reads in the two goals change spelling.
+    let offset = source
+        .replace("have defined(p[1])", "have defined(*(p + 1))")
+        .replace(
+            "have p[1] == at(statement(0).entry, p[1])",
+            "have *(p + 1) == at(statement(0).entry, *(p + 1))",
+        );
+    assert!(offset.contains("have defined(*(p + 1))"));
+    assert!(offset.contains("have *(p + 1) =="));
+    for proof in [&source, &offset] {
+        let expanded = expand_c_claim_source(proof, &files, "clear", ContractProofClaim::Grouped)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+        assert!(
+            expanded.contains("separation::separate_restrict("),
+            "{expanded}"
+        );
+        assert!(!expanded.contains("preserve("), "{expanded}");
+        without_implicit_solve(|| verify_c_sources(&expanded, &files))
+            .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
+    }
 }

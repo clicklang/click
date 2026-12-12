@@ -2199,6 +2199,8 @@ does not search for covering ranges.
 
 For an interior read, establish separation for the cell itself. Search can
 use an available range separation and a proof of containment to do this.
+Search recognizes both `p[i]` and `*(p + i)` in read equalities and
+`defined(...)` goals.
 Expansion records the restriction with `separation::separate_restrict` and
 finishes the observation with `close()`. See
 [the checked endpoint example](https://github.com/clicklang/click/blob/master/mdtests/close_preserves_a_separated_observation.md).

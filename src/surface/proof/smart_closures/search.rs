@@ -375,6 +375,30 @@ fn field_at_two_points<'a>(
     None
 }
 
+/// Retain the array base and index when a read is spelled as *(p + i).
+/// Only the planner uses this spelling. Replay checks the original goal.
+fn offset_read_as_index(read: &SyntaxTerm) -> Option<SyntaxTerm> {
+    if !matches!(
+        read,
+        SyntaxTerm::CUnary {
+            op: CUnaryOp::Load,
+            ..
+        } | SyntaxTerm::ProgramExpression(ProgramExpression::Load(_))
+    ) {
+        return None;
+    }
+    let ProgramExpression::Load(pointer) = contract_expression_as_program_expression(read)? else {
+        return None;
+    };
+    let ProgramExpression::Add(base, index) = *pointer else {
+        return None;
+    };
+    Some(SyntaxTerm::Index(
+        Box::new(SyntaxTerm::ProgramExpression(*base)),
+        Box::new(SyntaxTerm::ProgramExpression(*index)),
+    ))
+}
+
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// A broad separation is a search hint. Record its restriction to the
     /// actual cell so checked replay never walks the footprint's ranges.
@@ -394,29 +418,34 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             (parent, fp @ ResourceSubject::Footprint(_)) => (fp, parent, true),
             _ => return close(),
         };
-        let read = match target {
-            SyntaxProposition::Defined { expression } => expression,
+        let indexed_cell = |read: &SyntaxTerm| {
+            let indexed = offset_read_as_index(read);
+            let SyntaxTerm::Index(base, index) = indexed.as_ref().unwrap_or(read) else {
+                return None;
+            };
+            Some(ResourceSubject::SavedMemory {
+                base: *base.clone(),
+                start: *index.clone(),
+                end: None,
+            })
+        };
+        let cell = match target {
+            SyntaxProposition::Defined { expression } => indexed_cell(expression),
             SyntaxProposition::Comparison { left, right, .. } => {
-                if matches!(left, SyntaxTerm::Index(..)) {
-                    left
-                } else {
-                    right
-                }
+                // Prefer the current read, in either orientation. An equality
+                // between two explicit endpoints has only saved reads.
+                indexed_cell(left)
+                    .or_else(|| indexed_cell(right))
+                    .or_else(|| {
+                        [right, left].into_iter().find_map(|term| match term {
+                            SyntaxTerm::At { expression, .. } => indexed_cell(expression),
+                            _ => None,
+                        })
+                    })
             }
-            _ => return close(),
+            _ => None,
         };
-        let read = match read {
-            SyntaxTerm::At { expression, .. } => expression.as_ref(),
-            _ => read,
-        };
-        let SyntaxTerm::Index(base, index) = read else {
-            return close();
-        };
-        let cell = ResourceSubject::SavedMemory {
-            base: *base.clone(),
-            start: *index.clone(),
-            end: None,
-        };
+        let Some(cell) = cell else { return close() };
         let (a, b) = if reverse { (&cell, fp) } else { (fp, &cell) };
         let exact = SyntaxProposition::Separate {
             left: a.clone(),
@@ -8896,23 +8925,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             _ if (literal_operand.is_none()
                 || (outcome && *operator == ComparisonOperator::Equal))
-                && matches!(
-                    expression,
-                    SyntaxTerm::CUnary {
-                        op: CUnaryOp::Load,
-                        ..
-                    } | SyntaxTerm::ProgramExpression(ProgramExpression::Load(_))
-                )
-                && let Some(ProgramExpression::Load(pointer)) =
-                    contract_expression_as_program_expression(expression)
-                && let ProgramExpression::Add(base, index) = *pointer =>
+                && let Some(read) = offset_read_as_index(expression) =>
             {
-                // Retain the array base and index for same-array separation
-                // when an indexed read is spelled as *(a + i).
-                indexed = SyntaxTerm::Index(
-                    Box::new(SyntaxTerm::ProgramExpression(*base)),
-                    Box::new(SyntaxTerm::ProgramExpression(*index)),
-                );
+                indexed = read;
                 &indexed
             }
             _ if let Some(read) = expression_memory_read(expression) => read,
