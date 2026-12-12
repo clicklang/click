@@ -120,19 +120,28 @@ fn rewrite_byte_count<'a>(
     from: impl Into<MachineOperandView<'a>>,
     to: impl Into<MachineOperandView<'a>>,
 ) -> StoredMachineTerm {
-    let (from, to) = (from.into(), to.into());
-    let rewrite_leaf = written_leaf_rewrite(from, to);
     let format = if wide {
         MachineIntegerType::UInt64
     } else {
         MachineIntegerType::Int32
     };
+    rewrite_stored_word(bytes, format, from.into(), to.into())
+}
+
+/// A stored machine word rewritten from its root, kept at `format`.
+fn rewrite_stored_word(
+    bytes: &StoredMachineTerm,
+    format: MachineIntegerType,
+    from: MachineOperandView<'_>,
+    to: MachineOperandView<'_>,
+) -> StoredMachineTerm {
+    let rewrite_leaf = written_leaf_rewrite(from, to);
     if let Some(root) = bytes.root() {
         if let Some(value) = shared::rewrite(root, from, to, &rewrite_leaf) {
             return StoredMachineTerm::from_value(
                 value.with_machine_observation_type(format).into(),
             )
-            .expect("rewritten byte count");
+            .expect("rewritten machine word");
         }
         if crate::instrumentation::deadline_exceeded() {
             return bytes.clone();
@@ -1733,7 +1742,9 @@ fn rewrite_term_as(
             // The leaf's own head names its format; a choice of bare
             // variables names none, and takes the format it is written at.
             let Some(format) = written_leaf_format(term).or(term_format) else {
-                // Counted: a caller that does not know the format reaches here.
+                // TODO(M5): every caller passes the leaf's format; this
+                // path goes with the leaf arm.
+                debug_assert!(false, "written leaf without a format: {term:?}");
                 let _unformatted = crate::omt_census::enter("equality_leaf_unformatted");
                 return term.clone();
             };
@@ -3261,14 +3272,13 @@ fn rewrite_atomic_proposition_by_exact_equality(
     }
 
     let full_width_equality = format == MachineIntegerType::Int64;
-    let rewrite_range_bound = |range: &MemoryRange, bound: &OldMachineTerm| {
+    let rewrite_range_bound = |range: &MemoryRange, bound: &StoredMachineTerm| {
         // A narrow equality cannot replace the complete value of a native
         // bound, even when both are represented by the same term variant.
         if range.has_wide_bounds() && !full_width_equality {
             bound.clone()
         } else {
-            let [left, right] = written_pair();
-            rewrite_term(bound, left, right)
+            rewrite_stored_word(bound, range.bound_format(), operands[0], operands[1])
         }
     };
     let rewrite_resource_leaf = |resource: &Resource| match resource {
@@ -3276,12 +3286,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
             resource.clone()
         }
         Resource::Memory(range) => Resource::Memory(
-            range.with_bounds(
+            range.with_stored_bounds(
                 range
                     .base()
                     .with_offset(rewrite_offset_term(&range.base().offset, operands)),
-                rewrite_range_bound(range, range.bound_terms().0),
-                rewrite_range_bound(range, range.bound_terms().1),
+                rewrite_range_bound(range, range.retained_bounds().0),
+                rewrite_range_bound(range, range.retained_bounds().1),
             ),
         ),
         Resource::Composite { .. }
@@ -6258,4 +6268,40 @@ fn float_conversion_equality_rewrite_normalizes_the_rebuilt_conversion() {
             arguments: vec![OldMachineTerm::constant(1)]
         }
     );
+}
+
+#[cfg(test)]
+mod stored_range_bound_tests {
+    use super::*;
+
+    // A resource range's bounds are rewritten from their stored roots and stay
+    // rooted, so a later rewrite of the same range starts from a root too.
+    #[test]
+    fn resource_range_bounds_are_rewritten_at_their_stored_roots() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let start = StoredMachineTerm::variable(MachineIntegerType::Int32, Variable(986_100));
+        let end = StoredMachineTerm::variable(MachineIntegerType::Int32, Variable(986_101));
+        let range = MemoryRange::from_int32_bounds(
+            Address::symbolic(Variable(986_102)),
+            start.clone(),
+            end.clone(),
+        )
+        .unwrap();
+        let goal = Proposition::ResourceContains {
+            parent: Box::new(Resource::Memory(range.clone())),
+            child: Box::new(Resource::Memory(range)),
+        };
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(OldMachineTerm::var(Variable(986_101)), 7u32.into()),
+            true,
+        );
+        let conversions = crate::omt_census::conversion_count();
+        let rewritten = rewrite_atomic_proposition_by_exact_equality(&goal, &equality).unwrap();
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+        let (_, range) = rewritten.memory_containment().unwrap();
+        let (start_bound, end_bound) = range.retained_bounds();
+        assert_eq!(start_bound.root(), start.root());
+        assert_eq!(end_bound.as_const(), Some(7));
+        assert!(end_bound.root().is_some());
+    }
 }
