@@ -3111,7 +3111,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                             KernelTermNode::MachineCast { .. }
                                 | KernelTermNode::IntegerToMachine { .. }
                                 | KernelTermNode::BoolCast { .. }
-                                | KernelTermNode::MachineIf { .. }
+                                | KernelTermNode::If { .. }
                         )
                     {
                         // The written carrier check keeps every composite in
@@ -6247,12 +6247,7 @@ fn evaluate_spec_comparison_operand_in(
             && matches!(operand, SpecExpression::AlgebraicMatch { scrutinee, arms }
                 if matches!(scrutinee.node, SpecAlgebraicExpressionNode::Constructor { .. })
                     && spec_scalar_match_is_pure_int32(scrutinee, arms)));
-    let paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
-        scope,
-        operand,
-        assumptions,
-        budget,
-    );
+    let paths = evaluate_spec_result_in(scope, operand, assumptions, budget, true);
     budget.retain_known_matches = previous;
     paths
 }
@@ -6348,7 +6343,13 @@ fn lower_spec_comparison_proposition_at_state_in(
                 merge_failure_count = merge_failure_count.saturating_add(1);
                 continue;
             };
-            let proposition = if ieee_equality {
+            let proposition = if left_path.value.pointer_arms().is_some()
+                || right_path.value.pointer_arms().is_some()
+            {
+                left_path
+                    .value
+                    .compare_pointer_choices(operator, &right_path.value, budget)?
+            } else if ieee_equality {
                 left_path.value.ieee_float_equality(&right_path.value)
             } else {
                 left_path.value.comparison_in(
@@ -6750,6 +6751,19 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
+    evaluate_spec_result_in(scope, expression, assumptions, budget, false)
+}
+
+// Equality can observe a symbolic pointer without needing a single address.
+// Propagate this permission through result positions (including the lexical
+// bindings introduced by reveal), never into loads or intermediate values.
+fn evaluate_spec_result_in(
+    scope: SpecScope<'_>,
+    expression: &SpecExpression,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
+) -> ExecutionResult<Vec<SpecExpressionPath>> {
     // Attempt one complete arithmetic tree. If it contains a deferred operand,
     // do not repeatedly prepare its growing prefixes during legacy evaluation.
     let candidate = !budget.machine_preparation_disabled
@@ -6775,7 +6789,13 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_in(
         }
         budget.machine_preparation_disabled = true;
     }
-    let paths = evaluate_spec_expression_dispatch(scope, expression, assumptions, budget);
+    let paths = evaluate_spec_expression_dispatch(
+        scope,
+        expression,
+        assumptions,
+        budget,
+        comparison_operand,
+    );
     if candidate {
         budget.machine_preparation_disabled = false;
     }
@@ -6787,6 +6807,7 @@ fn evaluate_spec_expression_dispatch(
     expression: &SpecExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let mut steps = Vec::new();
     let mut current = expression;
@@ -6850,6 +6871,7 @@ fn evaluate_spec_expression_dispatch(
         expression,
         assumptions,
         budget,
+        comparison_operand,
     );
     budget.pointer_cast_operand = saved;
     let paths = paths?;
@@ -7425,6 +7447,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
     expression: &SpecExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let state = scope.state;
     let loop_entry_state = scope.loop_entry_state;
@@ -7436,6 +7459,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             value,
             assumptions,
             budget,
+            comparison_operand,
         )?,
         SpecExpression::AggregateFieldValue {
             parameter,
@@ -7883,9 +7907,13 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 budget,
             )?
         }
-        SpecExpression::ProgramExpression(expression) => {
-            evaluate_spec_program_expression_paths_in(scope, expression, assumptions, budget)?
-        }
+        SpecExpression::ProgramExpression(expression) => evaluate_spec_program_expression_paths_in(
+            scope,
+            expression,
+            assumptions,
+            budget,
+            comparison_operand,
+        )?,
         SpecExpression::CountedResourceCount { name, arguments } => evaluate_resource_count_paths(
             SpecScope { state, ..scope },
             name,
@@ -8440,6 +8468,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             else_branch,
             assumptions,
             budget,
+            comparison_operand,
         )?,
         SpecExpression::RangeFold {
             start,
@@ -8462,7 +8491,9 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
         SpecExpression::ObjectAddress(address) => {
             object_address::evaluate(scope, address, assumptions, budget)?
         }
-        SpecExpression::Let { .. } => bindings::evaluate(scope, expression, assumptions, budget)?,
+        SpecExpression::Let { .. } => {
+            bindings::evaluate(scope, expression, assumptions, budget, comparison_operand)?
+        }
         SpecExpression::PureFunctionApplication {
             name,
             arguments,
@@ -8481,7 +8512,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
         )?,
         SpecExpression::LoopEntryState(expression) => {
             if let Some(loop_entry_state) = loop_entry_state {
-                evaluate_spec_expression_paths_with_algebraic_bindings_in(
+                evaluate_spec_result_in(
                     SpecScope {
                         state: loop_entry_state,
                         loop_entry_state: Some(loop_entry_state),
@@ -8491,6 +8522,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     expression,
                     assumptions,
                     budget,
+                    comparison_operand,
                 )?
             } else {
                 Vec::new()
@@ -10207,6 +10239,7 @@ fn evaluate_spec_requires_paths_in(
     value: &SpecExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let mut paths = Vec::new();
     let requirement_paths = {
@@ -10226,12 +10259,9 @@ fn evaluate_spec_requires_paths_in(
         }
         let value_assumptions =
             assumptions_with_path_context(assumptions, &requirement_path.facts, &obligations);
-        for value_path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
-            scope,
-            value,
-            &value_assumptions,
-            budget,
-        )? {
+        for value_path in
+            evaluate_spec_result_in(scope, value, &value_assumptions, budget, comparison_operand)?
+        {
             // A slice built under a requirement, a Rust subslice, is named
             // here as the form that built it.
             if matches!(value, SpecExpression::SliceFromRawParts { .. })
@@ -10266,6 +10296,7 @@ fn evaluate_spec_program_expression_paths_in(
     expression: &ProgramExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     if let ProgramExpression::Ternary {
         condition,
@@ -10275,10 +10306,16 @@ fn evaluate_spec_program_expression_paths_in(
     {
         budget.consume_expression_step()?;
         let evaluate_operand = |operand: &ProgramExpression,
+                                comparison_operand: bool,
                                 assumptions: &PureFactContext,
                                 budget: &mut SpecEvaluation<'_>| {
-            let paths =
-                evaluate_spec_program_expression_paths_in(scope, operand, assumptions, budget)?;
+            let paths = evaluate_spec_program_expression_paths_in(
+                scope,
+                operand,
+                assumptions,
+                budget,
+                comparison_operand,
+            )?;
             // An executable guard must stay scoped to its own case.
             if paths.iter().any(|path| {
                 path.facts
@@ -10289,7 +10326,7 @@ fn evaluate_spec_program_expression_paths_in(
             }
             Ok(paths)
         };
-        let condition_paths = evaluate_operand(condition, assumptions, budget)?
+        let condition_paths = evaluate_operand(condition, false, assumptions, budget)?
             .into_iter()
             .map(|path| {
                 Ok(SpecPropositionPath {
@@ -10303,11 +10340,12 @@ fn evaluate_spec_program_expression_paths_in(
             .collect::<ExecutionResult<Vec<_>>>()?;
         return join_spec_if_paths_in(
             condition_paths,
+            comparison_operand,
             assumptions,
             budget,
             |truth, assumptions, budget| {
                 let branch = if truth { then_branch } else { else_branch };
-                evaluate_operand(branch, assumptions, budget)
+                evaluate_operand(branch, comparison_operand, assumptions, budget)
             },
         );
     }
@@ -10349,6 +10387,7 @@ fn evaluate_spec_if_paths_in(
     else_branch: &SpecExpression,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
+    comparison_operand: bool,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let previous_guard = std::mem::replace(&mut budget.conditional_guard, true);
     let condition_paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
@@ -10360,16 +10399,12 @@ fn evaluate_spec_if_paths_in(
     budget.conditional_guard = previous_guard;
     join_spec_if_paths_in(
         condition_paths?,
+        comparison_operand,
         assumptions,
         budget,
         |truth, assumptions, budget| {
             let branch = if truth { then_branch } else { else_branch };
-            evaluate_spec_expression_paths_with_algebraic_bindings_in(
-                scope,
-                branch,
-                assumptions,
-                budget,
-            )
+            evaluate_spec_result_in(scope, branch, assumptions, budget, comparison_operand)
         },
     )
 }
@@ -10460,6 +10495,7 @@ pub(in crate::kernel) fn logical_spec_if_arm(condition: &StoredConditionTerm) ->
 
 fn join_spec_if_paths_in(
     condition_paths: Vec<SpecPropositionPath>,
+    comparison_operand: bool,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
     mut evaluate_branch: impl FnMut(
@@ -10573,16 +10609,24 @@ fn join_spec_if_paths_in(
                             else {
                                 continue;
                             };
-                            let Some(value) = SpecValue::conditional(
-                                &condition_path.proposition,
-                                &then_path.value,
-                                &else_path.value,
-                                !budget.machine_result_production_disabled,
-                            )?
-                            else {
-                                if then_path.value.program_type().is_pointer()
-                                    && else_path.value.program_type().is_pointer()
-                                {
+                            let pointer_arm = then_path.value.program_type().is_pointer()
+                                || else_path.value.program_type().is_pointer();
+                            let joined = if pointer_arm && comparison_operand {
+                                SpecValue::pointer_choice(
+                                    condition,
+                                    &then_path.value,
+                                    &else_path.value,
+                                )
+                            } else {
+                                SpecValue::conditional(
+                                    condition,
+                                    &then_path.value,
+                                    &else_path.value,
+                                    !budget.machine_result_production_disabled,
+                                )?
+                            };
+                            let Some(value) = joined else {
+                                if pointer_arm {
                                     budget.dropped_symbolic_pointer_conditional = true;
                                 }
                                 continue;

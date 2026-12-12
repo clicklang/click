@@ -58,7 +58,7 @@ fn retained_raw_bool_join_preserves_the_word_and_uses_a_shared_guard() {
     let joined = SpecValue::conditional(&claim, &word, &other.clone().into(), true)
         .unwrap()
         .unwrap();
-    let KernelTermNode::BoolIf { arguments } = joined.shared().unwrap().node() else {
+    let KernelTermNode::If { arguments } = joined.shared().unwrap().node() else {
         panic!("expected a shared conditional")
     };
     assert_eq!(arguments[0], guard);
@@ -149,7 +149,7 @@ fn conditional_arms_keep_shared_identity_and_native_observations() {
         let SpecValue::Shared(root) = &result else {
             panic!("retained join")
         };
-        let KernelTermNode::MachineIf { arguments } = root.node() else {
+        let KernelTermNode::If { arguments } = root.node() else {
             panic!("conditional node")
         };
         let SpecValue::Shared(left) = left else {
@@ -159,7 +159,7 @@ fn conditional_arms_keep_shared_identity_and_native_observations() {
         assert_eq!(result.observe(), SpecValue::Native(native).observe());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let repeated = join(&guard, &result, &result);
-        let KernelTermNode::MachineIf { arguments } = repeated.shared().unwrap().node() else {
+        let KernelTermNode::If { arguments } = repeated.shared().unwrap().node() else {
             panic!("conditional with equal arms")
         };
         assert_eq!(&arguments[1..], &[root.clone(), root.clone()]);
@@ -358,6 +358,19 @@ fn pointer_conditional_handoffs_keep_selected_roots_metadata_and_refusals() {
         crate::kernel::StoredConditionTerm::variable(Variable(1026101)),
         true,
     );
+    let distinct = SpecValue::Native(ProgramValue::Pointer(Pointer::new(
+        Address::symbolic(Variable(1026102)),
+        ProgramType::Int32Pointer,
+    )));
+    // Logical equality of addresses does not imply identical access metadata.
+    for other in [&other_payload, &distinct] {
+        let choice = SpecValue::pointer_choice(&condition, &shared, other).unwrap();
+        let [_, yes, no] = choice.pointer_arms().expect("preserve both producers");
+        assert_eq!(yes, &shared.common_operand());
+        assert_eq!(no, &other.common_operand());
+        assert_ne!(yes, no);
+        assert_eq!(choice.program_type(), ProgramType::Int32Pointer);
+    }
     for left in [native.clone(), shared.clone()] {
         for right in [
             other_payload.clone(),
@@ -373,10 +386,6 @@ fn pointer_conditional_handoffs_keep_selected_roots_metadata_and_refusals() {
             assert_eq!(result.clone().into_native(), native.clone().into_native());
         }
     }
-    let distinct = SpecValue::Native(ProgramValue::Pointer(Pointer::new(
-        Address::symbolic(Variable(1026102)),
-        ProgramType::Int32Pointer,
-    )));
     for retain in [false, true] {
         assert!(
             SpecValue::conditional(&condition, &shared, &distinct, retain)
@@ -503,7 +512,7 @@ fn closed_order_guard_stays_in_the_lowered_machine_value() {
         let SpecValue::Shared(root) = path.value else {
             panic!("a retained machine value")
         };
-        let KernelTermNode::MachineIf { arguments } = root.node() else {
+        let KernelTermNode::If { arguments } = root.node() else {
             panic!("conditional must remain")
         };
         assert!(matches!(

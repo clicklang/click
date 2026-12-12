@@ -84,6 +84,101 @@ impl SpecValue {
         )
     }
 
+    /// Keep complete pointer producers on both arms, including qualifiers
+    /// that are intentionally ignored by logical pointer equality.
+    pub(super) fn pointer_choice(proposition: &Proposition, yes: &Self, no: &Self) -> Option<Self> {
+        let ty = [yes, no]
+            .into_iter()
+            .map(Self::program_type)
+            .find(|ty| ty.is_pointer())?;
+        let operand = |value: &Self| {
+            if value.program_type() == ty {
+                return Some(value.common_operand());
+            }
+            if let Some((MachineIntegerType::Int32, word)) = value.machine()
+                && word.word32_constant() == Some(0)
+            {
+                return Some(KernelTerm::shared_pointer_value(
+                    Pointer::new(Address::null(), ty).into_shared(),
+                ));
+            }
+            None
+        };
+        let yes = operand(yes)?;
+        let no = operand(no)?;
+        let (condition, expected) = conditional_guard(proposition)?;
+        let (yes, no) = if expected { (yes, no) } else { (no, yes) };
+        Some(Self::Shared(KernelTerm::conditional(
+            KernelType::Program(ty),
+            [condition.kernel_operand(), yes, no],
+            false,
+        )))
+    }
+
+    pub(super) fn pointer_arms(&self) -> Option<&[KernelTerm; 3]> {
+        let Self::Shared(root) = self else {
+            return None;
+        };
+        match root.node() {
+            KernelTermNode::If { arguments } if self.program_type().is_pointer() => Some(arguments),
+            _ => None,
+        }
+    }
+
+    /// Compare at the leaves, using ordinary pointer equality for every
+    /// pair. This never manufactures a provenance for an unresolved choice.
+    pub(super) fn compare_pointer_choices(
+        &self,
+        op: ComparisonOperator,
+        other: &Self,
+        budget: &mut SpecEvaluation<'_>,
+    ) -> ExecutionResult<Option<Proposition>> {
+        if !matches!(op, ComparisonOperator::Equal | ComparisonOperator::NotEqual) {
+            return Err(ExecutionLimit::SymbolicPointerConditional);
+        }
+        enum Work {
+            Compare(SpecValue, SpecValue),
+            Join(KernelTerm),
+        }
+        let mut pending = vec![Work::Compare(self.clone(), other.clone())];
+        let mut results = Vec::new();
+        while let Some(work) = pending.pop() {
+            budget.consume_expression_step()?;
+            match work {
+                Work::Compare(left, right) => {
+                    if let Some([guard, yes, no]) = left.pointer_arms() {
+                        pending.push(Work::Join(guard.clone()));
+                        pending.push(Work::Compare(Self::Shared(no.clone()), right.clone()));
+                        pending.push(Work::Compare(Self::Shared(yes.clone()), right));
+                    } else if right.pointer_arms().is_some() {
+                        pending.push(Work::Compare(right, left));
+                    } else {
+                        let Some(Proposition::ConditionIs(test, true)) = left.comparison_in(
+                            ComparisonOperator::Equal,
+                            &right,
+                            budget.conditional_guard,
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        results.push(test.kernel_operand());
+                    }
+                }
+                Work::Join(guard) => {
+                    let no = results.pop().expect("false arm");
+                    let yes = results.pop().expect("true arm");
+                    results.push(KernelTerm::boolean_if([guard, yes, no]));
+                }
+            }
+        }
+        let result = StoredConditionTerm::from_root(results.pop().expect("comparison"))
+            .expect("boolean choice");
+        Ok(Some(Proposition::condition_is(
+            result,
+            op == ComparisonOperator::Equal,
+        )))
+    }
+
     pub(in crate::kernel) fn conditional(
         proposition: &Proposition,
         then_value: &Self,
@@ -143,16 +238,11 @@ impl SpecValue {
                 (right, left)
             };
             let condition = condition.kernel_operand();
-            let result = match condition.node() {
-                KernelTermNode::BoolLiteral(true) => left,
-                KernelTermNode::BoolLiteral(false) => right,
-                _ if !preserve_equal_arms
-                    && crate::kernel::shared_machine_syntax_equal(&left, &right) =>
-                {
-                    left
-                }
-                _ => KernelTerm::machine_if_shared(format, [condition, left, right]),
-            };
+            let result = KernelTerm::conditional(
+                KernelType::Program(format.program_type()),
+                [condition, left, right],
+                preserve_equal_arms,
+            );
             return Ok(Some(Self::Shared(result)));
         }
         if !retain {
@@ -772,7 +862,7 @@ fn reads_memory_in_a_signed_wide_reading(root: &KernelTerm) -> bool {
     let mut operators = Vec::new();
     while let Some(term) = readings.pop() {
         match term.node() {
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 readings.extend(arguments[1..].iter().filter(|arm| arm.ty() == &int64));
             }
             _ if unsigned_operator(term) => operators.push(term),

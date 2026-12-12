@@ -668,7 +668,7 @@ fn read_conditional_atom(
     operand: impl Fn(MachineIntegerType, &crate::kernel::KernelTerm) -> Option<KernelTerm>,
 ) -> Option<KernelTerm> {
     use crate::kernel::KernelTermNode as N;
-    let N::MachineIf { arguments } = root.node() else {
+    let N::If { arguments } = root.node() else {
         return None;
     };
     use crate::kernel::{KernelType, ProgramType};
@@ -1587,7 +1587,7 @@ pub(crate) fn retained_integer_observation_comparison(
                 Node::Variable(_)
                     | Node::Call { .. }
                     | Node::Fold(_)
-                    | Node::IntegerIf { .. }
+                    | Node::If { .. }
                     | Node::Match(_)
             ) || matches!(argument.node(), Node::IntegerLiteral(value) if value.bits() > 128)
         })

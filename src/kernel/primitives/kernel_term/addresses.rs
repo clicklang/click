@@ -1043,7 +1043,7 @@ mod tests {
                 );
                 let root = nested.root().expect("shared nested algebraic conditional");
                 let conditional = &root.children()[0].children()[0];
-                let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {
+                let KernelTermNode::If { arguments } = conditional.node() else {
                     panic!("expected written conditional")
                 };
                 assert_eq!(&arguments[0], guard);

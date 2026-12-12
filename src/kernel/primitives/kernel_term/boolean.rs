@@ -555,9 +555,7 @@ impl<'a> BooleanOperandView<'a> {
     pub(crate) fn conditional(self) -> Option<[Self; 3]> {
         match self {
             Self::Shared(root) => match root.node() {
-                KernelTermNode::BoolIf { arguments } => {
-                    Some(arguments.each_ref().map(Self::Shared))
-                }
+                KernelTermNode::If { arguments } => Some(arguments.each_ref().map(Self::Shared)),
                 _ => None,
             },
         }
@@ -590,7 +588,7 @@ impl<'a> BooleanOperandView<'a> {
     pub(crate) fn is_bool_value_form(self) -> bool {
         matches!(self, Self::Shared(root) if root.ty() == &KernelType::Bool && matches!(
             root.node(), KernelTermNode::Variable(_) | KernelTermNode::Call { .. }
-            | KernelTermNode::BoolEqual { .. } | KernelTermNode::BoolIf { .. }
+            | KernelTermNode::BoolEqual { .. } | KernelTermNode::If { .. }
         ))
     }
 
@@ -790,7 +788,7 @@ impl KernelTerm {
     }
 
     pub(crate) fn boolean_if_raw(arguments: [Self; 3]) -> Self {
-        Self::intern(KernelType::Bool, KernelTermNode::BoolIf { arguments })
+        Self::conditional_raw(KernelType::Bool, arguments)
     }
 
     pub(crate) fn boolean_equal_raw(arguments: [Self; 2]) -> Self {
@@ -809,7 +807,7 @@ impl KernelTerm {
                 KernelTermNode::Call { name, .. } => {
                     Self::checked_call(KernelType::Bool, name.clone(), children)
                 }
-                KernelTermNode::BoolIf { .. } => Self::boolean_if_raw([
+                KernelTermNode::If { .. } => Self::boolean_if_raw([
                     children[0].clone(),
                     children[1].clone(),
                     children[2].clone(),
@@ -831,7 +829,7 @@ impl KernelTerm {
 
     fn boolean_connective_children(&self) -> Option<&[Self]> {
         match self.node() {
-            KernelTermNode::BoolIf { arguments } => Some(arguments),
+            KernelTermNode::If { arguments } => Some(arguments),
             KernelTermNode::BoolEqual { arguments } => Some(arguments),
             _ => None,
         }
@@ -1029,7 +1027,7 @@ pub(super) fn written_substitution_result(root: &KernelTerm) -> String {
             written_substitution_result(&arguments[0]),
             written_substitution_result(&arguments[1])
         ),
-        KernelTermNode::BoolIf { arguments } => format!(
+        KernelTermNode::If { arguments } => format!(
             "BoolIf({}, {}, {})",
             written_substitution_result(&arguments[0]),
             written_substitution_result(&arguments[1]),
@@ -1188,7 +1186,7 @@ mod tests {
             ),
             Some(true)
         );
-        assert!(matches!(actual.node(), KernelTermNode::BoolIf { .. }));
+        assert!(matches!(actual.node(), KernelTermNode::If { .. }));
     }
 
     #[test]

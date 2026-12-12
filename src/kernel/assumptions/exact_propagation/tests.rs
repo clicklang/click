@@ -549,3 +549,27 @@ fn exact_propagation_computes_substituted_word_equality_guards() {
         None
     );
 }
+
+#[test]
+fn conditional_truth_follows_only_the_selected_arm_in_either_order() {
+    use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm, VerificationSession};
+    let _session = VerificationSession::enter();
+    let atom = |name: &str| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]);
+    let claim = |root: &KernelTerm, value| {
+        Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), value)
+    };
+    let [guard, yes, no] = ["guard", "yes", "no"].map(atom);
+    let choice = KernelTerm::boolean_if([guard.clone(), yes.clone(), no.clone()]);
+    for value in [false, true] {
+        for selected in [false, true] {
+            let chosen = claim(if selected { &yes } else { &no }, value);
+            let result = claim(&choice, value);
+            let test = claim(&guard, selected);
+            for (first, second) in [(&result, &test), (&test, &result)] {
+                let mut index = Index::default();
+                assert!(index.admit(first).is_empty());
+                assert_eq!(index.admit(second), vec![chosen.clone()]);
+            }
+        }
+    }
+}

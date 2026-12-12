@@ -847,7 +847,7 @@ fn equal_stored_choices_keep_the_written_declaration_of_each_selected_arm() {
         assert_eq!(stored[0].storage_key(), stored[1].storage_key());
         for i in [1, 0] {
             let root = stored[i].root().expect("stored choice");
-            assert!(matches!(root.node(), KernelTermNode::MachineIf { .. }));
+            assert!(matches!(root.node(), KernelTermNode::If { .. }));
             assert_eq!(
                 stored[i].storage_key(),
                 &crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(&inputs[i])
@@ -2076,7 +2076,7 @@ fn stored_float_guards_enter_propositions_and_boolean_arguments_as_cold_roots() 
         };
         let conditional = KernelTermImport::for_exact_field_inputs()
             .machine(MachineIntegerType::Int32, &conditional);
-        let KernelTermNode::MachineIf { arguments } = conditional.node() else {
+        let KernelTermNode::If { arguments } = conditional.node() else {
             panic!("expected a symbolic machine conditional");
         };
         assert_eq!(&arguments[0], root);

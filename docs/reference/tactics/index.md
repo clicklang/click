@@ -2466,6 +2466,10 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
 
 - A proposition that is not an equality (`x != y`, `x <= y`): there is no
   substitution by order; use `deduce`.
+- A pointer-valued conditional as a replacement. Click lowers
+  `p == (if c { q } else { r })` to a choice between two comparisons.
+  Split on `c` and use the selected equality, for example `rewrite(p, q)`
+  in the true branch.
 - An equality available only as an implication's consequent: establish it
   with `have` or `apply(fact)` first.
 - A goal without an occurrence of `L`, including a different association or

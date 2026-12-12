@@ -4,25 +4,11 @@ use super::*;
 
 impl KernelTerm {
     pub(crate) fn algebraic_if_raw(ty: AlgebraicType, arguments: [Self; 3]) -> Self {
-        Self::intern(
-            KernelType::Algebraic(ty),
-            KernelTermNode::AlgebraicIf { arguments },
-        )
+        Self::conditional_raw(KernelType::Algebraic(ty), arguments)
     }
 
     pub(crate) fn algebraic_if(arguments: [Self; 3]) -> Self {
-        let [condition, then_term, else_term] = arguments;
-        match BooleanOperandView::Shared(&condition).constant() {
-            Some(true) => then_term,
-            Some(false) => else_term,
-            None if then_term.algebraic_syntax_equal(&else_term) => then_term,
-            None => {
-                let KernelType::Algebraic(ty) = then_term.ty() else {
-                    unreachable!("algebraic branch")
-                };
-                Self::algebraic_if_raw(ty.clone(), [condition, then_term, else_term])
-            }
-        }
+        Self::conditional(arguments[1].ty().clone(), arguments, false)
     }
 }
 
@@ -142,7 +128,7 @@ mod tests {
                 },
             };
             let root = KernelTermImport::default().algebraic(&raw);
-            assert!(matches!(root.node(), KernelTermNode::AlgebraicIf { .. }));
+            assert!(matches!(root.node(), KernelTermNode::If { .. }));
             assert_eq!(KernelTermExport::default().algebraic(&root).unwrap(), raw);
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 crate::kernel::StoredConditionTerm::algebraic_equal(&raw, &left),
@@ -153,7 +139,7 @@ mod tests {
                 .expect("shared equality over an algebraic conditional");
             let exact_guard = condition.kernel_operand();
             let conditional = &stored_root.children()[0].children()[0];
-            let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {
+            let KernelTermNode::If { arguments } = conditional.node() else {
                 panic!("expected written conditional");
             };
             assert_eq!(arguments[0], exact_guard);

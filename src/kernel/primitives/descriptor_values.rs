@@ -629,7 +629,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
             crate::instrumentation::record_deterministic_work(1);
             match node.node() {
                 KernelTermNode::BoolLiteral(_) | KernelTermNode::Variable(_) => {}
-                KernelTermNode::BoolIf { arguments } => pending.extend(arguments),
+                KernelTermNode::If { arguments } => pending.extend(arguments),
                 KernelTermNode::BoolEqual { arguments } => pending.extend(arguments),
                 KernelTermNode::IntegerCompare { .. } => {}
                 KernelTermNode::Call { arguments, .. }
@@ -946,7 +946,7 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
     pub(crate) fn from_operator_result(root: KernelTerm) -> Result<Self, KernelTerm> {
         let format = Self::FORMAT;
         let root = root.with_machine_observation_type(format);
-        if matches!(root.node(), KernelTermNode::MachineIf { .. }) {
+        if matches!(root.node(), KernelTermNode::If { .. }) {
             return RetainedConditionalWord::from_root::<SIGNED>(&root).ok_or(root);
         }
         if matches!(root.node(), KernelTermNode::Match(_)) {
@@ -2269,7 +2269,7 @@ impl StoredAlgebraicTerm {
                 _ => None,
             },
             StoredAlgebraic::Shared(root) => match root.node() {
-                KernelTermNode::AlgebraicIf {
+                KernelTermNode::If {
                     arguments: [condition, then_term, else_term],
                 } => Some((
                     StoredConditionTerm::from_root(condition.clone())?,
@@ -3554,7 +3554,7 @@ impl StoredConditionTerm {
     fn connective_key(&self) -> Option<ConditionStorageKey> {
         matches!(
             self.0.node(),
-            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
+            KernelTermNode::If { .. } | KernelTermNode::BoolEqual { .. }
         )
         .then(|| self.0.condition_storage_key())
     }
@@ -3595,10 +3595,10 @@ impl PartialEq for StoredConditionTerm {
                     .is_some_and(|right_key| left_key == right_key);
             }
             if let (
-                KernelTermNode::BoolIf {
+                KernelTermNode::If {
                     arguments: [a, a_yes, a_no],
                 },
-                KernelTermNode::BoolIf {
+                KernelTermNode::If {
                     arguments: [b, b_yes, b_no],
                 },
             ) = (left.node(), right.node())

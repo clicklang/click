@@ -1068,7 +1068,7 @@ fn boolean_guard_views_do_not_export_growing_prefixes() {
             for _ in 0..size {
                 guard = KernelTerm::intern(
                     KernelType::Bool,
-                    KernelTermNode::BoolIf {
+                    KernelTermNode::If {
                         arguments: [guard, yes.clone(), no.clone()],
                     },
                 );
@@ -1077,7 +1077,7 @@ fn boolean_guard_views_do_not_export_growing_prefixes() {
                 .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(1));
             let root = KernelTerm::intern(
                 KernelType::Program(ProgramType::Int32),
-                KernelTermNode::MachineIf {
+                KernelTermNode::If {
                     arguments: [guard.clone(), arm.clone(), arm.clone()],
                 },
             );

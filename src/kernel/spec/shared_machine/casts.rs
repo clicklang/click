@@ -73,7 +73,7 @@ pub(in crate::kernel) fn execution_machine_cast(
             node if owns_written_read(node) => {
                 Some(root.checking_machine_cast_preserving_sign_pairs(T::UInt64, T::Int64))
             }
-            KernelTermNode::MachineIf { arguments }
+            KernelTermNode::If { arguments }
                 if crate::kernel::BooleanOperandView::Shared(&arguments[0])
                     .constant()
                     .is_none() =>

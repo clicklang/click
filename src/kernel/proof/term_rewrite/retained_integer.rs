@@ -58,7 +58,7 @@ impl TermRewrite<'_> {
                         }
                     }
                     KernelTermNode::IntegerLiteral(_) | KernelTermNode::BoolLiteral(_) => {}
-                    KernelTermNode::IntegerIf { arguments } => {
+                    KernelTermNode::If { arguments } if term.ty() == &KernelType::Integer => {
                         if self.collected_conditions.is_some() {
                             // Native IntegerIf also emits its written guard as
                             // a candidate; common candidate output is separate.
@@ -66,7 +66,7 @@ impl TermRewrite<'_> {
                         }
                         pending.extend(arguments);
                     }
-                    KernelTermNode::BoolIf { arguments } => pending.extend(arguments),
+                    KernelTermNode::If { arguments } => pending.extend(arguments),
                     KernelTermNode::BoolEqual { arguments } => pending.extend(arguments),
                     KernelTermNode::IntegerOperation { arguments, .. } => pending.extend(arguments),
                     KernelTermNode::IntegerCompare { arguments, .. } => pending.extend(arguments),
@@ -225,7 +225,7 @@ impl TermRewrite<'_> {
                 continue;
             }
             let retained_fold_if = match term.node() {
-                KernelTermNode::IntegerIf { arguments } if self.condition_exact.is_none() => {
+                KernelTermNode::If { arguments } if self.condition_exact.is_none() => {
                     match arguments[0].node() {
                         KernelTermNode::BoolLiteral(_) | KernelTermNode::Variable(_) => true,
                         // These guards have a fixed-width native representation.
@@ -381,7 +381,7 @@ impl TermRewrite<'_> {
                         import.integer(&observed.into())
                     }
                 }
-                KernelTermNode::IntegerIf { arguments } => {
+                KernelTermNode::If { arguments } => {
                     if self.collected_conditions.is_some() && !fold_child {
                         return None;
                     }

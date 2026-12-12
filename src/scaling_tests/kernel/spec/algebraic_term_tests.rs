@@ -400,7 +400,7 @@ fn nested_algebraic_conditionals_retain_branches_with_linear_work() {
             panic!("retained conditional")
         };
         for _ in 0..size {
-            let KernelTermNode::AlgebraicIf { arguments } = root.node() else {
+            let KernelTermNode::If { arguments } = root.node() else {
                 panic!("nested conditional")
             };
             root = arguments[1].clone();

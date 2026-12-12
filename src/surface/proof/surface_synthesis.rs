@@ -5055,7 +5055,7 @@ fn synthesize_surface_atomic_proposition(
                 // A conditional there reads no sign either: its arms are
                 // spelled as written, not at the equality's `int64` filing,
                 // which would cast an unsigned arm and lower to a cast node.
-                crate::kernel::KernelTermNode::MachineIf { arguments }
+                crate::kernel::KernelTermNode::If { arguments }
                     if relation == CompareRelation::Equal =>
                 {
                     raise_conditional(
@@ -5075,7 +5075,7 @@ fn synthesize_surface_atomic_proposition(
                             crate::kernel::KernelTermImport::default()
                                 .machine(format, sibling)
                                 .node(),
-                            crate::kernel::KernelTermNode::MachineIf { .. }
+                            crate::kernel::KernelTermNode::If { .. }
                         )
                         && let Some(written) = written_wide_literal(literal) =>
                 {
@@ -5645,17 +5645,6 @@ fn raise_value_if_guard(
 }
 
 // Keep this construction outside the recursive general dispatch frame.
-fn raise_algebraic_if<'a>(
-    arguments: &'a [crate::kernel::KernelTerm; 3],
-    mut raise: impl FnMut(&'a crate::kernel::KernelTerm) -> Option<SyntaxTerm>,
-) -> Option<SyntaxTerm> {
-    Some(SyntaxTerm::If {
-        condition: Box::new(raise_value_if_guard(&arguments[0], raise(&arguments[0])?)),
-        then_branch: Box::new(raise(&arguments[1])?),
-        else_branch: Box::new(raise(&arguments[2])?),
-    })
-}
-
 // Complete pointer call arguments use their exact proof-local source name,
 // just as native arguments do. General pointer-expression synthesis can pick
 // an address spelling with different producer metadata; it is not this
@@ -5926,7 +5915,7 @@ fn raise_kernel_term_unaudited(
         "function-call"
     };
     let _frame = SurfaceSynthesisFrame::enter(category)?;
-    if let Node::BoolIf {
+    if let Node::If {
         arguments: [zero_test, if_true, if_false],
     } = term.node()
         && matches!(if_true.node(), Node::BoolLiteral(false))
@@ -5956,15 +5945,16 @@ fn raise_kernel_term_unaudited(
             bound_variables,
         );
     }
-    if matches!(
+    if (matches!(
         term.node(),
         Node::MachineBinary { .. }
             | Node::MachineUnary { .. }
             | Node::MachineCast { .. }
-            | Node::MachineIf { .. }
             | Node::WrittenMachine(_)
             | Node::MachineObservationInput { .. }
-    ) && let Some(named) = raise_named_machine_value(term, state)
+    ) || (matches!(term.node(), Node::If { .. })
+        && matches!(term.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())))
+        && let Some(named) = raise_named_machine_value(term, state)
     {
         return named;
     }
@@ -7399,6 +7389,25 @@ fn raise_conditional(
 ) -> Option<SyntaxTerm> {
     use crate::kernel::{KernelTermNode as Node, KernelType};
     let recurse = |term| raise_kernel_term(term, parameter_binding, state, bound_variables);
+    // Integer literals need their mathematical type on re-entry. Pointers
+    // and algebraic values keep the branch spellings of their own types.
+    if matches!(term.ty(), KernelType::Integer | KernelType::Algebraic(_))
+        || matches!(term.ty(), KernelType::Program(ty) if ty.is_pointer())
+    {
+        let arm = |i: usize| {
+            let value = recurse(&arguments[i])?;
+            Some(if term.ty() == &KernelType::Integer {
+                integer_typed_expression(value)
+            } else {
+                value
+            })
+        };
+        return Some(SyntaxTerm::If {
+            condition: Box::new(raise_value_if_guard(&arguments[0], recurse(&arguments[0])?)),
+            then_branch: Box::new(arm(1)?),
+            else_branch: Box::new(arm(2)?),
+        });
+    }
     let signed_reading_of_unsigned_variable = |term: &crate::kernel::KernelTerm| {
         let Node::Variable(variable) = term.node() else {
             return false;
@@ -7424,7 +7433,7 @@ fn raise_conditional(
                     .map_or(term.ty(), crate::kernel::KernelTerm::ty)
                     == &int64
             }
-            Node::MachineIf { arguments } => arguments[1..]
+            Node::If { arguments } => arguments[1..]
                 .iter()
                 .any(|arm| spells_int64_with(arm, unsigned_variable)),
             Node::Call { .. } => false,
@@ -7462,7 +7471,7 @@ fn raise_conditional(
         // An arm of a sign-agnostic 64-bit equality operand is spelled
         // at its own type, as the conditional was written; so is a
         // conditional nested in it.
-        if sign_agnostic && let Node::MachineIf { arguments } = term.node() {
+        if sign_agnostic && let Node::If { arguments } = term.node() {
             return raise_conditional(
                 term,
                 arguments,
@@ -7496,7 +7505,7 @@ fn raise_conditional(
             Some(expression)
         }
     };
-    let condition = if matches!(term.node(), Node::MachineIf { .. })
+    let condition = if matches!(term.ty(), KernelType::Program(_))
         && let Some(condition) =
             raise_machine_comparison_guard(&arguments[0], parameter_binding, state, bound_variables)
     {
@@ -7604,12 +7613,6 @@ fn raise_kernel_term_dispatch(
                 },
             }
         }
-        Node::AlgebraicIf { arguments } => raise_algebraic_if(arguments, recurse)?,
-        Node::IntegerIf { arguments } => SyntaxTerm::If {
-            condition: Box::new(raise_value_if_guard(&arguments[0], recurse(&arguments[0])?)),
-            then_branch: Box::new(integer_typed_expression(recurse(&arguments[1])?)),
-            else_branch: Box::new(integer_typed_expression(recurse(&arguments[2])?)),
-        },
         Node::IntegerOperation { .. } => unreachable!("integer operation dispatch"),
         Node::AlgebraicCall(call) => raise_call(
             &call.name,
@@ -7651,7 +7654,7 @@ fn raise_kernel_term_dispatch(
             }
         }
         Node::BoolLiteral(value) => bool_literal(*value),
-        Node::BoolIf { arguments } | Node::MachineIf { arguments } => raise_conditional(
+        Node::If { arguments } => raise_conditional(
             term,
             arguments,
             false,
@@ -8657,7 +8660,7 @@ fn wide_operand_sign(
                 crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int64, term);
             match root.node() {
                 crate::kernel::KernelTermNode::Call { .. }
-                | crate::kernel::KernelTermNode::MachineIf { .. } => {
+                | crate::kernel::KernelTermNode::If { .. } => {
                     wide_kernel_term_sign(&root, parameter_binding, state)
                 }
                 _ => WideOperandSign::Signed,
@@ -8705,7 +8708,7 @@ fn wide_kernel_term_sign(
         Node::Variable(variable) if variable_spells_uint64(*variable, parameter_binding, state) => {
             WideOperandSign::Unsigned
         }
-        Node::MachineIf { arguments } => {
+        Node::If { arguments } => {
             let mut saw_unsigned = false;
             for arm in &arguments[1..] {
                 match wide_kernel_term_sign(arm, parameter_binding, state) {
@@ -8924,7 +8927,7 @@ fn synthesize_unsigned_wide_operand(
                 crate::kernel::KernelTermNode::Call { name, arguments } => {
                     raise_call(name, arguments, parameter_binding, state, bound_variables)
                 }
-                crate::kernel::KernelTermNode::MachineIf { arguments } => raise_conditional(
+                crate::kernel::KernelTermNode::If { arguments } => raise_conditional(
                     &root,
                     arguments,
                     true,

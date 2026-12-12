@@ -181,10 +181,10 @@ pub(super) fn collect_common_memory_loads(
             | KernelTermNode::BoolEqual { arguments } => {
                 pending.extend(arguments.iter().rev().map(|child| (child, None)));
             }
-            KernelTermNode::BoolIf { arguments } => {
+            KernelTermNode::If { arguments } if term.ty() == &KernelType::Bool => {
                 pending.extend(arguments.iter().rev().map(|child| (child, None)));
             }
-            KernelTermNode::IntegerIf { arguments } | KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 pending.push((&arguments[2], width));
                 pending.push((&arguments[1], width));
                 pending.push((&arguments[0], None));

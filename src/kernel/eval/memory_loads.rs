@@ -4747,7 +4747,7 @@ fn with_selected_read_over_write<T>(
                 KernelTermNode::MachineCast { .. }
                     | KernelTermNode::IntegerToMachine { .. }
                     | KernelTermNode::BoolCast { .. }
-                    | KernelTermNode::MachineIf { .. }
+                    | KernelTermNode::If { .. }
             ) {
             // The proof reader also understands the retained decoding of
             // these explicit written conversions and conditionals.
@@ -7620,7 +7620,7 @@ fn shared_float_mentions_a_memory_load(root: &KernelTerm) -> bool {
             | KernelTermNode::MachineBinary { .. }
             | KernelTermNode::MachineUnary { .. }
             | KernelTermNode::MachineCast { .. } => pending.extend(term.children()),
-            KernelTermNode::MachineIf { arguments } => {
+            KernelTermNode::If { arguments } => {
                 if shared_condition_mentions_a_memory_load(&arguments[0]) {
                     return true;
                 }
@@ -13740,7 +13740,7 @@ mod pointer_read_value_definition_tests {
                     panic!("shared count");
                 };
                 assert_eq!(root, &count);
-                let KernelTermNode::MachineIf { arguments } = root.node() else {
+                let KernelTermNode::If { arguments } = root.node() else {
                     panic!("stored conditional");
                 };
                 assert_eq!(arguments, &[guard, yes, no]);

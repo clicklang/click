@@ -939,7 +939,7 @@ pub(crate) fn integer_condition_alpha_key(
         .any(|operand| matches!(operand.node(), KernelTermNode::Fold(_)));
     let conditional_equality = *operator == IntegerComparisonOperator::Equal
         && arguments.iter().any(|operand| match operand.node() {
-            KernelTermNode::IntegerIf { .. } | KernelTermNode::MachineIf { .. } => true,
+            KernelTermNode::If { .. } => true,
             KernelTermNode::MachineObservation { operand, .. } => {
                 operand.has_machine_conditionals()
             }

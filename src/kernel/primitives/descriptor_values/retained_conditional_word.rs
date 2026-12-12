@@ -91,7 +91,7 @@ impl RetainedConditionalWord {
                 continue;
             }
             crate::instrumentation::record_deterministic_work(1);
-            let KernelTermNode::MachineIf {
+            let KernelTermNode::If {
                 arguments: [condition, yes, no],
             } = term.node()
             else {

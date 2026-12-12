@@ -8806,7 +8806,7 @@ impl PureFactContext {
                 KernelTermNode::BoolLiteral(_)
                     | KernelTermNode::Variable(_)
                     | KernelTermNode::BoolEqual { .. }
-                    | KernelTermNode::BoolIf { .. }
+                    | KernelTermNode::If { .. }
             ) {
                 return self.assume_retained_boolean(source, None, value, known);
             }

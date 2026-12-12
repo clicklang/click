@@ -728,7 +728,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     write_havoc_call(&mut identity, &call);
                 } else if let Some(variable) = view.variable() {
                     let _ = write!(identity, "cv{};", variable.0);
-                } else if let KernelTermNode::BoolIf { arguments } = root.node() {
+                } else if let KernelTermNode::If { arguments } = root.node() {
                     push_havoc_connective(
                         &mut identity,
                         &mut tasks,
@@ -2867,7 +2867,7 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
         N::MachineCast { encoding, .. } => HeldMachineShape::Cast(*encoding),
         N::BoolCast { .. } => HeldMachineShape::BoolCast,
         N::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
-        N::MachineIf { .. } => HeldMachineShape::Conditional,
+        N::If { .. } => HeldMachineShape::Conditional,
         N::MemoryLoad { .. } => HeldMachineShape::Read,
         N::IntegerAddress { .. } => HeldMachineShape::Address,
         N::Fold(_) => HeldMachineShape::Fold,

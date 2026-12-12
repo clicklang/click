@@ -141,7 +141,7 @@ pub(super) fn algebraic_integer_variables(root: &KernelTerm, free: bool) -> Vari
         }
         crate::instrumentation::record_deterministic_work(1);
         match term.node() {
-            KernelTermNode::AlgebraicIf { arguments } => pending.extend(arguments.iter().rev()),
+            KernelTermNode::If { arguments } => pending.extend(arguments.iter().rev()),
             KernelTermNode::AlgebraicCall(call) => {
                 for argument in call.arguments.iter().rev() {
                     if matches!(argument.ty(), KernelType::Algebraic(_)) {
@@ -237,7 +237,7 @@ pub(super) fn common_variables(
                 term.node(),
                 KernelTermNode::Constructor(_)
                     | KernelTermNode::AlgebraicCall(_)
-                    | KernelTermNode::AlgebraicIf { .. }
+                    | KernelTermNode::If { .. }
             )
         {
             summaries.insert(term.id(), algebraic_integer_variables(term, false));
@@ -1687,7 +1687,7 @@ mod tests {
         let mut common =
             KernelFold::import_integer(&mut KernelTermImport::default(), &source).unwrap();
         let guard = SharedPureApplication::intern("guard".into(), vec![value(31), integer(32)]);
-        let KernelTermNode::IntegerIf { arguments } = common.arguments[3].node() else {
+        let KernelTermNode::If { arguments } = common.arguments[3].node() else {
             panic!("expected raw conditional")
         };
         common.arguments[3] = KernelTerm::integer_if_raw([

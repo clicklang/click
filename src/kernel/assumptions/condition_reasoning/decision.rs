@@ -3091,7 +3091,7 @@ fn has_symbolic_machine_match_scrutinee(matched: &crate::kernel::KernelMatch) ->
         KernelTermNode::Variable(_)
             | KernelTermNode::AlgebraicCall(_)
             | KernelTermNode::AlgebraicRead(_)
-            | KernelTermNode::AlgebraicIf { .. }
+            | KernelTermNode::If { .. }
             | KernelTermNode::Match(_)
     )
 }

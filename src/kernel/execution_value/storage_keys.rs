@@ -114,7 +114,7 @@ impl ConditionStorageKey {
     }
     pub(in crate::kernel) fn shared(root: &KernelTerm) -> Self {
         match root.node() {
-            KernelTermNode::BoolIf { arguments } => Self::new(ConditionShape::If(
+            KernelTermNode::If { arguments } => Self::new(ConditionShape::If(
                 arguments.each_ref().map(KernelTerm::condition_storage_key),
             )),
             KernelTermNode::BoolEqual { arguments } => Self::new(ConditionShape::Equal(
@@ -502,7 +502,7 @@ pub(in crate::kernel) fn condition_for_root(source: &KernelTerm) -> ConditionSto
             }
             if !finish {
                 match root.node() {
-                    KernelTermNode::BoolIf { arguments } => {
+                    KernelTermNode::If { arguments } => {
                         pending.push((root, true));
                         pending.extend(arguments.iter().rev().map(|child| (child, false)));
                         continue;

@@ -77,7 +77,7 @@ fn identical_conditional_arms_normalize_without_revisiting_shared_suffixes() {
                 value = join(&guard, &value, &value);
                 assert!(matches!(
                     value.shared().unwrap().node(),
-                    KernelTermNode::MachineIf { .. }
+                    KernelTermNode::If { .. }
                 ));
             }
         });
@@ -186,7 +186,7 @@ fn nested_closed_comparison_conditionals_lower_with_linear_work() {
                 lower_closed_order_if(&expression, &PureFactContext::new())
             });
             assert!(
-                matches!(path.value, SpecValue::Shared(ref root) if matches!(root.node(), KernelTermNode::MachineIf { .. }))
+                matches!(path.value, SpecValue::Shared(ref root) if matches!(root.node(), KernelTermNode::If { .. }))
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(work < size * 512, "{size} conditionals: {work}");
@@ -474,7 +474,7 @@ fn nested_reflexive_conditionals_lower_with_linear_work() {
                 lower_closed_order_if(&expression, &PureFactContext::new())
             });
             assert!(
-                matches!(path.value, SpecValue::Shared(ref root) if matches!(root.node(), KernelTermNode::MachineIf { .. }))
+                matches!(path.value, SpecValue::Shared(ref root) if matches!(root.node(), KernelTermNode::If { .. }))
             );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(work < size * 512, "{size} conditionals: {work}");
@@ -883,7 +883,7 @@ fn closed_integer_conditional_lowering_ignores_ambient_bounds() {
         });
         assert!(matches!(
             path.value.into_kernel().node(),
-            KernelTermNode::IntegerIf { .. }
+            KernelTermNode::If { .. }
         ));
         assert!(path.obligations.is_empty());
         assert!(

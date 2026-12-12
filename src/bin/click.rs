@@ -3033,7 +3033,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
     }
 
     #[test]
-    fn symbolic_pointer_conditional_reports_unsupported_in_a_requirement() {
+    fn symbolic_pointer_conditional_comparisons_in_a_requirement() {
         let directory = tempfile::tempdir().unwrap();
         fs::write(
             directory.path().join("f.c"),
@@ -3053,14 +3053,9 @@ int32 f() { ensures result == 2; } by { step(); close(); }
         };
 
         let conditional = "(if flag == 0 { p } else { q }) != 0";
-        let error = verify(conditional).unwrap_err();
-        assert!(error.starts_with("unsupported:\n"), "{error}");
-        assert!(
-            error.contains("symbolic choice between distinct pointers"),
-            "{error}"
-        );
-        assert!(error.contains("using `or`"), "{error}");
-        assert!(error.contains(conditional), "{error}");
+        verify(conditional).unwrap();
+        verify("(if flag == 0 { 0 } else { q }) == p").unwrap();
+        verify("q != (if flag == 0 { p } else { 0 })").unwrap();
         verify("(flag == 0 and p != 0) or (flag != 0 and q != 0)").unwrap();
         verify(&format!("true or {conditional}")).unwrap();
     }

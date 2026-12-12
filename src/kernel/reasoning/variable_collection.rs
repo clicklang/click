@@ -1395,7 +1395,7 @@ pub(in crate::kernel) fn collect_algebraic_root_bitvector_variables(
                 let (point, pointer, kind) = read.written_read_parts();
                 collect_machine_read_variables(point, pointer, kind, variables);
             }
-            (KernelType::Algebraic(_), KernelTermNode::AlgebraicIf { arguments }) => {
+            (KernelType::Algebraic(_), KernelTermNode::If { arguments }) => {
                 let carrier = KernelTerm::machine_if_shared(
                     MachineIntegerType::Int32,
                     [
@@ -4104,7 +4104,7 @@ fn collect_integer_root_variables(
                 variables,
             );
         }
-        KernelTermNode::IntegerIf {
+        KernelTermNode::If {
             arguments: [guard, yes, no],
         } => {
             let condition =
@@ -5381,9 +5381,8 @@ impl RetainedIntegerScopeSummaries {
 
             let children = match term.node() {
                 Node::IntegerOperation { .. }
-                | Node::IntegerIf { .. }
+                | Node::If { .. }
                 | Node::IntegerCompare { .. }
-                | Node::BoolIf { .. }
                 | Node::BoolEqual { .. }
                 | Node::Call { .. }
                     if matches!(term.ty(), KernelType::Integer | KernelType::Bool) =>

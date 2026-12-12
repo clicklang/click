@@ -146,7 +146,7 @@ fn integer_arm(
     other: &SharedIntegerTerm,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    if let KernelTermNode::IntegerIf {
+    if let KernelTermNode::If {
         arguments: [guard, then_term, else_term],
     } = value.root().node()
     {

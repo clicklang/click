@@ -5329,7 +5329,7 @@ impl AlgebraicArgument {
                 root.node(),
                 Node::Match(_)
                     | Node::AlgebraicCall(_)
-                    | Node::AlgebraicIf { .. }
+                    | Node::If { .. }
                     | Node::AlgebraicRead(_)
                     | Node::Constructor(_)
                     | Node::Variable(_)

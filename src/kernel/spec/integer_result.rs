@@ -30,19 +30,11 @@ impl IntegerResult {
     }
     pub(super) fn conditional(condition: KernelTerm, then_value: Self, else_value: Self) -> Self {
         crate::instrumentation::record_deterministic_work(1);
-        match condition.node() {
-            KernelTermNode::BoolLiteral(true) => return then_value,
-            KernelTermNode::BoolLiteral(false) => return else_value,
-            _ => {}
-        }
-        if then_value.same_native_syntax(&else_value) {
-            return then_value;
-        }
-        Self(KernelTerm::integer_if_raw([
-            condition,
-            then_value.0,
-            else_value.0,
-        ]))
+        Self(KernelTerm::conditional(
+            KernelType::Integer,
+            [condition, then_value.0, else_value.0],
+            false,
+        ))
     }
 
     fn same_native_syntax(&self, other: &Self) -> bool {
@@ -131,10 +123,7 @@ impl KernelTerm {
                 ) if a == b => {
                     pending.extend(aa.iter().zip(ba));
                 }
-                (
-                    KernelTermNode::IntegerIf { arguments: a },
-                    KernelTermNode::IntegerIf { arguments: b },
-                ) => {
+                (KernelTermNode::If { arguments: a }, KernelTermNode::If { arguments: b }) => {
                     if a[0].condition_storage_key() != b[0].condition_storage_key() {
                         return false;
                     }

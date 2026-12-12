@@ -136,6 +136,8 @@ authorities.
 
 ## Memory safety and postconditions
 
+- `mdtests/reveal_pointer_conditional.md` checks a pointer or null returned by a pure function.
+- `mdtests/pointer_conditional_reversed.md` rejects swapped pointer arms.
 - `mdtests/pointer_range.md`: basic pointer viewability.
 - `mdtests/pointer_range_missing_requires.md`: missing viewable range fails.
 - `mdtests/fill3_memory_postconditions.md`: post-state memory facts.
