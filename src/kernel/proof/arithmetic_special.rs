@@ -3532,10 +3532,15 @@ pub(crate) fn signed_quotient_bridge_requirement(goal: &Proposition) -> Option<P
         return None;
     };
     for (native, exact) in [(&left, &right), (&right, &left)] {
-        let IntegerTerm::Machine(native) = native.as_ref() else {
+        let crate::kernel::IntegerNode::Machine(native) = native.node() else {
             continue;
         };
-        let IntegerTerm::TruncatingQuotient(a, b) = exact.as_ref() else {
+        let crate::kernel::IntegerNode::Binary(
+            crate::kernel::KernelIntegerOperator::TruncatingQuotient,
+            a,
+            b,
+        ) = exact.node()
+        else {
             continue;
         };
         let Some((
@@ -3550,14 +3555,12 @@ pub(crate) fn signed_quotient_bridge_requirement(goal: &Proposition) -> Option<P
             continue;
         }
         let observe = |operand: crate::kernel::MachineOperandView<'_>| {
-            IntegerTerm::Machine(operand.retain(width))
+            crate::kernel::SharedIntegerTerm::from(IntegerTerm::Machine(operand.retain(width)))
         };
-        if observe(dividend).value_read() == a.value_read()
-            && observe(divisor).value_read() == b.value_read()
-        {
+        if same_reading(&observe(dividend), &a) && same_reading(&observe(divisor), &b) {
             return Some(Proposition::condition_is(
                 crate::kernel::IntegerComparisonOperator::GreaterThan
-                    .condition(b.as_ref().clone(), IntegerTerm::constant_i64(0)),
+                    .shared_condition(b, IntegerTerm::constant_i64(0).into()),
                 true,
             ));
         }
