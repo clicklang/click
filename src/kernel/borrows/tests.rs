@@ -951,6 +951,53 @@ fn mutex_owner(epoch: Option<u64>) -> ResourceFact {
     }))
 }
 
+#[test]
+fn ordinary_and_worker_returns_surrender_only_the_planned_mutex_use() {
+    let assumptions = PureFactContext::new();
+    let resources = ResourceContext::new().unchecked_with_fact(mutex_owner(Some(1)));
+    let requirement = checked(ResourceFact::own(Resource::MutexUse(
+        crate::kernel::MutexUseIdentity {
+            mutex: Address::new("mutex".into(), AddressOffset::constant(0)),
+            initialization: None,
+            binding: None,
+            protected: None,
+        },
+    )));
+    let output = owned("result");
+    for worker in [false, true] {
+        let (ledger, caller, callee) = participants();
+        let plan = plan_stable_view_transfer_with_bindings_and_composites_for_worker(
+            &resources,
+            std::slice::from_ref(&requirement),
+            &assumptions,
+            &ledger,
+            caller,
+            callee,
+            &BorrowBindings::default(),
+            &BTreeMap::new(),
+            worker,
+        )
+        .unwrap();
+        let returned = plan
+            .callee_resources
+            .clone()
+            .unchecked_with_fact(output.clone());
+        let residual = plan
+            .without_returned_mutex_uses(returned, &assumptions)
+            .unwrap();
+        assert_eq!(residual.facts().len(), 1);
+        assert!(residual.contains_exact_representation(&output));
+
+        // The same address without the lent share cannot satisfy this return.
+        let unbound = residual.unchecked_with_fact(requirement.fact.clone());
+        assert_eq!(
+            plan.without_returned_mutex_uses(unbound, &assumptions)
+                .unwrap_err(),
+            &plan.mutex_use_requirements[&requirement.fact],
+        );
+    }
+}
+
 fn abstract_mutex_input() -> (
     BorrowLedger,
     BorrowParticipantId,
@@ -2509,12 +2556,11 @@ fn checked_call_evidence_rejects_stale_or_swapped_recovery() {
         .clone()
         .recover_stable_views(&assumptions, &BTreeMap::new(), &[])
         .unwrap();
-    let recovery_subject = recovery.diagnostic_subject();
-    assert!(
-        recovery_subject.borrow_id().is_some()
-            || recovery_subject.scope_id().is_some()
-            || recovery_subject.share_id().is_some()
-            || recovery_subject.support_id().is_some()
+    assert_eq!(
+        recovery
+            .recheck_transitions(&planned_ledger, caller)
+            .unwrap(),
+        recovery.terminal_ledger,
     );
     let evidence = CheckedBorrowCallEvidence::new(
         plan,

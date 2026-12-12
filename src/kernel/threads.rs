@@ -1267,17 +1267,10 @@ impl ThreadContext {
         if self.parent.borrow_participant() != Some(completion.plan.caller_participant()) {
             return Err("completion right belongs to a different parent");
         }
-        // The worker's preserved `mutex_use` inputs are borrows of the parent's
-        // authority, not outputs. The sequential return strips them before
-        // borrow recovery restores the lent source, and join does the same;
-        // otherwise the parent would hold the worker's use beside the
-        // `mutex_live` or retained share that recovery returns.
-        let mut outputs = completion.outputs.clone();
-        for fact in completion.plan.mutex_use_requirements.values() {
-            outputs = outputs
-                .without_fact_delaying_normalization(fact, assumptions)
-                .ok_or("worker did not return its mutex use")?;
-        }
+        let outputs = completion
+            .plan
+            .without_returned_mutex_uses(completion.outputs.clone(), assumptions)
+            .map_err(|_| "worker did not return its mutex use")?;
         // The parent receipt advances only through checked create/join
         // construction. A public ownership mutation invalidates it; private
         // scalar bookkeeping and writes do not change the owned partition.
@@ -1330,13 +1323,6 @@ impl ThreadContext {
                 assumptions,
             )
             .map_err(|_| "worker borrows cannot be recovered in the current parent context")?;
-        if recovery
-            .recheck_transitions(ledger, completion.plan.caller_participant())
-            .map_err(|_| "worker borrow recovery evidence is invalid")?
-            != recovery.terminal_ledger
-        {
-            return Err("worker borrow recovery evidence is invalid");
-        }
         let after_borrows = recovery.ledger.clone();
         let mut next = self.clone();
         if let Some(creation) = &completion.creation {

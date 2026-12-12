@@ -1114,14 +1114,11 @@ fn recover_candidate_stable_view_resources(
         })
         .map(|input| input.binding.clone())
         .collect::<Vec<_>>();
-    let mut residual = return_resources;
-    for fact in plan.mutex_use_requirements.values() {
-        residual = residual
-            .without_fact_delaying_normalization(fact, assumptions)
-            .ok_or_else(|| RuntimeError::MissingResource {
-                resource: Box::new(fact.clone()),
-            })?;
-    }
+    let mut residual = plan
+        .without_returned_mutex_uses(return_resources, assumptions)
+        .map_err(|missing| RuntimeError::MissingResource {
+            resource: Box::new(missing.clone()),
+        })?;
 
     // A return view can only survive the call scope when it is one of the
     // checked child views that entered the call, when the caller already held
@@ -1232,21 +1229,11 @@ fn recover_candidate_stable_view_resources(
     let borrow_evidence = Arc::new(CheckedBorrowCallEvidence::new(
         plan.clone(),
         recovery.ledger.clone(),
-        recovery.terminal_ledger.clone(),
-        recovery.transitions.clone(),
-        recovery.hold_base_ledger.clone(),
-        recovery.hold_transitions.clone(),
+        recovery.terminal_ledger,
+        recovery.transitions,
+        recovery.hold_base_ledger,
+        recovery.hold_transitions,
     ));
-    // Recheck the kernel-issued discharge evidence from the exact callee root
-    // before installing the canonical predecessor root in the caller state.
-    recovery
-        .recheck_transitions(actual_ledger, plan.caller_participant())
-        .map_err(|error| {
-            RuntimeError::BorrowRefusal(Box::new(error.diagnostic_with_subject(
-                BorrowRefusalOperation::Recovery,
-                recovery.diagnostic_subject(),
-            )))
-        })?;
     let recovered_ledger = recovery.ledger;
     let mut recovered_resources = recovery.resources;
     let mut recovered_bindings = recovery.view_bindings;
