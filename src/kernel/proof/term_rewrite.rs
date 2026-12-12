@@ -2669,6 +2669,21 @@ fn exhausted_algebraic(term: &AlgebraicTerm) -> AlgebraicTerm {
     }
 }
 
+/// [`exhausted_integer`] of a shared term, read from its node.
+fn exhausted_shared_integer(term: &SharedIntegerTerm) -> IntegerTerm {
+    match term.node() {
+        IntegerNode::Variable(variable) => IntegerTerm::Variable(variable),
+        IntegerNode::Match(matched) => match matched.integer_scrutinee() {
+            Ok(scrutinee) => IntegerTerm::AlgebraicMatch {
+                scrutinee: Box::new(exhausted_algebraic(&scrutinee)),
+                arms: Vec::new(),
+            },
+            Err(_) => IntegerTerm::constant_i64(0),
+        },
+        _ => IntegerTerm::constant_i64(0),
+    }
+}
+
 fn exhausted_integer(term: &IntegerTerm) -> IntegerTerm {
     match term {
         IntegerTerm::AlgebraicMatch { scrutinee, .. } => IntegerTerm::AlgebraicMatch {
@@ -6304,8 +6319,10 @@ impl<'a> TermRewrite<'a> {
         retain_match: bool,
     ) -> IntegerTerm {
         let input = || native_input.unwrap_or_else(|| shared.as_ref());
+        let exhausted =
+            || native_input.map_or_else(|| exhausted_shared_integer(shared), exhausted_integer);
         if self.checked_work_exhausted() {
-            return exhausted_integer(input());
+            return exhausted();
         }
         let retain_match = retain_match && matches!(shared.root().node(), KernelTermNode::Match(_));
         let cache_key = (
@@ -6319,7 +6336,7 @@ impl<'a> TermRewrite<'a> {
         }
         self.visit();
         if self.checked_work_exhausted() {
-            return exhausted_integer(input());
+            return exhausted();
         }
         // An occurrence is matched up to its observations' value relations
         // (rule W): `to_integer(count as uint32 as int32)` occurs in a goal
@@ -6333,7 +6350,7 @@ impl<'a> TermRewrite<'a> {
             };
             self.charge_rewrite_work(work);
             if self.checked_work_exhausted() {
-                return exhausted_integer(input());
+                return exhausted();
             }
             self.changed = true;
             // Do not recursively rewrite the replacement. Matching uses
@@ -6349,7 +6366,7 @@ impl<'a> TermRewrite<'a> {
         {
             let result = match result {
                 Ok(result) if !self.checked_work_exhausted() => result,
-                Ok(_) => return exhausted_integer(input()),
+                Ok(_) => return exhausted(),
                 Err(exhausted) => return exhausted,
             };
             self.integer_cache.insert(cache_key, result.clone());
@@ -6372,114 +6389,16 @@ impl<'a> TermRewrite<'a> {
                 input().clone()
             }
             IntegerTerm::Variable(variable) => self.rewrite_integer_variable(*variable),
-            IntegerTerm::PureFunctionApplication(application)
-                if let Some(operands) = self.mixed_integer_call_operands(application) =>
-            {
-                let Some(rewritten) = self.replay_mixed_integer_call(application, operands) else {
-                    if self.refusal_status().is_none() {
-                        self.unsupported_integer_scope = true;
-                    }
-                    return exhausted_integer(input());
-                };
-                IntegerTerm::PureFunctionApplication(rewritten)
-            }
             IntegerTerm::PureFunctionApplication(application) => {
-                let mut arguments = Vec::with_capacity(application.arguments().len());
-                for argument in application.arguments() {
-                    arguments.push(self.argument(argument));
-                    if self.checked_work_exhausted() {
-                        return exhausted_integer(input());
-                    }
-                }
-                IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_declared(
-                    application.name().to_string(),
-                    arguments,
-                    application.declared().clone(),
-                ))
-            }
-            IntegerTerm::Machine(value) => {
-                // Every rewrite mode retains the shared arithmetic traversal;
-                // conditional reductions consult only their selected guards.
-                // An observation retained only in its written form is
-                // imported, so it takes the same traversal.
-                let imported = value
-                    .shared_operand()
-                    .is_none()
-                    .then(|| KernelTermImport::default().machine(value.ty(), value.value()));
-                if let Some(root) = value.shared_operand().or(imported.as_ref())
-                    && let Some(result) = self.shared_machine_operand(root)
-                {
-                    let changed = result != *root;
-                    if imported.is_some() && !changed {
-                        // An untouched written observation keeps its handle.
-                        let result = input().clone();
-                        self.integer_cache.insert(cache_key, result.clone());
-                        return result;
-                    }
-                    let operand = MachineOperandView::Shared(&result);
-                    // A substituted carrier need not admit the observation's
-                    // numeric reading (for example a full-width unsigned
-                    // literal in a signed conversion). Preserve that typed
-                    // machine observation, as the native path below does.
-                    let result = if self.integer_exact.is_some() {
-                        IntegerTerm::Machine(operand.retain(value.ty()))
-                    } else {
-                        operand
-                            .observe(value.ty())
-                            .unwrap_or_else(|| IntegerTerm::Machine(operand.retain(value.ty())))
-                    };
-                    // A changed observation must use the same numeric opaque
-                    // keys as freshly lowered syntax. A no-op keeps its exact
-                    // retained handle, including producer metadata.
-                    let result = match result {
-                        IntegerTerm::Machine(machine) if changed => {
-                            if let Some(root) = machine.shared_operand() {
-                                IntegerTerm::Machine(
-                                    SharedMachineIntegerTerm::observe_shared(
-                                        machine.ty(),
-                                        root.clone(),
-                                    )
-                                    .expect("rewritten machine observation"),
-                                )
-                            } else {
-                                IntegerTerm::Machine(machine)
-                            }
-                        }
-                        result => result,
-                    };
-                    self.integer_cache.insert(cache_key, result.clone());
-                    return result;
-                }
-                if self.refusal().is_some() {
-                    return exhausted_integer(input());
-                }
-                let bits = self.bits(value.value());
-                if self.checked_work_exhausted() {
-                    return exhausted_integer(input());
-                }
-                // The mathematical observation of a machine *constant* is that
-                // constant: `from_machine` folds it and keeps the carrier
-                // whenever the bits are still symbolic. Without this, a rewrite
-                // that resolves the observed machine term to a literal leaves
-                // `to_integer(1)` beside the `1` a reader wrote, and the two
-                // are the same Integer. This folds one already-decided
-                // observation, never a symbolic expression.
-                if self.integer_exact.is_some() {
-                    // Preserve the observation's carrier and cast syntax even
-                    // when an explicit Integer payload was substituted.
-                    IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
-                        value.ty(),
-                        bits,
-                    ))
-                } else {
-                    IntegerTerm::from_machine(value.ty(), bits.clone()).unwrap_or_else(|| {
-                        IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
-                            value.ty(),
-                            bits,
-                        ))
-                    })
+                match self.integer_application(application) {
+                    Ok(result) => result,
+                    Err(exhausted) => return exhausted,
                 }
             }
+            IntegerTerm::Machine(value) => match self.integer_observation(value) {
+                Ok(result) => result,
+                Err(exhausted) => return exhausted,
+            },
             // Rewriting preserves the symbolic DAG. In particular, it must
             // not fold a repeated symbolic expression into a giant literal.
             IntegerTerm::Negate(value) => IntegerTerm::Negate(self.integer_shared(value).into()),
@@ -6534,43 +6453,10 @@ impl<'a> TermRewrite<'a> {
                 condition,
                 then_term,
                 else_term,
-            } => {
-                // As a machine conditional: a rewrite that decides the
-                // condition leaves the arm it selects, and arms the rewrite
-                // made equal decide nothing either.
-                let keep_closed = (self.integer_variables.is_some()
-                    || MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get))
-                    && !condition.producer_view().is_bool_value_form()
-                    && self.preserves_closed_value_conditional(condition.producer_view());
-                let preserve = self.integer_exact.is_some() || keep_closed;
-                let condition = self.rewrite_conditional_guard(condition, preserve);
-                if self.checked_work_exhausted() {
-                    return exhausted_integer(input());
-                }
-                if !preserve && let Some(value) = condition.producer_view().constant() {
-                    let result = self.integer_shared(if value { then_term } else { else_term });
-                    if self.checked_work_exhausted() {
-                        return exhausted_integer(input());
-                    }
-                    self.integer_cache.insert(cache_key, result.clone());
-                    return result;
-                }
-                let then_term = self.integer_shared(then_term);
-                let else_term = self.integer_shared(else_term);
-                // Arms the rewrite made equal are one term in either mode:
-                // like dropping a rewritten `+ 0` above, it only deletes a
-                // node, and keeping it would leave `if c { y } else { y }`
-                // beside the `y` every producer builds.
-                if !keep_closed && (!preserve || then_term == else_term) {
-                    IntegerTerm::if_then_else_stored(condition, then_term, else_term)
-                } else {
-                    IntegerTerm::If {
-                        condition,
-                        then_term: then_term.into(),
-                        else_term: else_term.into(),
-                    }
-                }
-            }
+            } => match self.integer_conditional(condition, then_term, else_term) {
+                Ok(result) => result,
+                Err(exhausted) => return exhausted,
+            },
         };
         if self.checked_work_exhausted() {
             return exhausted_integer(input());
@@ -6579,8 +6465,166 @@ impl<'a> TermRewrite<'a> {
         result
     }
 
-    /// The literal, variable, arithmetic, fold and match arms of
-    /// `integer_shared_with_match_retention`, read from the shared node.
+    /// A machine observation's rewrite, shared by the native and node arms.
+    /// `Err` is the exhausted result, returned uncached.
+    fn integer_observation(
+        &mut self,
+        value: &SharedMachineIntegerTerm,
+    ) -> Result<IntegerTerm, IntegerTerm> {
+        // Every rewrite mode retains the shared arithmetic traversal;
+        // conditional reductions consult only their selected guards.
+        // An observation retained only in its written form is
+        // imported, so it takes the same traversal.
+        let imported = value
+            .shared_operand()
+            .is_none()
+            .then(|| KernelTermImport::default().machine(value.ty(), value.value()));
+        if let Some(root) = value.shared_operand().or(imported.as_ref())
+            && let Some(result) = self.shared_machine_operand(root)
+        {
+            let changed = result != *root;
+            if imported.is_some() && !changed {
+                // An untouched written observation keeps its handle.
+                return Ok(IntegerTerm::Machine(value.clone()));
+            }
+            let operand = MachineOperandView::Shared(&result);
+            // A substituted carrier need not admit the observation's
+            // numeric reading (for example a full-width unsigned
+            // literal in a signed conversion). Preserve that typed
+            // machine observation, as the native path below does.
+            let result = if self.integer_exact.is_some() {
+                IntegerTerm::Machine(operand.retain(value.ty()))
+            } else {
+                operand
+                    .observe(value.ty())
+                    .unwrap_or_else(|| IntegerTerm::Machine(operand.retain(value.ty())))
+            };
+            // A changed observation must use the same numeric opaque
+            // keys as freshly lowered syntax. A no-op keeps its exact
+            // retained handle, including producer metadata.
+            let result = match result {
+                IntegerTerm::Machine(machine) if changed => {
+                    if let Some(root) = machine.shared_operand() {
+                        IntegerTerm::Machine(
+                            SharedMachineIntegerTerm::observe_shared(machine.ty(), root.clone())
+                                .expect("rewritten machine observation"),
+                        )
+                    } else {
+                        IntegerTerm::Machine(machine)
+                    }
+                }
+                result => result,
+            };
+            return Ok(result);
+        }
+        if self.refusal().is_some() {
+            return Err(IntegerTerm::constant_i64(0));
+        }
+        let bits = self.bits(value.value());
+        if self.checked_work_exhausted() {
+            return Err(IntegerTerm::constant_i64(0));
+        }
+        // The mathematical observation of a machine *constant* is that
+        // constant: `from_machine` folds it and keeps the carrier
+        // whenever the bits are still symbolic. Without this, a rewrite
+        // that resolves the observed machine term to a literal leaves
+        // `to_integer(1)` beside the `1` a reader wrote, and the two
+        // are the same Integer. This folds one already-decided
+        // observation, never a symbolic expression.
+        Ok(if self.integer_exact.is_some() {
+            // Preserve the observation's carrier and cast syntax even
+            // when an explicit Integer payload was substituted.
+            IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
+                value.ty(),
+                bits,
+            ))
+        } else {
+            IntegerTerm::from_machine(value.ty(), bits.clone()).unwrap_or_else(|| {
+                IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
+                    value.ty(),
+                    bits,
+                ))
+            })
+        })
+    }
+
+    /// An opaque Integer application's rewrite, shared by the native and
+    /// node arms. `Err` is the exhausted result, returned uncached.
+    fn integer_application(
+        &mut self,
+        application: &SharedPureApplication,
+    ) -> Result<IntegerTerm, IntegerTerm> {
+        if let Some(operands) = self.mixed_integer_call_operands(application) {
+            let Some(rewritten) = self.replay_mixed_integer_call(application, operands) else {
+                if self.refusal_status().is_none() {
+                    self.unsupported_integer_scope = true;
+                }
+                return Err(IntegerTerm::constant_i64(0));
+            };
+            return Ok(IntegerTerm::PureFunctionApplication(rewritten));
+        }
+        let mut arguments = Vec::with_capacity(application.arguments().len());
+        for argument in application.arguments() {
+            arguments.push(self.argument(argument));
+            if self.checked_work_exhausted() {
+                return Err(IntegerTerm::constant_i64(0));
+            }
+        }
+        Ok(IntegerTerm::PureFunctionApplication(
+            SharedPureApplication::intern_declared(
+                application.name().to_string(),
+                arguments,
+                application.declared().clone(),
+            ),
+        ))
+    }
+
+    /// An Integer conditional's rewrite, shared by the native and node arms.
+    /// `Err` is the exhausted result, returned uncached.
+    fn integer_conditional(
+        &mut self,
+        condition: &StoredConditionTerm,
+        then_term: &SharedIntegerTerm,
+        else_term: &SharedIntegerTerm,
+    ) -> Result<IntegerTerm, IntegerTerm> {
+        // As a machine conditional: a rewrite that decides the
+        // condition leaves the arm it selects, and arms the rewrite
+        // made equal decide nothing either.
+        let keep_closed = (self.integer_variables.is_some()
+            || MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get))
+            && !condition.producer_view().is_bool_value_form()
+            && self.preserves_closed_value_conditional(condition.producer_view());
+        let preserve = self.integer_exact.is_some() || keep_closed;
+        let condition = self.rewrite_conditional_guard(condition, preserve);
+        if self.checked_work_exhausted() {
+            return Err(IntegerTerm::constant_i64(0));
+        }
+        if !preserve && let Some(value) = condition.producer_view().constant() {
+            let result = self.integer_shared(if value { then_term } else { else_term });
+            if self.checked_work_exhausted() {
+                return Err(IntegerTerm::constant_i64(0));
+            }
+            return Ok(result);
+        }
+        let then_term = self.integer_shared(then_term);
+        let else_term = self.integer_shared(else_term);
+        // Arms the rewrite made equal are one term in either mode:
+        // like dropping a rewritten `+ 0` above, it only deletes a
+        // node, and keeping it would leave `if c { y } else { y }`
+        // beside the `y` every producer builds.
+        Ok(if !keep_closed && (!preserve || then_term == else_term) {
+            IntegerTerm::if_then_else_stored(condition, then_term, else_term)
+        } else {
+            IntegerTerm::If {
+                condition,
+                then_term: then_term.into(),
+                else_term: else_term.into(),
+            }
+        })
+    }
+
+    /// The arms of `integer_shared_with_match_retention`, read from the
+    /// shared node.
     /// `Err` is an exhausted result to return uncached; `None` leaves the
     /// node to the native arms.
     fn integer_shared_node(
@@ -6589,6 +6633,22 @@ impl<'a> TermRewrite<'a> {
         retain_match: bool,
     ) -> Option<Result<IntegerTerm, IntegerTerm>> {
         use KernelIntegerOperator as Op;
+        match shared.node() {
+            IntegerNode::Machine(value) => return Some(self.integer_observation(&value)),
+            IntegerNode::Application(application) => {
+                return Some(self.integer_application(&application));
+            }
+            IntegerNode::If {
+                guard,
+                then_term,
+                else_term,
+            } => {
+                let condition = StoredConditionTerm::from_root(guard.clone())
+                    .expect("Integer conditional guard");
+                return Some(self.integer_conditional(&condition, &then_term, &else_term));
+            }
+            _ => {}
+        }
         let root = shared.root();
         Some(Ok(match root.node() {
             KernelTermNode::IntegerLiteral(value) => {
