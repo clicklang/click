@@ -7488,17 +7488,14 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_pointer<'r>(
     to: impl Into<MachineOperandView<'r>>,
 ) -> Address {
     let to = to.into();
-    if matches!(pointer.base, AddressBase::PureFunctionApplication(_)) {
-        let source = OldMachineTerm::var(from);
-        return rewrite_substitution_address(
-            pointer,
-            crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, to),
-        );
-    }
     let offset = substitute_bitvector_variable_in_pointer_offset_cow(&pointer.offset, from, to);
-    if matches!(pointer.base, AddressBase::Load(_)) {
-        // The load defines the base. Its subsequent displacement still uses
-        // the ordinary substitution policy for folding scaled literals.
+    if matches!(
+        pointer.base,
+        AddressBase::Load(_) | AddressBase::PureFunctionApplication(_)
+    ) {
+        // Rewrite the defining load or call independently of the displacement.
+        // Substituting a literal index must fold its scale just as it does
+        // for a pointer whose base is a variable.
         let source = OldMachineTerm::var(from);
         let base = pointer.with_offset(AddressOffset::constant(0));
         let rewritten = rewrite_substitution_address(
