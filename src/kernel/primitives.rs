@@ -254,6 +254,8 @@ pub(in crate::kernel) use contracts::{
 mod integer;
 pub(crate) use integer::{ApplicationArgumentView, clear_machine_observation_memo};
 pub(in crate::kernel) use integer::{ApplicationSlot, ApplicationSlotRewrite};
+mod integer_node;
+pub(crate) use integer_node::{IntegerFoldNode, IntegerNode};
 mod kernel_term;
 
 /// The trailing `± literal` chain the low-word constructors

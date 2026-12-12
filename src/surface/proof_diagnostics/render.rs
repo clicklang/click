@@ -2051,13 +2051,13 @@ fn render_kernel_fact(
 /// An `IntegerTerm` can hold a pure-function application or an algebraic
 /// elimination, so its `Debug` reaches the same datatype schemas a
 /// proposition's does.
-pub(crate) fn render_integer_term(term: &IntegerTerm) -> String {
+pub(crate) fn render_integer_term(term: &crate::kernel::SharedIntegerTerm) -> String {
     render_integer_term_labeled(term, &mut MemoryStateLabels::ambient())
 }
 
 /// One exact-arithmetic term under the report's labels.
 pub(crate) fn render_integer_term_labeled(
-    term: &IntegerTerm,
+    term: &crate::kernel::SharedIntegerTerm,
     labels: &mut MemoryStateLabels,
 ) -> String {
     surface::integer(term, labels)
@@ -2077,9 +2077,9 @@ pub(in crate::surface) fn render_machine_word(
 /// sides keeps one name. Rendering each side on its own restarts the labels
 /// and spells a model at the loop head and the rebound model alike.
 pub(crate) fn render_integer_comparison(
-    left: &IntegerTerm,
+    left: &crate::kernel::SharedIntegerTerm,
     operator: &str,
-    right: &IntegerTerm,
+    right: &crate::kernel::SharedIntegerTerm,
 ) -> String {
     let mut labels = MemoryStateLabels::ambient();
     let left = surface::integer(left, &mut labels);
@@ -4675,8 +4675,8 @@ mod tests {
             .unwrap();
         let integer = IntegerTerm::Machine(word.clone());
         let before = KernelTermExport::machine_export_count();
-        let source = render_integer_term(&integer);
         let observation = SharedIntegerTerm::from(integer);
+        let source = render_integer_term(&observation);
         let observation_root = observation.root();
         let stored = crate::kernel::StoredIntegerTerm::from_root(observation_root.clone()).unwrap();
         let proposition = Proposition::Equal(
@@ -4732,14 +4732,14 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let root = KernelTermImport::default().machine(format, &fold);
         let word = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
-        let term = IntegerTerm::Machine(word.clone());
+        let term = SharedIntegerTerm::from(IntegerTerm::Machine(word.clone()));
         let source = render_integer_term(&term);
         assert!(source.contains("(1..4).fold(9, |acc, k|"), "{source}");
         assert!(source.contains("(k..6).fold(acc, |k2, k3|"), "{source}");
         assert!(source.contains("acc + k3"), "{source}");
         assert!(!word.has_boxed_operand());
         let diagnostic = render_proposition(&Proposition::Equal(
-            Term::Integer(term.into()),
+            Term::Integer(term.to_stored()),
             Term::Integer(IntegerTerm::from(0).into()),
         ));
         assert!(diagnostic.contains("fold("), "{diagnostic}");
