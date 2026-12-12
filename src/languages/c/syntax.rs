@@ -18998,38 +18998,6 @@ impl Parser {
                         })?;
                         continue;
                     }
-                    if source_name == "__builtin_expect" {
-                        let [value, hint] = arguments.as_slice() else {
-                            return Err(self.error_at_position(
-                                call_position,
-                                "`__builtin_expect` expects two integer arguments",
-                            ));
-                        };
-                        for (name, operand) in [("value", value), ("hint", hint)] {
-                            if !self
-                                .source_expression_type(operand)
-                                .is_some_and(is_integer_type)
-                            {
-                                return Err(self.error_at_position(
-                                    call_position,
-                                    format!(
-                                        "`__builtin_expect` {name} operand must have an integer type"
-                                    ),
-                                ));
-                            }
-                        }
-                        if self.expression_has_runtime_effect(hint) {
-                            return Err(self.error_at_position(
-                                call_position,
-                                "the hint operand of `__builtin_expect` must be side-effect free",
-                            ));
-                        }
-                        // The hint affects optimization only. Retaining the
-                        // first operand as the C expression preserves its
-                        // value and any effects in the existing lowering path.
-                        expression = value.clone();
-                        continue;
-                    }
                     if source_name == "__builtin_constant_p" {
                         let [operand] = arguments.as_slice() else {
                             return Err(self.error_at_position(
