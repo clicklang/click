@@ -4041,6 +4041,55 @@ enum JoinDroppedPoint {
     ArmsDiffer,
 }
 
+/// Several selectors can name one point, e.g. a statement's exit and
+/// the next statement's entry. Keep the newest spelling directly, and
+/// index older spellings in both directions so dropping any selector at
+/// a join costs logarithmic work even for a long run of aliases.
+#[derive(Clone)]
+struct RecordedPointNames {
+    newest: ProgramPointSelector,
+    older: crate::persistent::PersistentMap<usize, ProgramPointSelector>,
+    ranks: crate::persistent::PersistentMap<ProgramPointSelector, usize>,
+}
+
+impl RecordedPointNames {
+    fn new(newest: ProgramPointSelector) -> Self {
+        Self {
+            newest,
+            older: Default::default(),
+            ranks: Default::default(),
+        }
+    }
+
+    /// The caller withdraws the selector's previous recording first.
+    fn push(&mut self, selector: ProgramPointSelector) {
+        let rank = self.older.last().map_or(0, |(last, _)| last + 1);
+        let previous = std::mem::replace(&mut self.newest, selector);
+        self.ranks.insert(previous.clone(), rank);
+        self.older.insert(rank, previous);
+    }
+
+    /// Returns true when the last spelling was removed.
+    fn remove(&mut self, selector: &ProgramPointSelector) -> bool {
+        let rank = if selector == &self.newest {
+            let Some((&rank, previous)) = self.older.last() else {
+                return true;
+            };
+            self.newest = previous.clone();
+            self.ranks.remove(previous);
+            rank
+        } else {
+            let Some(&rank) = self.ranks.get(selector) else {
+                return false;
+            };
+            self.ranks.remove(selector);
+            rank
+        };
+        self.older.remove(&rank);
+        false
+    }
+}
+
 #[derive(Clone)]
 struct RecordedStates {
     /// Source ranges from the contract's checked incoming resource section.
@@ -4085,7 +4134,7 @@ struct RecordedStates {
     /// The name of each recorded point, by the identity of the point its
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
-    point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
+    point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, RecordedPointNames>,
     /// The region each recorded span runs across, by the identities of its
     /// recorded entry and exit points: the first whose exit is recorded, the
     /// innermost of regions that enter and exit together.
@@ -5979,7 +6028,7 @@ impl RecordedStates {
         let ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region,
             kind: ProgramPointKind::Entry,
-        }) = self.point_names.get(&acquired_from)?
+        }) = self.point_name(acquired_from)?
         else {
             return None;
         };
@@ -6225,23 +6274,22 @@ impl RecordedStates {
         }
         for &id in &points {
             crate::instrumentation::record_deterministic_work(1);
-            self.point_names.insert(id, selector.clone());
+            self.point_names
+                .insert(id, RecordedPointNames::new(selector.clone()));
         }
         self.region_points.insert(selector.clone(), points.into());
     }
 
     /// Stops naming the points an earlier recording of `selector` named on
-    /// its way back ([`Self::name_region_points`]), where no other recording
-    /// has named them since. Costs the points it named.
+    /// its way back ([`Self::name_region_points`]), retaining any other names.
+    /// Costs the points it named.
     fn forget_region_points(&mut self, selector: &ProgramPointSelector) {
         let Some(points) = self.region_points.remove(selector) else {
             return;
         };
         for id in points.iter() {
             crate::instrumentation::record_deterministic_work(1);
-            if self.point_names.get(id) == Some(selector) {
-                self.point_names.remove(id);
-            }
+            self.forget_point_name(*id, selector);
         }
     }
 
@@ -6445,7 +6493,21 @@ impl RecordedStates {
         &self,
         id: crate::kernel::program_point::ProgramPointId,
     ) -> Option<&ProgramPointSelector> {
-        self.point_names.get(&id)
+        Some(&self.point_names.get(&id)?.newest)
+    }
+
+    fn forget_point_name(
+        &mut self,
+        id: crate::kernel::program_point::ProgramPointId,
+        selector: &ProgramPointSelector,
+    ) {
+        if self
+            .point_names
+            .get_mut(&id)
+            .is_some_and(|names| names.remove(selector))
+        {
+            self.point_names.remove(&id);
+        }
     }
 
     /// Name the worker's retained view when a checked path selects a create's
@@ -6900,15 +6962,18 @@ impl RecordedStates {
         // A later pass that records this selector again replaces the state
         // the selector names; the earlier pass's point is no longer named
         // by it ([`Self::remove`] drops it the same way).
-        if let Some(id) = prior.as_ref().and_then(|state| state.program_point_id())
-            && self.point_names.get(&id) == Some(&selector)
-        {
-            self.point_names.remove(&id);
+        if let Some(id) = prior.as_ref().and_then(|state| state.program_point_id()) {
+            self.forget_point_name(id, &selector);
         }
         self.forget_region_points(&selector);
         self.name_region_points(&selector, &state);
         if let Some(id) = state.observation_point_id() {
-            self.point_names.insert(id, selector.clone());
+            if let Some(names) = self.point_names.get_mut(&id) {
+                names.push(selector.clone());
+            } else {
+                self.point_names
+                    .insert(id, RecordedPointNames::new(selector.clone()));
+            }
         }
         self.forget_span_region(&selector);
         self.name_span_region(&selector, &state);
@@ -7014,10 +7079,8 @@ impl RecordedStates {
             self.record_read_event_values(*index, std::iter::empty());
         }
 
-        if let Some(id) = prior.as_ref().and_then(|state| state.program_point_id())
-            && self.point_names.get(&id) == Some(&selector)
-        {
-            self.point_names.remove(&id);
+        if let Some(id) = prior.as_ref().and_then(|state| state.program_point_id()) {
+            self.forget_point_name(id, &selector);
         }
         self.forget_region_points(&selector);
         self.forget_span_region(&selector);
