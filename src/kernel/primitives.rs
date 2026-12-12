@@ -5342,9 +5342,15 @@ impl AlgebraicArgument {
 
     /// The exact-field import of this argument, from which its storage key
     /// is built: imported on first use and shared by every clone.
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(in crate::kernel) fn key_root(&self) -> &crate::kernel::KernelTerm {
+        if let Some(root) = self.0.key_root.get() {
+            return root;
+        }
+        // Read outside the initializer so the census names this caller.
+        let old_form = self.old_form();
         self.0.key_root.get_or_init(|| {
-            crate::kernel::KernelTermImport::for_exact_field_inputs().algebraic(self.old_form())
+            crate::kernel::KernelTermImport::for_exact_field_inputs().algebraic(old_form)
         })
     }
 }
