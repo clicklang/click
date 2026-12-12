@@ -1078,9 +1078,14 @@ pub(super) fn rewrite<'a>(
             // occurrence stays as it was.
             KernelTermNode::Call { .. } | KernelTermNode::BoolCast { .. } => {
                 let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from, to);
-                match rewrite.shared_machine_operand(term) {
+                let value = rewrite.shared_machine_operand(term);
+                match value {
                     Some(value) if rewrite.refusal().is_none() => value,
-                    _ => term.clone(),
+                    // A declined walk still reads the refusal it may carry.
+                    _ => {
+                        let _ = rewrite.refusal();
+                        term.clone()
+                    }
                 }
             }
             KernelTermNode::MachineIf { arguments } => {
@@ -1132,6 +1137,32 @@ pub(super) fn rewrite<'a>(
                 *destination,
                 values[&operand.id()].clone(),
             ),
+            // A retained written call leaf is rewritten as a call: imported as
+            // its shared call, as a rewritten call leaf is rebuilt, and walked
+            // here. An unchanged call keeps the retained leaf.
+            KernelTermNode::WrittenMachine(_) | KernelTermNode::MachineObservationInput { .. }
+                if let Some(OldMachineTerm::ClickFunctionApplication {
+                    name,
+                    arguments,
+                    declared,
+                }) = term.retained_machine_input() =>
+            {
+                let call = KernelTermImport::default().machine_call(
+                    ty,
+                    &SharedPureApplication::intern_carried(
+                        name.clone(),
+                        arguments.clone(),
+                        declared.clone(),
+                    ),
+                );
+                let leaf: &dyn Fn(&OldMachineTerm) -> OldMachineTerm = &rewrite_leaf;
+                let rewritten = rewrite(&call, from, to, leaf)?;
+                if rewritten == call {
+                    term.clone()
+                } else {
+                    rewritten
+                }
+            }
             KernelTermNode::MachineLiteral(_) if shared_compound => term.clone(),
             KernelTermNode::Variable(variable)
                 if shared_compound && !crate::kernel::is_load_variable(variable) =>
@@ -1858,6 +1889,33 @@ mod tests {
                 &|_| unreachable!()
             ),
             Some(guard.clone())
+        );
+    }
+
+    #[test]
+    fn a_retained_written_call_leaf_is_rewritten_as_a_call_without_a_written_leaf() {
+        let _session = VerificationSession::enter();
+        let x = OldMachineTerm::var(Variable(1006270));
+        let y = OldMachineTerm::var(Variable(1006271));
+        let native = OldMachineTerm::ClickFunctionApplication {
+            name: "call_leaf".into(),
+            arguments: vec![crate::kernel::PureFunctionArgument::Value(
+                crate::kernel::int32(x.clone()),
+            )],
+            declared: crate::kernel::DeclaredResultType::int32(),
+        };
+        let root = KernelTerm::written_machine_operand(T::Int32, &native);
+        assert!(matches!(root.node(), KernelTermNode::WrittenMachine(_)));
+        let expected = super::super::rewrite_term(&native, &x, &y);
+        let found = rewrite(&root, &x, &y, |_| {
+            panic!("a retained call leaf needs no written leaf")
+        })
+        .unwrap();
+        assert_eq!(KernelTermExport::machine(&found).unwrap(), expected);
+        let unrelated = OldMachineTerm::var(Variable(1006272));
+        assert_eq!(
+            rewrite(&root, &unrelated, &y, |_| unreachable!()),
+            Some(root.clone())
         );
     }
 
