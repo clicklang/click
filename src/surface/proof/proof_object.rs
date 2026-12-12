@@ -1800,7 +1800,7 @@ pub(in crate::surface::proof) fn register_recorded_state_names(
     register_state_names(labels, &citable_states(retained_states), retained_states);
     // Each exited loop's pass count, `loop(i).iterations`.
     for (name, iterations) in retained_states.loop_iteration_bindings() {
-        if let crate::kernel::IntegerTerm::Variable(variable) = iterations {
+        if let Some(variable) = iterations.as_variable() {
             labels.integer_source_name(variable, name);
         }
     }

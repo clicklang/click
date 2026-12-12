@@ -252,11 +252,16 @@ fn mathematical_lowering_keeps_repeated_squares_shared_without_evaluation() {
                 let SpecIntegerExpression::Term(lowered) = lowered else {
                     panic!("lowering must retain an Integer term");
                 };
-                let IntegerTerm::Multiply(left, right) = lowered.as_ref() else {
+                let crate::kernel::IntegerNode::Binary(
+                    crate::kernel::KernelIntegerOperator::Multiply,
+                    left,
+                    right,
+                ) = lowered.node()
+                else {
                     panic!("lowering must retain the multiplication instead of evaluating it");
                 };
                 assert_eq!(left, right, "the two operands share one retained DAG");
-                assert_eq!(left.as_ref(), &value);
+                assert!(left.same_node(&value.clone().into()));
                 value = IntegerTerm::Multiply(left.clone(), right.clone());
                 // The first operation interns constants; all subsequent reads are
                 // shallow DAG roots, independent of depth and unrelated bindings.
