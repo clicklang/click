@@ -6173,7 +6173,6 @@ impl<'a> TermRewrite<'a> {
                 // the retained pointer that address with its original domain.
                 if mapped.address() != v.address()
                     && !v.is_wide()
-                    && v.shared().node().qualifiers.is_none()
                     && v.complete_word_read_origin().is_some_and(|origin| {
                         matches!(origin.displacement.view(), OffsetView::Constant(0))
                     })
@@ -6183,10 +6182,19 @@ impl<'a> TermRewrite<'a> {
                         .integer_address_word()
                         .and_then(MachineOperandView::integer_address)
                         .and_then(|address| address.borrow_written_address())
-                    && matches!(address.base, AddressBase::Symbolic(variable) if variable.algebraic_binder_index().is_some())
-                    && matches!(address.offset.view(), OffsetView::Constant(0))
+                    && ((matches!(
+                        v.object_class(),
+                        Some(crate::kernel::effective_type::CAccessClass::Struct(_))
+                    ) && matches!(
+                        address.base,
+                        AddressBase::Symbolic(_) | AddressBase::ExternalArgument
+                    )) || (v.shared().node().qualifiers.is_none()
+                        && matches!(address.base, AddressBase::Symbolic(variable) if variable.algebraic_binder_index().is_some())
+                        && matches!(address.offset.view(), OffsetView::Constant(0))))
                 {
-                    let address = address.with_offset(mapped.address().offset.clone());
+                    let offset =
+                        AddressOffset::add(address.offset.clone(), mapped.address().offset.clone());
+                    let address = address.with_offset(offset);
                     mapped = mapped.with_address(address);
                 }
                 if retain_view && let Some((from, _)) = shifted_source {
