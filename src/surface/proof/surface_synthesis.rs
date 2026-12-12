@@ -9036,8 +9036,13 @@ fn synthesize_unsigned_comparison(
                 }
             })
             .or_else(|| {
-                let expression =
-                    raise_old_word(None, term, parameter_binding, state, bound_variables)?;
+                let expression = raise_old_word(
+                    Some(MachineIntegerType::UInt32),
+                    term,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?;
                 // A state-relative operand is the uint32 word itself, spelled
                 // in its state; a conversion would wrap its selected read.
                 if matches!(expression, SyntaxTerm::At { .. } | SyntaxTerm::Old(_)) {
@@ -9787,9 +9792,15 @@ pub(super) fn synthesize_surface_resource_subject(
         }) {
             return Some(ResourceSubject::SavedMemory {
                 base,
-                start: raise_old_word(None, start, parameter_binding, state, bound_variables)?,
+                start: raise_old_word(
+                    Some(range.kind().machine_format()),
+                    start,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?,
                 end: Some(raise_old_word(
-                    None,
+                    Some(range.kind().machine_format()),
                     end,
                     parameter_binding,
                     state,
@@ -9929,8 +9940,10 @@ pub(super) fn synthesize_surface_resource_subject(
                 Some(element_pointer) => cast(surface_base, element_pointer)?,
             }
         };
-    // A wide range reads its bounds as uint64. A point-named word read
-    // carries the bits, so the range supplies the interpretation.
+    // A range reads its bounds in its own index kind: int32, or uint64 for a
+    // wide range. A point-named word read carries only the bits, and a bound
+    // such as a generic `sizeof(T)` carries no format of its own, so the
+    // range supplies the interpretation.
     let wide = range.has_wide_bounds();
     let raise_bound = |bound: &OldMachineTerm| {
         if wide
@@ -9946,7 +9959,13 @@ pub(super) fn synthesize_surface_resource_subject(
                 bound_variables,
             );
         }
-        raise_old_word(None, bound, parameter_binding, state, bound_variables)
+        raise_old_word(
+            Some(range.kind().machine_format()),
+            bound,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
     };
     let (range_start, range_end) = range.bound_terms();
     let Some(surface_start) = raise_bound(range_start) else {
@@ -10235,9 +10254,10 @@ fn synthesize_member_array_range(
         let (member, member_surface) = scalar_array_member_place(&owner, name, field);
         let (start, end) = range.bound_terms();
         if index == 0 {
+            let format = Some(range.kind().machine_format());
             let start_surface =
-                raise_old_word(None, start, parameter_binding, state, bound_variables)?;
-            let end_surface = raise_old_word(None, end, parameter_binding, state, bound_variables)?;
+                raise_old_word(format, start, parameter_binding, state, bound_variables)?;
+            let end_surface = raise_old_word(format, end, parameter_binding, state, bound_variables)?;
             return Some(ResourceSubject::Memory(ContractSegment {
                 element_type: None,
                 uninitialized: false,
