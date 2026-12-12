@@ -93,6 +93,47 @@ project compiler by default. Set `CC` to an absolute GCC path for a local
 smoke test with another compiler. The separate locked checks below verify
 the original function bodies.
 
+## Writable subtree-size callbacks
+
+Run the [augmentation checks](check-augmentation.py) from the repository root
+after building Click. They need Python 3.12+, GCC and GNU patch.
+
+```sh
+python3 integrations/linux-rbtree/check-augmentation.py --click target/release/click
+```
+
+The runner extracts the kernel closure into a temporary project. It compiles the
+[example size callbacks](../../examples/rbtree/rbtree-augmented/) in a separate
+C unit using `/usr/bin/gcc` (override with `--cc`). It checks the callback
+implementations and their callable contracts, then uses `--locked` for the
+Linux proofs. The Linux translation unit retains its recorded GCC 13 capture.
+The [proof patch](size-kbuild.patch) adapts the shared Click scripts to the
+kernel's expanded `WRITE_ONCE`, parent decoding and packed color arithmetic.
+All changes apply to temporary proof files. Both C units keep their original
+function bodies.
+
+- Insertion checks `__rb_insert`, `__rb_insert_augmented` and
+  `rb_insert_augmented`. The no-rotation cases cover a root, a black parent
+  and arbitrary chains of color flips ending at either boundary. Rotation
+  cases retain an owned ancestor context. In each direction the
+  checks cover a three-node single rotation, a single rotation with nonempty
+  middle and uncle subtrees, a three-node double rotation, and a double
+  rotation with a nonempty first transfer and empty second transfer and uncle.
+  The double-rotation proof uses the first callback's repaired tree to prepare
+  the second call. These cases establish cache and shape properties under
+  their individual input conditions.
+- [Erasure](rbtree_size_erase_pair.click.in) checks `__rb_erase_augmented`
+  and `rb_erase_augmented` on a black root with two red leaves. The caller
+  owns a size of three at the victim. Copy writes three to the immediate
+  successor before its left link changes. Propagation returns a valid size of
+  two at the new black root, with the original left leaf reparented to it.
+  The removed node's fields and size return separately. This case needs no
+  color repair.
+
+The general structural proofs below still use non-writing callbacks.
+The [launch requirements](../../roadmap/rbtree-example.md#augmented) track
+the remaining cases.
+
 ## Verify the pinned proofs
 
 From a clean checkout at the repository root, use the committed capture
