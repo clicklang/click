@@ -10974,6 +10974,23 @@ fn synthesize_cell_place(
     ) {
         return Some((element, value_type));
     }
+    // A rewritten cell address carries the masked word, with no pointer
+    // domain to decode. Spell the load at that numerical address directly.
+    if value_type == ProgramType::UInt64
+        && let Some(word) = pointer.shared().integer_address_operand()
+        && let Some((MachineIntegerType::UInt64, word)) = word.old_form().written_integer_operand()
+        && matches!(word.binary(), Some((_, MachineBinaryOp::BitwiseAnd, _)))
+        && let Some(word) = raise_written_word(word, parameter_binding, state, bound_variables)
+    {
+        let zero = SyntaxTerm::IntegerLiteral("0".into());
+        let untyped =
+            crate::surface::lowering::click_cast_term(zero, ProgramType::Pointer, false, false);
+        let address = SyntaxTerm::Call {
+            name: crate::surface::WITH_ADDRESS.into(),
+            arguments: vec![untyped, word],
+        };
+        return Some((synthesize_memory_load(address, value_type), value_type));
+    }
     let address = displaced_struct_parameter_byte_view(pointer, parameter_binding, state)
         .map(program_operand)
         .or_else(|| {
