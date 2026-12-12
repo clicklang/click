@@ -102,7 +102,27 @@ impl<'a> PredicateWord<'a> {
             // construction. Once the Native promotion path is removed, the
             // Native-side projection goes with it.
             Self::Root(root) if Self::is_cast_of_variable(root) => owned_atom_from_root(root),
+            // A literal, a variable, and a cast chain over a read export as
+            // themselves: their written word is the leaf or cast of the read.
+            Self::Root(root) if Self::is_exact_leaf_chain(root) => owned_atom_from_root(root),
             _ => None,
+        }
+    }
+
+    /// A root whose written word is its exact key's word, so it orders and
+    /// hashes without export: a literal, a machine variable, a read, or a
+    /// cast chain over a variable or a read. A cast of a literal is not one:
+    /// its written word may fold to the converted literal.
+    pub(in crate::kernel) fn is_exact_leaf_chain(root: &KernelTerm) -> bool {
+        let (mut leaf, mut cast) = (root, false);
+        while let KernelTermNode::MachineCast { operand, .. } = leaf.node() {
+            (leaf, cast) = (operand, true);
+        }
+        match leaf.node() {
+            KernelTermNode::MachineLiteral(_) => !cast,
+            KernelTermNode::Variable(_) => leaf.is_machine_variable(),
+            KernelTermNode::MemoryLoad { .. } => true,
+            _ => false,
         }
     }
 
@@ -132,10 +152,11 @@ impl<'a> PredicateWord<'a> {
         })
     }
 
-    /// A promotion orders before or after a word of another variant by rank
-    /// alone, as the derived order of its written cast word does.
+    /// A keyed leaf chain ([`Self::is_exact_leaf_chain`]) orders before or
+    /// after a word of another variant by rank alone, as the derived order of
+    /// its written word does.
     fn promotion_rank_order(root: &'a KernelTerm, other: Self) -> Option<Ordering> {
-        if !Self::is_cast_of_variable(root) {
+        if !Self::is_exact_leaf_chain(root) {
             return None;
         }
         let rank = Self::Root(root).variant_rank()?;
