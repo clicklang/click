@@ -550,6 +550,23 @@ impl KernelTermNode {
         }
     }
 
+    /// The kernel term a written compound slot denotes, at `format`, built
+    /// from its parts without its native word: a cast is the kernel cast of
+    /// its operand, a choice the kernel conditional of its guard, and a leaf
+    /// its own operand. `None` for a compound holding a fold or a match,
+    /// which the kernel builds only from a whole word.
+    pub(crate) fn written_word_compound_term(
+        &self,
+        format: MachineIntegerType,
+    ) -> Option<KernelTerm> {
+        let WrittenWordSlot::Compound(word) = self.written_word_slot()? else {
+            return None;
+        };
+        let parts = word.parts();
+        let (term, next) = compound_part_term(parts, 0, format)?;
+        (next == parts.len()).then_some(term)
+    }
+
     /// Inspect the guard and destination of a written Boolean cast.
     pub(crate) fn written_word_boolean_cast(
         &self,
@@ -613,6 +630,52 @@ impl KernelTermNode {
             WrittenWordInput::Word(WrittenWordSlot::Call(call)) => Some(call),
             WrittenWordInput::Word(_) => None,
         }
+    }
+}
+
+/// The kernel term of the compound part at `index` and the parts after it
+/// that it spans, read at `format`, or `None` at a fold or a match.
+fn compound_part_term(
+    parts: &[WrittenCompoundPart],
+    index: usize,
+    format: MachineIntegerType,
+) -> Option<(KernelTerm, usize)> {
+    use WrittenCompoundPart as Part;
+    crate::instrumentation::record_deterministic_work(1);
+    match parts.get(index)? {
+        Part::Cast(spelling, source, destination) => {
+            let (operand, next) = compound_part_term(parts, index + 1, *source)?;
+            Some((
+                KernelTerm::machine_cast_shared(*spelling, *source, *destination, operand),
+                next,
+            ))
+        }
+        Part::Choice(condition) => {
+            let (then_term, next) = compound_part_term(parts, index + 1, format)?;
+            let (else_term, next) = compound_part_term(parts, next, format)?;
+            Some((
+                KernelTerm::machine_if_shared(
+                    format,
+                    [condition.kernel_operand(), then_term, else_term],
+                ),
+                next,
+            ))
+        }
+        Part::Atom(atom) => {
+            let (_, operand) = atom.argument();
+            Some((
+                KernelTerm::retained_machine_operand(format, operand),
+                index + 1,
+            ))
+        }
+        Part::Leaf(slot) => {
+            let (_, operand) = slot.argument();
+            Some((
+                KernelTerm::retained_machine_operand(format, operand),
+                index + 1,
+            ))
+        }
+        Part::Fold(..) | Part::Match(..) => None,
     }
 }
 
