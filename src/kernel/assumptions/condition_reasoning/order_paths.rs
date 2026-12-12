@@ -66,15 +66,15 @@ impl PureFactContext {
         self.decide_from_order_facts_with(condition, || self.decide_from_order_rules(condition))
     }
 
-    pub(super) fn decide_from_written_machine_order_facts(
+    pub(super) fn decide_from_machine_order_facts(
         &self,
         condition: BooleanOperandView<'_>,
         format: MachineIntegerType,
         relation: CompareRelation,
-        operands: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
         self.decide_from_order_facts_with(condition, || {
-            self.decide_written_machine_order_rules(condition, format, relation, operands)
+            self.decide_machine_order_rules(condition, format, relation, operands)
         })
     }
 
@@ -283,11 +283,11 @@ impl PureFactContext {
                 b.clone(),
             );
             return field.producer_view().constant().or_else(|| {
-                self.decide_written_machine_order_rules(
+                self.decide_machine_order_rules(
                     field.producer_view(),
                     format,
                     CompareRelation::Equal,
-                    [a, b],
+                    [left, right],
                 )
             });
         }
@@ -486,13 +486,7 @@ impl PureFactContext {
             {
                 return Some(true);
             }
-            let written = operands.map(MachineOperandView::written_predicate_operand);
-            return self.decide_written_machine_order_rules(
-                view,
-                format,
-                relation,
-                written.each_ref().map(|word| word.as_ref()),
-            );
+            return self.decide_machine_order_rules(view, format, relation, operands);
         }
         self.decide_observed_order_rules(view)
     }
@@ -571,18 +565,43 @@ impl PureFactContext {
         }
     }
 
-    fn decide_written_machine_order_rules(
+    /// The order rules of a machine comparison. Orders read the operands as
+    /// they are; the equality rules still read the written words.
+    fn decide_machine_order_rules(
         &self,
         condition: BooleanOperandView<'_>,
         format: MachineIntegerType,
         relation: CompareRelation,
-        [left, right]: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
         use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
-
-        let operands = [left, right].map(MachineOperandView::Old);
+        use MachineIntegerType as Ty;
         match (format, relation) {
-            (MachineIntegerType::Int64, CompareRelation::Equal) => {
+            (Ty::Int64 | Ty::Int32 | Ty::UInt32, CompareRelation::Equal) => {
+                let written = operands.map(MachineOperandView::written_predicate_operand);
+                self.decide_written_machine_equality_rules(
+                    format,
+                    written.each_ref().map(|word| word.as_ref()),
+                )
+            }
+            (Ty::UInt32, _) => {
+                let (relation, [lower, upper]) =
+                    directed_machine_comparison(relation, operands, true);
+                self.decide_unsigned32_order_views(lower, upper, relation == Relation::Less)
+            }
+            (Ty::Int32, _) => self.decide_signed_order_views(relation, operands[0], operands[1]),
+            _ => self.decide_observed_order_rules(condition),
+        }
+    }
+
+    fn decide_written_machine_equality_rules(
+        &self,
+        format: MachineIntegerType,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        let operands = [left, right].map(MachineOperandView::Old);
+        match format {
+            MachineIntegerType::Int64 => {
                 if self.uint64_values_known_equal(left, right) {
                     return Some(true);
                 }
@@ -598,12 +617,8 @@ impl PureFactContext {
                 }
                 self.decide_uint64_equality_extras(left, right)
             }
-            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal)
-                if left == right =>
-            {
-                Some(true)
-            }
-            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal) => {
+            _ if left == right => Some(true),
+            _ => {
                 let left = left.clone();
                 let right = right.clone();
                 if self.bitvector_add_terms_proven_equal(&left, &right)
@@ -714,15 +729,6 @@ impl PureFactContext {
                     None
                 }
             }
-            (MachineIntegerType::UInt32, _) => {
-                let (relation, [lower, upper]) =
-                    directed_machine_comparison(relation, operands, true);
-                self.decide_unsigned32_order_views(lower, upper, relation == Relation::Less)
-            }
-            (MachineIntegerType::Int32, _) => {
-                self.decide_signed_order_views(relation, operands[0], operands[1])
-            }
-            _ => self.decide_observed_order_rules(condition),
         }
     }
 
