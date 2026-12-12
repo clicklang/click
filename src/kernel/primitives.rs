@@ -5501,16 +5501,42 @@ pub struct AlgebraicResultMatchArm {
     pub binding_names: BindingNames,
 }
 
+/// One pending step of [`AlgebraicTerm::for_each_machine_operand`].
+enum OperandNode<'a> {
+    Algebraic(&'a AlgebraicTerm),
+    Value(&'a ProgramValue),
+    Offset(&'a AddressOffset),
+}
+
 impl AlgebraicTerm {
     /// Visit scalar payload roots without expanding datatype schemas or copying
     /// terms. Callers decide how far to traverse each scalar expression.
-    pub(crate) fn for_each_machine_operand(&self, mut visit: impl FnMut(MachineOperandView<'_>)) {
-        enum Node<'a> {
-            Algebraic(&'a AlgebraicTerm),
-            Value(&'a ProgramValue),
-            Offset(&'a AddressOffset),
-        }
-        let mut pending = vec![Node::Algebraic(self)];
+    pub(crate) fn for_each_machine_operand(&self, visit: impl FnMut(MachineOperandView<'_>)) {
+        Self::visit_machine_operands(vec![OperandNode::Algebraic(self)], visit);
+    }
+
+    /// [`Self::for_each_machine_operand`] of a stored call argument, read as
+    /// a pure application reads its arguments.
+    pub(crate) fn for_each_argument_machine_operand(
+        argument: &PureFunctionArgument,
+        mut visit: impl FnMut(MachineOperandView<'_>),
+    ) {
+        let start = match argument {
+            PureFunctionArgument::Value(v) | PureFunctionArgument::ArrayRef { pointer: v, .. } => {
+                OperandNode::Value(v)
+            }
+            PureFunctionArgument::SharedMachine(v) => return visit(v.operand_view()),
+            PureFunctionArgument::Algebraic(v) => OperandNode::Algebraic(v),
+            PureFunctionArgument::Integer(_) => return,
+        };
+        Self::visit_machine_operands(vec![start], visit);
+    }
+
+    fn visit_machine_operands<'a>(
+        mut pending: Vec<OperandNode<'a>>,
+        mut visit: impl FnMut(MachineOperandView<'_>),
+    ) {
+        use OperandNode as Node;
         while let Some(node) = pending.pop() {
             match node {
                 Node::Algebraic(term) => match &term.node {

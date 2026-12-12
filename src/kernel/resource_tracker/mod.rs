@@ -1186,9 +1186,9 @@ fn collect_condition_operand_reads(
             for operand in &operands {
                 collect_integer_reads(operand, reads);
             }
-        } else if let Some(sides) = leaf.written_algebraic_equality() {
+        } else if let Some(sides) = leaf.algebraic_equality_operands() {
             for side in sides {
-                side.for_each_machine_operand(|term| collect_operand_reads(term, reads));
+                side.for_each_algebraic_machine_operand(|term| collect_operand_reads(term, reads));
             }
         } else if let Some(predicate) = leaf.float_predicate() {
             for operand in predicate.operands() {

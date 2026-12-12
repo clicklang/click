@@ -392,6 +392,15 @@ impl KernelTerm {
         Some(value)
     }
 
+    /// Whether [`Self::old_pointer_argument`] would read an already built
+    /// written pointer rather than build it.
+    pub(crate) fn has_written_pointer_argument(&self) -> bool {
+        match self.node() {
+            KernelTermNode::ObservedPointer(value) => value.source().has_written_pointer_argument(),
+            _ => self.0.argument_leaf.get().is_some(),
+        }
+    }
+
     pub(crate) fn old_pointer_argument(&self) -> Option<&PureFunctionArgument> {
         if let KernelTermNode::ObservedPointer(value) = self.node() {
             return value.source().old_pointer_argument();

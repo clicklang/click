@@ -4450,35 +4450,31 @@ fn decided_algebraic_if(
     let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = proposition else {
         return None;
     };
-    let (conditional, constructor) = match (&left.old_form().node, &right.old_form().node) {
-        (AlgebraicTermNode::If { .. }, AlgebraicTermNode::Constructor { .. }) => (left, right),
-        (AlgebraicTermNode::Constructor { .. }, AlgebraicTermNode::If { .. }) => (right, left),
-        _ => return None,
+    // One side is a conditional and the other a constructor, both read
+    // from their top nodes.
+    let (conditional, constructor, variant) =
+        match (left.constructor_variant(), right.constructor_variant()) {
+            (None, Some(variant)) => (left, right, variant),
+            (Some(variant), None) => (right, left, variant),
+            _ => return None,
+        };
+    let (condition, then_term, else_term) = conditional.conditional_parts()?;
+    let other_constructor = |term: &crate::kernel::StoredAlgebraicTerm| {
+        term.constructor_variant()
+            .is_some_and(|other| other != variant)
     };
-    let (
-        AlgebraicTermNode::If {
-            condition,
-            then_term,
-            else_term,
-        },
-        AlgebraicTermNode::Constructor { variant, .. },
-    ) = (&conditional.old_form().node, &constructor.old_form().node)
-    else {
-        return None;
-    };
-    let other_constructor = |term: &AlgebraicTerm| matches!(&term.node, AlgebraicTermNode::Constructor { variant: other, .. } if other != variant);
-    let (value, selected) = if other_constructor(then_term) {
+    let (value, selected) = if other_constructor(&then_term) {
         (false, else_term)
-    } else if other_constructor(else_term) {
+    } else if other_constructor(&else_term) {
         (true, then_term)
     } else {
         return None;
     };
     Some((
-        condition.clone(),
+        condition,
         value,
         Proposition::Equal(
-            Term::Algebraic(selected.as_ref().clone().into()),
+            Term::Algebraic(selected),
             Term::Algebraic(constructor.clone()),
         ),
     ))
@@ -9003,10 +8999,16 @@ impl PureFactContext {
             let proposition = source.get_or_insert_with(|| {
                 std::sync::Arc::new(condition_source(view.stored_field(), value))
             });
-            let decided = if value && let Some([left, right]) = view.written_algebraic_equality() {
+            let decided = if value && let Some([left, right]) = view.algebraic_equality_operands() {
                 decided_algebraic_if(&Proposition::Equal(
-                    Term::Algebraic(left.clone().into()),
-                    Term::Algebraic(right.clone().into()),
+                    Term::Algebraic(
+                        crate::kernel::StoredAlgebraicTerm::from_root(left.clone())
+                            .expect("algebraic equality operand"),
+                    ),
+                    Term::Algebraic(
+                        crate::kernel::StoredAlgebraicTerm::from_root(right.clone())
+                            .expect("algebraic equality operand"),
+                    ),
                 ))
             } else {
                 None

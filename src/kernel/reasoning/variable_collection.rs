@@ -1203,9 +1203,10 @@ pub(in crate::kernel) fn collect_term_bitvector_variables(
             collect_expression_value_bitvector_variables(value.value(), variables)
         }
         Term::Sequence(sequence) => collect_sequence_bitvector_variables(sequence, variables),
-        Term::Algebraic(term) => {
-            collect_algebraic_term_bitvector_variables(term.old_form(), variables)
-        }
+        Term::Algebraic(term) => match term.root() {
+            Some(root) => collect_algebraic_root_bitvector_variables(root, variables),
+            None => collect_algebraic_term_bitvector_variables(term.old_form(), variables),
+        },
         // A point names a place, not a term: it contributes no variables
         // beyond its mark to a freshness ceiling.
         Term::ArrayReadPoint(point) => collect_read_point(&point.seen_memory(), variables),
@@ -1307,6 +1308,164 @@ fn collect_algebraic_term_bitvector_variables(
                     }
                 }
             }
+        }
+    }
+}
+
+/// The variables of one stored call argument, as a pure application's
+/// argument contributes them.
+fn collect_argument_bitvector_variables(
+    argument: &PureFunctionArgument,
+    variables: &mut BTreeSet<Variable>,
+) {
+    match argument {
+        PureFunctionArgument::SharedMachine(value) => {
+            collect_machine_bitvector_variables(value, variables)
+        }
+        PureFunctionArgument::Value(value) => {
+            collect_program_value_bitvector_variables(value, variables)
+        }
+        PureFunctionArgument::Algebraic(value) => {
+            collect_algebraic_term_bitvector_variables(value, variables)
+        }
+        PureFunctionArgument::Integer(value) => {
+            collect_shared_integer_term_variables(value, variables)
+        }
+        PureFunctionArgument::ArrayRef {
+            point: memory,
+            pointer,
+            ..
+        } => {
+            // The array's point names where it is read; it is no term, so it
+            // contributes only its mark to a freshness ceiling.
+            if let Some(point) = memory {
+                collect_read_point(&point.seen_memory(), variables);
+            }
+            collect_program_value_bitvector_variables(pointer, variables);
+        }
+    }
+}
+
+/// [`collect_algebraic_term_bitvector_variables`] of an algebraic root, read
+/// from its kernel nodes without building the native term. Each scalar field
+/// root is read as its own carrier, a Bool field as its byte word, and a
+/// conditional's guard as the machine conditional that carries it. A pointer
+/// field still reads its written pointer (`old_pointer_value`).
+pub(in crate::kernel) fn collect_algebraic_root_bitvector_variables(
+    root: &KernelTerm,
+    variables: &mut BTreeSet<Variable>,
+) {
+    let mut pending = vec![root];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(root) = pending.pop() {
+        if !seen.insert(root.id()) {
+            continue;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        // A stored algebraic argument is read as the argument it stores,
+        // whatever its node kind.
+        if matches!(
+            root.ty(),
+            KernelType::Algebraic(_) | KernelType::ArrayRef(_)
+        ) && let Some(argument) = root.written_argument()
+        {
+            collect_argument_bitvector_variables(argument, variables);
+            continue;
+        }
+        match (root.ty(), root.node()) {
+            (KernelType::Integer, _) => collect_shared_integer_term_variables(
+                &SharedIntegerTerm::from_root(root.clone()),
+                variables,
+            ),
+            (KernelType::Algebraic(_), KernelTermNode::Variable(variable)) => {
+                if collecting_connection_variables() {
+                    variables.insert(*variable);
+                }
+            }
+            (KernelType::Algebraic(_), KernelTermNode::Constructor(constructor)) => {
+                pending.extend(constructor.fields.iter().rev());
+            }
+            (KernelType::Algebraic(ty), KernelTermNode::AlgebraicRead(read)) => {
+                let (point, address) = read.parts();
+                let read = AlgebraicTermNode::written_memory_read(
+                    point,
+                    address.written().expect("retained read address"),
+                    ty,
+                );
+                let (point, pointer, kind) = read.written_read_parts();
+                collect_machine_read_variables(point, pointer, kind, variables);
+            }
+            (KernelType::Algebraic(_), KernelTermNode::AlgebraicIf { arguments }) => {
+                let carrier = KernelTerm::machine_if_shared(
+                    MachineIntegerType::Int32,
+                    [
+                        arguments[0].clone(),
+                        KernelTerm::written_machine_literal(MachineIntegerType::Int32, 1),
+                        KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0),
+                    ],
+                );
+                collect_machine_term_variables(
+                    MachineOperandView::Shared(&carrier),
+                    false,
+                    variables,
+                );
+                pending.push(&arguments[2]);
+                pending.push(&arguments[1]);
+            }
+            (KernelType::Algebraic(_), KernelTermNode::Match(matched)) => {
+                pending.extend(matched.arguments.iter().rev());
+                for arm in matched.arms.iter().rev() {
+                    pending.extend(arm.bindings.iter().rev());
+                }
+            }
+            (KernelType::Algebraic(_), KernelTermNode::AlgebraicCall(call)) => {
+                for (argument, shared) in call.arguments.iter().zip(&call.shared_machine_arguments)
+                {
+                    match shared {
+                        Some(value) => collect_machine_bitvector_variables(value, variables),
+                        None => pending.push(argument),
+                    }
+                }
+            }
+            (_, KernelTermNode::ProgramParameter { operand }) => pending.push(operand),
+            (KernelType::ArrayRef(_), KernelTermNode::ArrayReference { point, pointer, .. }) => {
+                if let Some(point) = point {
+                    collect_read_point(&point.seen_memory(), variables);
+                }
+                pending.push(pointer);
+            }
+            (KernelType::Program(ty), _) if ty.is_pointer() || ty.is_slice_pointer() => {
+                // TODO(M5): walk the pointer root's address and metadata
+                // once a root pointer walk collects every address base's
+                // variables; until then the written pointer is read here,
+                // counted under its own census label.
+                let _pointer_field = crate::omt_census::enter_if(
+                    !root.has_written_pointer_argument(),
+                    "algebraic_pointer_field",
+                );
+                if let Some(ProgramValue::Pointer(pointer)) = root.old_pointer_value() {
+                    collect_written_pointer_bitvector_variables(pointer, variables);
+                }
+            }
+            (KernelType::Program(ProgramType::Void), _) => {}
+            (KernelType::Program(ProgramType::Float32 | ProgramType::Float64), _) => {
+                collect_float_variables(
+                    root,
+                    retained_folds::FoldVariableRead::ExpressionFree,
+                    variables,
+                );
+            }
+            (KernelType::Bool, _) => collect_bitvector_variables(
+                MachineOperandView::Shared(&KernelTerm::boolean_cast(
+                    MachineIntegerType::UInt8,
+                    root.clone(),
+                )),
+                variables,
+            ),
+            (KernelType::Program(_), _) => {
+                collect_machine_term_variables(MachineOperandView::Shared(root), false, variables)
+            }
+            _ => unreachable!("an algebraic field root of a typed node"),
         }
     }
 }
@@ -2873,9 +3032,9 @@ pub(in crate::kernel) fn collect_boolean_bitvector_variables(
                     );
                 }
             }
-        } else if let Some(sides) = leaf.written_algebraic_equality() {
+        } else if let Some(sides) = leaf.algebraic_equality_operands() {
             for side in sides {
-                collect_algebraic_term_bitvector_variables(side, variables);
+                collect_algebraic_root_bitvector_variables(side, variables);
             }
         }
     };

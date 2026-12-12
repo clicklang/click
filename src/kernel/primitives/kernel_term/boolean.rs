@@ -450,6 +450,7 @@ impl<'a> BooleanOperandView<'a> {
     }
 
     /// Borrow the written operands for keys that compare algebraic term syntax.
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn written_algebraic_equality(self) -> Option<[&'a AlgebraicTerm; 2]> {
         let Self::Shared(root) = self;
         let KernelTermNode::AlgebraicEqual {
@@ -462,6 +463,15 @@ impl<'a> BooleanOperandView<'a> {
             left.algebraic_native_term()?,
             right.algebraic_native_term()?,
         ])
+    }
+
+    /// The two algebraic operand roots of an algebraic equality.
+    pub(crate) fn algebraic_equality_operands(self) -> Option<[&'a KernelTerm; 2]> {
+        let Self::Shared(root) = self;
+        let KernelTermNode::AlgebraicEqual { arguments } = root.node() else {
+            return None;
+        };
+        Some([&arguments[0], &arguments[1]])
     }
 
     pub(crate) fn root(self) -> &'a KernelTerm {

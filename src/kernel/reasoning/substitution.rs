@@ -3369,7 +3369,10 @@ fn collect_term_bound_variables(term: &Term, variables: &mut BTreeSet<Variable>)
             }
         }
         Term::Sequence(sequence) => collect_sequence_bound_variables(sequence, variables),
-        Term::Algebraic(term) => collect_algebraic_bound_variables(term.old_form(), variables),
+        Term::Algebraic(term) => match term.root() {
+            Some(root) => collect_shared_bound_variables(root, variables),
+            None => collect_algebraic_bound_variables(term.old_form(), variables),
+        },
         Term::ExecutionState(state) => collect_execution_state_bound_variables(state, variables),
         // A point binds nothing: it names a place.
         Term::ArrayReadPoint(_) => {}
