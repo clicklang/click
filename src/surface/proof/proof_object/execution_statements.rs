@@ -1947,7 +1947,7 @@ impl<'a> Proof<'a> {
                         negate_click_proposition(branch_condition)
                     });
             }
-            let Some(added_fact) = introduce_proof_case_assumption(
+            let added = match introduce_proof_case_assumption(
                 &mut arm_execution,
                 &tactic_context,
                 self.facts(),
@@ -1955,9 +1955,10 @@ impl<'a> Proof<'a> {
                 condition,
                 &lowering_condition,
                 value,
-            )?
-            else {
-                continue;
+            )? {
+                CaseAssumptionResult::Infeasible => continue,
+                CaseAssumptionResult::Deferred => Vec::new(),
+                CaseAssumptionResult::Established(fact) => vec![fact],
             };
             // Record where this proof-level case split sits in the path's
             // surface record, exactly as the checked form recorded it.
@@ -1982,7 +1983,6 @@ impl<'a> Proof<'a> {
                         scope_end: None,
                     });
             }
-            let added = added_fact.into_iter().collect::<Vec<_>>();
             let mut facts = self.facts().clone();
             for fact in &added {
                 facts = facts.with_kernel_checked_fact(fact.clone());
