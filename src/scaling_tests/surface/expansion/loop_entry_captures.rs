@@ -18,7 +18,15 @@ fn loop_entry_capture_work_tracks_emitted_branches() {
     for size in [2, 4, 8, 16, 32] {
         let tree = entry_tree(0, size);
         let paths = (0..size)
-            .map(|i| Some(Ok(vec![ProofTactic::PointLet { name:format!("path_{i}"), point:crate::surface::ProgramPointRef {region:crate::surface::CodeRegionRef::Region(0),kind:crate::surface::ProgramPointKind::Entry}}])))
+            .map(|i| {
+                Some(Ok(vec![ProofTactic::PointLet {
+                    name: format!("path_{i}"),
+                    point: crate::surface::ProgramPointRef {
+                        region: crate::surface::CodeRegionRef::Region(0),
+                        kind: crate::surface::ProgramPointKind::Entry,
+                    },
+                }]))
+            })
             .collect::<Vec<_>>();
         let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
             guarded_entry_expansion(&tree, &paths).unwrap().unwrap()

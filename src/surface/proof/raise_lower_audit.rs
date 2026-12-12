@@ -3593,7 +3593,7 @@ int32 user() {
 } by {
     REBIND
     step();
-    let saved = statement(0).exit;
+    let saved = region(0).exit;
     bump({ a: m });
     apply(click::separation::contains_refl(at(saved, m)));
     step_until(function.exit);
@@ -3603,7 +3603,7 @@ int32 user() {
         // The two hand-backs can also be adjacent, with no C state in between.
         let adjacent = source
             .replace("REBIND", "bump({ a: m });")
-            .replace("step();\n    let saved = statement(0).exit;", "")
+            .replace("step();\n    let saved = region(0).exit;", "")
             .replace("at(saved, m)", "shadowed(1, m)");
         let lines = capture(|| {
             crate::surface::verify_c_sources(&adjacent, &[("proof_resource.c", c)]).unwrap();

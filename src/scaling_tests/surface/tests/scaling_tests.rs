@@ -4956,7 +4956,7 @@ resource holder_state(h: struct holder*) {
     }
     step_until(assignment(b, 0).entry);
     step();
-    let box_loaded = statement(0).exit;
+    let box_loaded = statement(1).exit;
     have b == h->box by close();
     have b->len == l by {
         rewrite(b, h->box);

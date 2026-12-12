@@ -114,7 +114,10 @@ fn read_origin_raising_ignores_other_points_with_equal_memory() {
         for index in 0..count {
             let other = ExecutionState::new().begin_function_entry_memory();
             assert_eq!(other.memory(), source.memory());
-            points.insert(ProgramPointSelector::test_entry(format!("other_{index}")), other);
+            points.insert(
+                ProgramPointSelector::test_entry(format!("other_{index}")),
+                other,
+            );
         }
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(points.point_naming_read(&point).unwrap().0, &mark);
@@ -1107,7 +1110,10 @@ fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
         }
         let root = KernelTerm::thread_handle(ThreadHandleId(999002));
         state = state.with_retained_local("h", root.clone().into());
-        points.insert(ProgramPointSelector::test_entry("created".into()), state.clone());
+        points.insert(
+            ProgramPointSelector::test_entry("created".into()),
+            state.clone(),
+        );
         let now = state
             .clone()
             .with_local("h", ProgramValue::uint64_literal(0));
