@@ -293,22 +293,24 @@ impl ResourceFieldValues {
             _ => None,
         }
     }
-    /// The existing field key for a nonempty constructor stored by a fold.
-    pub(super) fn folded_constructor_key(&self, index: usize) -> Option<AlgebraicStorageKey> {
-        let nonempty = match self.retained_algebraic(index) {
-            Some(root) => matches!(
-                root.node(),
-                KernelTermNode::Constructor(constructor) if !constructor.fields.is_empty()
-            ),
-            None => matches!(
-                self.get(index)?,
-                ResourceFieldValue::Algebraic(AlgebraicTerm {
-                    node: AlgebraicTermNode::Constructor { fields, .. },
-                    ..
-                }) if !fields.is_empty()
-            ),
+    /// The key of a variable or nonempty constructor held by this field.
+    pub(super) fn held_algebraic_key(&self, index: usize) -> Option<AlgebraicStorageKey> {
+        let supported = match self.retained_algebraic(index) {
+            Some(root) => match root.node() {
+                KernelTermNode::Variable(_) => true,
+                KernelTermNode::Constructor(constructor) => !constructor.fields.is_empty(),
+                _ => false,
+            },
+            None => match self.get(index)? {
+                ResourceFieldValue::Algebraic(term) => match &term.node {
+                    AlgebraicTermNode::Variable(_) => true,
+                    AlgebraicTermNode::Constructor { fields, .. } => !fields.is_empty(),
+                    _ => false,
+                },
+                _ => false,
+            },
         };
-        if !nonempty {
+        if !supported {
             return None;
         }
         if let Some(keys) = self.0.keys.get() {
@@ -317,7 +319,7 @@ impl ResourceFieldValues {
                 _ => None,
             };
         }
-        // A new field list may still hold this constructor. Read only the
+        // A new field list may still hold this value. Read only the
         // selected field's key before its list-wide keys are cached.
         let key = match &self.0.values {
             FieldStorage::Input(values) => FieldKey::native(values.get(index)?),
