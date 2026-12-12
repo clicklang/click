@@ -86,7 +86,7 @@ The review question for any change is: does this re-validate something the
 same session produced? If so, restructure it so the producing operation is the
 only one. Existing produce-then-check code is a defect, tracked in
 [`roadmap/scaling.md`](https://github.com/clicklang/click/blob/master/roadmap/scaling.md)
-cause 4.
+and the evidence lifecycle entry below.
 
 ### Ownership construction and raw admission
 
@@ -1183,9 +1183,10 @@ measured.
 **E1 and Q1, evidence lifecycle and binders (coverage gap).** Count executor
 invocations and producer/result comparisons through complete explicit steps,
 rewrites, joins and final publication, including uncharged work; reuse
-checked producer results rather than adding a checker. Step and fold
-preparation do not re-execute
-(`prepared_call_obligations_execute_once_as_contract_and_context_grow`).
+checked producer results rather than adding a checker. Direct calls with value
+arguments and no active memory borrows prepare once in
+`prepared_call_obligations_execute_once_as_contract_and_context_grow`.
+Measure calls with argument definedness or borrow bounds separately.
 `freshen_integer_forall_body` still collects body variables and substitutes
 on a binder collision; nested `Integer` introduction needs a complete curve
 with and without collisions. `named_unfold_constructs_the_selected_arm_once`

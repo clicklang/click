@@ -10,7 +10,7 @@ operation and effect stay fixed should show roughly flat step work as N grows.
 When the maximum grows, inspect which step grew and whether its own input or
 effect grew with the shape.
 
-    python3 scripts/step-scaling-hunt.py [SHAPE ...] [--sizes 1,4,16,64,128]
+    python3 scripts/step-scaling-hunt.py [SHAPE ...] [--sizes 1,4,16,64,128] [--steps]
 
 The gate runs these shapes at small sizes in
 `src/scaling_tests/surface/tests/step_shape_scaling_tests.rs`; this script is
@@ -491,13 +491,30 @@ int32 caller() {{
 SHAPES["heap_objects"] = heap_objects
 
 
-STEP = re.compile(r"click timing: tactic caller\S* \d+ step class simple .* ([0-9.]+)s work (\d+)")
-# Proof-structure tactics: `loop` clauses (classified smart) and `branch`
-# and other containers (control). A `loop` clause over one small loop should
-# not grow with the loops before it either.
-CONTROL = re.compile(
-    r"click timing: tactic caller\S* \d+ (loop|branch|\w+) class (?:control|smart) .* ([0-9.]+)s work (\d+)"
+TACTIC = re.compile(
+    r"click timing: tactic (?P<file>\S+):(?P<line>\d+):\d+ \d+ "
+    r"(?P<name>step|loop|branch) class (?P<kind>simple|control|smart) "
+    r".* (?P<seconds>[0-9.]+)s work (?P<work>\d+)"
 )
+
+
+def caller_work(path, lines):
+    # Timing events identify the proof by source location. Each generator
+    # puts the caller last, after any helper proofs (notably many_callees).
+    with open(path) as source:
+        start = max(i for i, line in enumerate(source, 1) if line.startswith("int32 caller("))
+    steps, controls = [], []
+    for line in lines:
+        event = TACTIC.match(line)
+        if not event or os.path.basename(event["file"]) != os.path.basename(path):
+            continue
+        if int(event["line"]) < start:
+            continue
+        if event["name"] == "step" and event["kind"] == "simple":
+            steps.append((int(event["work"]), float(event["seconds"])))
+        elif event["name"] in ("loop", "branch"):
+            controls.append(int(event["work"]))
+    return steps, controls
 
 
 def verify(path):
@@ -508,8 +525,7 @@ def verify(path):
         text=True,
     )
     lines = (out.stdout + out.stderr).splitlines()
-    steps = [(int(m.group(2)), float(m.group(1))) for m in map(STEP.match, lines) if m]
-    controls = [int(m.group(3)) for m in map(CONTROL.match, lines) if m and m.group(1) in ("loop", "branch")]
+    steps, controls = caller_work(path, lines)
     return out.returncode == 0, steps, controls, out.stdout + out.stderr
 
 
@@ -517,6 +533,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("shapes", nargs="*", default=list(SHAPES))
     parser.add_argument("--sizes", default="1,4,16,64,128")
+    parser.add_argument("--steps", action="store_true", help="show work in caller timing order")
     args = parser.parse_args()
     sizes = [int(size) for size in args.sizes.split(",")]
     if not os.access(CLICK, os.X_OK):
@@ -534,7 +551,8 @@ def main():
             ok, steps, controls, output = verify(path)
             if not ok or not steps:
                 failed = True
-                print(f"{shape:18} N={n:<4} did not verify: {path}")
+                reason = "no caller step timings" if ok else "did not verify"
+                print(f"{shape:18} N={n:<4} {reason}: {path}")
                 print(output[-1500:])
                 break
             work = [units for units, _ in steps]
@@ -546,6 +564,10 @@ def main():
                 f"largest step={max(work):<7} mean step={mean_ms[-1]:.2f} ms"
                 + (f" largest control={max(controls)}" if controls else "")
             )
+            if args.steps:
+                print(f"  steps: {work}")
+                if controls:
+                    print(f"  loop/branch: {controls}")
         if len(largest) >= 2:
             # Work is deterministic. Time also catches costs no work budget
             # charges, such as hashing; it is compared from the second size,
