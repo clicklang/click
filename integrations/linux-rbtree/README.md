@@ -85,6 +85,14 @@ ordering. The proof tracks node identities in traversal order.
 4. `rb_insert_color` restores balance and parent consistency while preserving
    the in-order sequence of the context filled with the new leaf.
 
+[Check the two calls together](check-insertion.sh) from the repository root
+with `CLICK=target/release/click integrations/linux-rbtree/check-insertion.sh`.
+The script adds a two-call client to a temporary copy of the translation
+unit and verifies its contract against the imported contracts. It uses the
+project compiler by default. Set `CC` to an absolute GCC path for a local
+smoke test with another compiler. The separate locked checks below verify
+the original function bodies.
+
 ## Verify the pinned proofs
 
 From a clean checkout at the repository root, use the committed capture
