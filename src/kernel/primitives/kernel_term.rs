@@ -2707,6 +2707,13 @@ impl KernelTerm {
         )
     }
 
+    /// An observation of a written `argument`, as observation normalizes a
+    /// native descriptor.
+    #[cfg(test)]
+    pub(crate) fn observed_written_argument_for_test(argument: PureFunctionArgument) -> Self {
+        Self::observe_written_argument(&Self::native_descriptor(argument))
+    }
+
     fn written_call_argument(application: &SharedPureApplication, index: usize) -> Self {
         let slot = KernelCallArgument {
             application: application.clone(),

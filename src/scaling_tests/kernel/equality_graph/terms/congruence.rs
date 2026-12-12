@@ -45,3 +45,76 @@ fn root_bool_call_interning_scales_with_arity_not_the_graph() {
         );
     }
 }
+
+/// Interning an algebraic argument from its root is linear in its depth and
+/// does not grow with unrelated algebraic values already in the graph.
+#[test]
+fn root_algebraic_interning_scales_with_depth_not_the_graph() {
+    let mut measured = Vec::new();
+    for depth in [8u64, 16, 32] {
+        for unrelated in [16u64, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut graph = TermClasses::default();
+            for i in 0..unrelated {
+                let other = KernelTerm::checked_call(
+                    KernelType::Bool,
+                    "unrelated_guard".into(),
+                    mixed_call_arguments(2_000_000 + 1_000 * i, 2),
+                );
+                graph.bool_atom_node(BooleanOperandView::Shared(&other));
+            }
+            let call = KernelTerm::checked_call(
+                KernelType::Bool,
+                "root_guard".into(),
+                mixed_call_arguments(996_000, depth),
+            );
+            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                graph.bool_atom_node(BooleanOperandView::Shared(&call))
+            });
+            measured.push((depth, unrelated, work));
+            assert!(
+                work < 120 * depth as usize + 200,
+                "depth={depth}, unrelated={unrelated}, work={work}"
+            );
+        }
+    }
+    for chunk in measured.chunks(3) {
+        assert!(
+            chunk.iter().all(|(_, _, work)| *work == chunk[0].2),
+            "{measured:?}"
+        );
+    }
+}
+
+/// A shared algebraic root is walked once: each further use of it costs
+/// the same few units, whatever the value's depth.
+#[test]
+fn shared_algebraic_roots_are_walked_once() {
+    let mut per_use = Vec::new();
+    for depth in [8u64, 16, 32] {
+        let mut work_at = Vec::new();
+        for uses in [8usize, 16, 32] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let mut graph = TermClasses::default();
+            let value = KernelTermImport::default().algebraic(&mix_value(997_000, depth));
+            let call =
+                KernelTerm::checked_call(KernelType::Bool, "root_guard".into(), vec![value; uses]);
+            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                graph.bool_atom_node(BooleanOperandView::Shared(&call))
+            });
+            work_at.push(work);
+        }
+        // Equal increments per added use, independent of the depth.
+        let step = (work_at[1] - work_at[0]) / 8;
+        assert_eq!(
+            work_at[2] - work_at[1],
+            16 * step,
+            "depth={depth}: {work_at:?}"
+        );
+        per_use.push(step);
+    }
+    assert!(
+        per_use.iter().all(|step| *step == per_use[0] && *step < 16),
+        "{per_use:?}"
+    );
+}

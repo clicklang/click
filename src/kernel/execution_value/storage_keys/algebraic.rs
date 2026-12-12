@@ -76,6 +76,11 @@ impl AlgebraicStorageKey {
             key
         })
     }
+    /// The key's content hash, equal for equal keys: a bucket index for
+    /// maps that compare keys by equality, not by their structural order.
+    pub(in crate::kernel) fn fingerprint(&self) -> u64 {
+        self.0.fingerprint
+    }
     pub(super) fn matches_native_variable(&self, ty: &AlgebraicType, variable: Variable) -> bool {
         let Node::List(parts) = &self.0.node else {
             return false;
