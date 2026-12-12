@@ -9824,7 +9824,7 @@ fn describe_integer_comparison(view: crate::kernel::BooleanOperandView<'_>) -> O
     )
 }
 
-fn describe_integer_term(term: &crate::kernel::IntegerTerm) -> String {
+fn describe_integer_term(term: &crate::kernel::SharedIntegerTerm) -> String {
     crate::surface::proof_diagnostics::render::render_integer_term(term)
 }
 

@@ -21,6 +21,7 @@ use crate::kernel::OffsetView;
 use crate::kernel::OverflowOperation;
 #[cfg(test)]
 use crate::kernel::binary_node;
+use crate::kernel::{IntegerFoldNode, IntegerNode, KernelIntegerOperator, SharedIntegerTerm};
 use crate::kernel::{MachineBinaryOp, MachineIntegerType, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
@@ -320,7 +321,7 @@ pub(in crate::surface) fn source_click_call(
 }
 
 /// The total source spelling of one exact-arithmetic term.
-pub(super) fn integer(value: &IntegerTerm, labels: &mut MemoryStateLabels) -> String {
+pub(super) fn integer(value: &SharedIntegerTerm, labels: &mut MemoryStateLabels) -> String {
     bounded(
         printer(labels, Mode::Source)
             .integer(value, 0)
@@ -1528,7 +1529,7 @@ impl Printer<'_> {
                     }
                     self.integer_observation(&observation, depth + 2)
                 } else {
-                    self.integer(value.old_form(), depth + 1)
+                    self.native_integer(value.old_form(), depth + 1)
                 }
             }
             Term::Condition(condition)
@@ -3082,7 +3083,7 @@ impl Printer<'_> {
         } else {
             match fields.get(index).expect("displayed resource field") {
                 ResourceFieldValue::Program(value) => self.cvalue(value, 0),
-                ResourceFieldValue::Integer(value) => self.integer(value, 0),
+                ResourceFieldValue::Integer(value) => self.native_integer(value, 0),
                 ResourceFieldValue::Algebraic(value) => self.algebraic(value, 0),
             }
         };
@@ -3755,7 +3756,7 @@ impl Printer<'_> {
                     spelled_fields.push(
                         match field {
                             AlgebraicValue::Program(value) => self.cvalue(value, depth + 1),
-                            AlgebraicValue::Integer(value) => self.integer(value, depth + 1),
+                            AlgebraicValue::Integer(value) => self.native_integer(value, depth + 1),
                             AlgebraicValue::Algebraic(value) => self.algebraic(value, depth + 1),
                         }?
                         .text,
@@ -3842,13 +3843,19 @@ impl Printer<'_> {
         Some(atom(format!("to_integer({})", value.text)))
     }
 
-    fn integer(&mut self, value: &IntegerTerm, depth: usize) -> Option<Spelled> {
+    /// Spell a native Integer value. Its node is interned first, so the
+    /// printer walks only shared kernel nodes.
+    fn native_integer(&mut self, value: &IntegerTerm, depth: usize) -> Option<Spelled> {
+        self.integer(&SharedIntegerTerm::from(value.clone()), depth)
+    }
+
+    fn integer(&mut self, value: &SharedIntegerTerm, depth: usize) -> Option<Spelled> {
         if let Err(elided) = self.enter(depth) {
             return elided;
         }
         let depth = depth + 1;
-        match value {
-            IntegerTerm::Constant(value) if value.bits() <= 256 => {
+        match value.node() {
+            IntegerNode::Constant(value) if value.bits() <= 256 => {
                 let text = value.to_string();
                 Some(if text.starts_with('-') {
                     spelled(text, UNARY)
@@ -3856,52 +3863,58 @@ impl Printer<'_> {
                     atom(text)
                 })
             }
-            IntegerTerm::Constant(value) => {
+            IntegerNode::Constant(value) => {
                 self.placeholder(|_| format!("<{}-bit integer>", value.bits()))
             }
-            IntegerTerm::Variable(variable)
-                if self.variable_name(*variable).is_none()
-                    && self.labels.model_field_origin(*variable).is_some() =>
+            IntegerNode::Variable(variable)
+                if self.variable_name(variable).is_none()
+                    && self.labels.model_field_origin(variable).is_some() =>
             {
                 match self
                     .labels
-                    .model_field_origin(*variable)
+                    .model_field_origin(variable)
                     .and_then(crate::kernel::model_fields::ModelFieldOrigin::entry_surface)
-                    .or_else(|| self.labels.raised_model_field(*variable, true))
+                    .or_else(|| self.labels.raised_model_field(variable, true))
                 {
                     Some(field) => Some(atom(field)),
-                    None => self.placeholder(|printer| printer.unnamed_variable(*variable)),
+                    None => self.placeholder(|printer| printer.unnamed_variable(variable)),
                 }
             }
-            IntegerTerm::Variable(variable) => match self
+            IntegerNode::Variable(variable) => match self
                 .bound
                 .iter()
                 .rev()
-                .find(|(bound, _)| bound == variable)
+                .find(|(bound, _)| *bound == variable)
                 .map(|(_, name)| name.clone())
-                .or_else(|| self.labels.integer_name_for(*variable).map(str::to_owned))
-                .or_else(|| self.variable_name(*variable))
-                .or_else(|| self.labels.model_field_surface(*variable))
-                .or_else(|| self.labels.raised_model_field(*variable, true))
+                .or_else(|| self.labels.integer_name_for(variable).map(str::to_owned))
+                .or_else(|| self.variable_name(variable))
+                .or_else(|| self.labels.model_field_surface(variable))
+                .or_else(|| self.labels.raised_model_field(variable, true))
             {
                 Some(name) => Some(atom(name)),
-                None => self.placeholder(|printer| printer.unnamed_variable(*variable)),
+                None => self.placeholder(|printer| printer.unnamed_variable(variable)),
             },
-            IntegerTerm::PureFunctionApplication(application) => {
+            IntegerNode::Application(application) => {
                 self.call(application.name(), application.arguments(), depth)
             }
-            IntegerTerm::Negate(value) => {
-                let value = self.integer(value, depth)?;
+            IntegerNode::Negate(value) => {
+                let value = self.integer(&value, depth)?;
                 Some(spelled(format!("-{}", operand(value, UNARY)), UNARY))
             }
-            IntegerTerm::Add(a, b) | IntegerTerm::Subtract(a, b) | IntegerTerm::Multiply(a, b) => {
-                let (op, precedence) = match value {
-                    IntegerTerm::Add(..) => ("+", ADD),
-                    IntegerTerm::Subtract(..) => ("-", ADD),
+            IntegerNode::Binary(
+                operator @ (KernelIntegerOperator::Add
+                | KernelIntegerOperator::Subtract
+                | KernelIntegerOperator::Multiply),
+                a,
+                b,
+            ) => {
+                let (op, precedence) = match operator {
+                    KernelIntegerOperator::Add => ("+", ADD),
+                    KernelIntegerOperator::Subtract => ("-", ADD),
                     _ => ("*", MULTIPLY),
                 };
-                let left = self.integer(a, depth)?;
-                let right = self.integer(b, depth)?;
+                let left = self.integer(&a, depth)?;
+                let right = self.integer(&b, depth)?;
                 Some(spelled(
                     format!(
                         "{} {op} {}",
@@ -3911,16 +3924,16 @@ impl Printer<'_> {
                     precedence,
                 ))
             }
-            IntegerTerm::Machine(value) => self.integer_observation(value, depth),
+            IntegerNode::Machine(value) => self.integer_observation(&value, depth),
             _ if !self.source_mode() => None,
-            IntegerTerm::TruncatingQuotient(a, b) | IntegerTerm::TruncatingRemainder(a, b) => {
-                let op = if matches!(value, IntegerTerm::TruncatingQuotient(..)) {
+            IntegerNode::Binary(operator, a, b) => {
+                let op = if operator == KernelIntegerOperator::TruncatingQuotient {
                     "/"
                 } else {
                     "%"
                 };
-                let left = self.integer(a, depth)?;
-                let right = self.integer(b, depth)?;
+                let left = self.integer(&a, depth)?;
+                let right = self.integer(&b, depth)?;
                 Some(spelled(
                     format!(
                         "{} {op} {}",
@@ -3930,14 +3943,16 @@ impl Printer<'_> {
                     MULTIPLY,
                 ))
             }
-            IntegerTerm::If {
-                condition,
+            IntegerNode::If {
+                guard,
                 then_term,
                 else_term,
             } => {
+                let condition = crate::kernel::StoredConditionTerm::from_root(guard.clone())
+                    .expect("Integer conditional guard");
                 let condition = self.condition_operand(condition.producer_view(), true, depth)?;
-                let then_term = self.integer(then_term, depth)?;
-                let else_term = self.integer(else_term, depth)?;
+                let then_term = self.integer(&then_term, depth)?;
+                let else_term = self.integer(&else_term, depth)?;
                 // Parenthesized wherever it is an operand, as a machine
                 // conditional is.
                 Some(spelled(
@@ -3948,63 +3963,77 @@ impl Printer<'_> {
                     0,
                 ))
             }
-            IntegerTerm::AlgebraicMatch { scrutinee, arms } => {
-                let scrutinee = self.algebraic(scrutinee, depth)?;
-                if let [arm] = arms.as_slice()
-                    && let IntegerTerm::Variable(body) = arm.body.as_ref()
-                    && let Some(index) = projected_binding(&arm.variant, &arm.bindings, *body)
-                {
-                    return Some(atom(crate::surface::tuples::spell_projection(
-                        &scrutinee.text,
-                        index,
-                    )));
-                }
-                let mut spelled_arms = Vec::new();
-                for arm in arms {
-                    let (pattern, bound) =
-                        self.arm_pattern(&arm.variant, &arm.bindings, &arm.binding_names);
-                    let body = self.integer(&arm.body, depth);
-                    self.bound.truncate(self.bound.len() - bound);
-                    spelled_arms.push(format!("{pattern} => {}", body?.text));
-                }
-                Some(atom(format!(
-                    "match {} {{ {} }}",
-                    scrutinee.text,
-                    spelled_arms.join(", ")
-                )))
-            }
-            IntegerTerm::RangeFold {
-                index,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => {
-                let (start, end) = match index {
-                    IntegerRangeFoldIndex::Int32 { start, end }
-                    | IntegerRangeFoldIndex::UInt64 { start, end } => (
-                        self.bitvector(start.value(), None, depth)?,
-                        self.bitvector(end.value(), None, depth)?,
-                    ),
-                    IntegerRangeFoldIndex::Integer { start, end } => {
-                        (self.integer(start, depth)?, self.integer(end, depth)?)
-                    }
-                };
-                let initial = self.integer(initial, depth)?;
-                self.bound.push((*accumulator, "acc".into()));
-                self.bound.push((*item, "k".into()));
-                let body = self.integer(body, depth);
-                self.bound.pop();
-                self.bound.pop();
-                Some(atom(format!(
-                    "({}..{}).fold({}, |acc, k| {{ {} }})",
-                    operand(start, ADD),
-                    operand(end, ADD),
-                    initial.text,
-                    body?.text
-                )))
-            }
+            IntegerNode::Match(matched) => self.integer_match(matched, depth),
+            IntegerNode::Fold(fold) => self.integer_fold(fold, depth),
         }
+    }
+
+    // Kept out of `integer`, which recurses: these build parts whose
+    // frames would otherwise sit on every level of the walk.
+    #[inline(never)]
+    fn integer_match(
+        &mut self,
+        matched: &crate::kernel::KernelMatch,
+        depth: usize,
+    ) -> Option<Spelled> {
+        let (scrutinee, arms) = matched.integer_parts().expect("Integer match parts");
+        let scrutinee = self.algebraic(&scrutinee, depth)?;
+        if let [arm] = arms.as_slice()
+            && let Some(body) = arm.body.as_variable()
+            && let Some(index) = projected_binding(&arm.variant, &arm.bindings, body)
+        {
+            return Some(atom(crate::surface::tuples::spell_projection(
+                &scrutinee.text,
+                index,
+            )));
+        }
+        let mut spelled_arms = Vec::new();
+        for arm in arms {
+            let (pattern, bound) =
+                self.arm_pattern(&arm.variant, &arm.bindings, &arm.binding_names);
+            let body = self.integer(&arm.body, depth);
+            self.bound.truncate(self.bound.len() - bound);
+            spelled_arms.push(format!("{pattern} => {}", body?.text));
+        }
+        Some(atom(format!(
+            "match {} {{ {} }}",
+            scrutinee.text,
+            spelled_arms.join(", ")
+        )))
+    }
+
+    #[inline(never)]
+    fn integer_fold(&mut self, fold: &crate::kernel::KernelFold, depth: usize) -> Option<Spelled> {
+        let IntegerFoldNode {
+            index,
+            initial,
+            accumulator,
+            item,
+            body,
+        } = fold.integer_parts().expect("Integer fold parts");
+        let (start, end) = match &index {
+            IntegerRangeFoldIndex::Int32 { start, end }
+            | IntegerRangeFoldIndex::UInt64 { start, end } => (
+                self.bitvector(start.value(), None, depth)?,
+                self.bitvector(end.value(), None, depth)?,
+            ),
+            IntegerRangeFoldIndex::Integer { start, end } => {
+                (self.integer(start, depth)?, self.integer(end, depth)?)
+            }
+        };
+        let initial = self.integer(&initial, depth)?;
+        self.bound.push((accumulator, "acc".into()));
+        self.bound.push((item, "k".into()));
+        let body = self.integer(&body, depth);
+        self.bound.pop();
+        self.bound.pop();
+        Some(atom(format!(
+            "({}..{}).fold({}, |acc, k| {{ {} }})",
+            operand(start, ADD),
+            operand(end, ADD),
+            initial.text,
+            body?.text
+        )))
     }
 }
 
