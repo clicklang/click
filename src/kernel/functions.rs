@@ -6969,7 +6969,7 @@ fn prepare_verified_function_call<'a>(
             }
             let member = Resource::Composite {
                 name: description.family().to_owned(),
-                arguments: description.arguments().to_vec().into(),
+                arguments: description.arguments().clone(),
             };
             let Some(owned) = caller_state
                 .resources
