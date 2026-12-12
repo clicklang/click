@@ -127,6 +127,27 @@ impl Operation {
 
     /// The operation an exact `Integer` term applies at its root, with its
     /// operands, as written (no simplification).
+    /// The operation an exact-result root is, with its two operand roots.
+    pub(crate) fn of_exact_root(
+        root: &crate::kernel::KernelTerm,
+    ) -> Option<(Self, &crate::kernel::KernelTerm, &crate::kernel::KernelTerm)> {
+        use crate::kernel::KernelIntegerOperator as Op;
+        let crate::kernel::KernelTermNode::IntegerOperation {
+            operator,
+            arguments,
+        } = root.node()
+        else {
+            return None;
+        };
+        let operation = match operator {
+            Op::Add => Self::Add,
+            Op::Subtract => Self::Subtract,
+            Op::Multiply => Self::Multiply,
+            _ => return None,
+        };
+        Some((operation, &arguments[0], &arguments[1]))
+    }
+
     pub(crate) fn of_exact(term: &IntegerTerm) -> Option<(Self, &IntegerTerm, &IntegerTerm)> {
         match term {
             IntegerTerm::Add(left, right) => Some((Self::Add, &**left, &**right)),

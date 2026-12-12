@@ -7,8 +7,8 @@
 
 use super::{FORMATS, Operation, comparison::ComparisonOperand, range, representation};
 use crate::kernel::{
-    IntegerComparisonOperator, IntegerTerm, MachineIntegerType, MachineOperandView, Proposition,
-    SharedIntegerTerm, StoredConditionTerm,
+    IntegerComparisonOperator, IntegerTerm, KernelTerm, KernelTermNode, MachineIntegerType,
+    MachineOperandView, Proposition, SharedIntegerTerm, StoredConditionTerm,
 };
 
 /// The formats whose definedness facts the kernel files, narrowest first:
@@ -53,8 +53,11 @@ fn exact_result(
     Some(operation.exact(left.observe(format)?, right.observe(format)?))
 }
 
-pub(crate) fn ordinary_bounds(format: MachineIntegerType, exact: IntegerTerm) -> [Proposition; 2] {
-    let exact = SharedIntegerTerm::from(exact);
+pub(crate) fn ordinary_bounds(
+    format: MachineIntegerType,
+    exact: impl Into<SharedIntegerTerm>,
+) -> [Proposition; 2] {
+    let exact = exact.into();
     let range = range::format_range(format);
     [
         (IntegerComparisonOperator::LessEqual, &range.maximum_term),
@@ -94,7 +97,7 @@ pub(crate) struct OverflowQueryView {
     pub(crate) format: MachineIntegerType,
     pub(crate) operation: Operation,
     pub(crate) operands: [ComparisonOperand<'static>; 2],
-    exact: IntegerTerm,
+    exact: SharedIntegerTerm,
 }
 
 impl OverflowQueryView {
@@ -106,7 +109,7 @@ impl OverflowQueryView {
         if !representation::has_overflow_test(format) {
             return None;
         }
-        let exact = exact_result(format, operation, operands)?;
+        let exact = exact_result(format, operation, operands)?.into();
         Some(Self {
             format,
             operation,
@@ -149,30 +152,37 @@ pub(crate) fn overflow_query_of_integer_bound(
     formats: impl Iterator<Item = MachineIntegerType>,
 ) -> Option<OverflowQueryView> {
     let (_, [first, second]) = written_bound(bound)?;
-    let exact = if Operation::of_exact(&first).is_some() {
+    // The operation and its operands are read from the bound's roots, never
+    // through a native reading of the bound or its operands.
+    let exact = if Operation::of_exact_root(first.root()).is_some() {
         first
     } else {
         second
     };
-    let (operation, left, right) = Operation::of_exact(&exact)?;
-    if !matches!(left, IntegerTerm::Machine(_)) && !matches!(right, IntegerTerm::Machine(_)) {
+    let (operation, left, right) = Operation::of_exact_root(exact.root())?;
+    let observes =
+        |side: &KernelTerm| matches!(side.node(), KernelTermNode::MachineObservation { .. });
+    if !observes(left) && !observes(right) {
         return None;
     }
     let carrier =
-        |ty: MachineIntegerType, side: &IntegerTerm| -> Option<ComparisonOperand<'static>> {
-            match side {
-                IntegerTerm::Machine(machine) => {
+        |ty: MachineIntegerType, side: &KernelTerm| -> Option<ComparisonOperand<'static>> {
+            match side.node() {
+                KernelTermNode::MachineObservation { .. } => {
+                    let machine = side.exact_shared_integer_observation()?;
+                    let reads_side = |view: MachineOperandView<'_>| {
+                        view.observe(ty).map(SharedIntegerTerm::from)
+                            == Some(SharedIntegerTerm::from_root(side.clone()))
+                    };
                     let view = machine.operand_view_preserving_casts();
-                    if machine.ty().format().bits() == ty.format().bits()
-                        && view.observe(ty).as_ref() == Some(side)
-                    {
+                    if machine.ty().format().bits() == ty.format().bits() && reads_side(view) {
                         return Some(ComparisonOperand::Observation(view.retain(ty)));
                     }
                     let widened = machine.cast_operand(ty);
-                    (widened.operand_view_preserving_casts().observe(ty).as_ref() == Some(side))
+                    reads_side(widened.operand_view_preserving_casts())
                         .then_some(ComparisonOperand::Observation(widened))
                 }
-                IntegerTerm::Constant(value) => ComparisonOperand::literal_at(ty, value),
+                KernelTermNode::IntegerLiteral(value) => ComparisonOperand::literal_at(ty, value),
                 _ => None,
             }
         };
@@ -184,7 +194,7 @@ pub(crate) fn overflow_query_of_integer_bound(
                 format,
                 operation,
                 operands,
-                exact: exact.as_ref().clone(),
+                exact: exact.clone(),
             };
             query
                 .bounds()
@@ -491,7 +501,10 @@ mod shared_query_tests {
                             .flatten()
                             .collect();
                         assert_eq!(bounds, expected_bounds, "{format:?} {op:?} {word:?}");
-                        assert_eq!(query.map(|q| q.exact), expected);
+                        assert_eq!(
+                            query.map(|q| q.exact),
+                            expected.map(SharedIntegerTerm::from)
+                        );
                     }
                 }
             }
