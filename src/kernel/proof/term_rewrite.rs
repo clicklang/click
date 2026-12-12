@@ -1610,9 +1610,14 @@ fn collect_argument_carriers(
         PureFunctionArgument::Integer(value) => {
             collect_integer_shared_carriers(value, variables, seen)
         }
-        PureFunctionArgument::Algebraic(value) => {
-            collect_algebraic_carriers_seen(value, variables, seen)
-        }
+        // A root-formed argument is walked as its root, as a constructor
+        // field root is, so its old form is not exported.
+        PureFunctionArgument::Algebraic(value) => match value.root() {
+            Some(root) => {
+                collect_algebraic_operand_carriers_seen(std::slice::from_ref(root), variables, seen)
+            }
+            None => collect_algebraic_carriers_seen(value, variables, seen),
+        },
         PureFunctionArgument::ArrayRef { pointer, .. } => {
             collect_program_value_carriers(pointer, variables);
         }
