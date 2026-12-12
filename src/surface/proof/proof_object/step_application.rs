@@ -1602,14 +1602,15 @@ impl<'a> Proof<'a> {
                     ),
                     true,
                 );
-                if !self.facts().contains(&nonnegative)
+                let domain = ProofObligation::verification_condition(nonnegative);
+                if !self.facts().contains(domain.proposition())
                     && !current
                         .export_written_word()
                         .is_some_and(|word| self.facts().has_nonnegative_induction_domain(&word))
                 {
                     return Err(self.step_error(format!(
                         "`induct({parameter})` requires a proof that `{parameter}` is nonnegative"
-                    )));
+                    )).with_unresolved_requirement(&domain));
                 }
             }
             // Every native unsigned value is in the well-founded domain.
