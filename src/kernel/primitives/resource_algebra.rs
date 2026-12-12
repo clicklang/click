@@ -10814,10 +10814,10 @@ fn exact_resources_proven_equal(
                 && left
                     .payload
                     .arguments()
-                    .iter()
-                    .zip(right.payload.arguments())
+                    .roots()
+                    .zip(right.payload.arguments().roots())
                     .all(|(a, b)| {
-                        crate::kernel::resource_field_values_proven_equal(a, b, assumptions)
+                        crate::kernel::resource_field_roots_proven_equal(a, b, assumptions)
                     })
         }
         (Resource::Instance(left), Resource::Instance(right)) => {
@@ -10829,13 +10829,13 @@ fn exact_resources_proven_equal(
                 && left.fields.len() == right.fields.len()
                 && left
                     .arguments
-                    .iter()
-                    .zip(right.arguments.iter())
+                    .roots()
+                    .zip(right.arguments.roots())
                     .all(|(a, b)| {
-                        crate::kernel::instance_field_values_proven_equal(a, b, assumptions)
+                        crate::kernel::instance_field_roots_proven_equal(a, b, assumptions)
                     })
-                && left.fields.iter().zip(right.fields.iter()).all(|(a, b)| {
-                    crate::kernel::resource_field_values_proven_equal(a, b, assumptions)
+                && left.fields.roots().zip(right.fields.roots()).all(|(a, b)| {
+                    crate::kernel::resource_field_roots_proven_equal(a, b, assumptions)
                 })
         }
         (
@@ -10851,10 +10851,10 @@ fn exact_resources_proven_equal(
             left_name == right_name
                 && left_arguments.len() == right_arguments.len()
                 && left_arguments
-                    .iter()
-                    .zip(right_arguments.iter())
+                    .roots()
+                    .zip(right_arguments.roots())
                     .all(|(a, b)| {
-                        crate::kernel::instance_field_values_proven_equal(a, b, assumptions)
+                        crate::kernel::instance_field_roots_proven_equal(a, b, assumptions)
                     })
         }
         (
@@ -10870,10 +10870,10 @@ fn exact_resources_proven_equal(
             left_name == right_name
                 && left_arguments.len() == right_arguments.len()
                 && left_arguments
-                    .iter()
-                    .zip(right_arguments.iter())
+                    .roots()
+                    .zip(right_arguments.roots())
                     .all(|(left, right)| {
-                        crate::kernel::resource_field_values_proven_equal(left, right, assumptions)
+                        crate::kernel::resource_field_roots_proven_equal(left, right, assumptions)
                     })
         }
         _ => false,

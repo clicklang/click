@@ -130,6 +130,91 @@ pub(crate) fn instance_field_values_proven_equal(
     resource_field_values_proven_equal(left, right, assumptions)
 }
 
+/// [`resource_field_values_proven_equal`] over two stored fields, read as
+/// stored. Two retained fields compare their roots; a native input on either
+/// side compares in native form until inputs are admitted as roots.
+pub(crate) fn resource_field_roots_proven_equal(
+    left: crate::kernel::ResourceFieldRoot<'_>,
+    right: crate::kernel::ResourceFieldRoot<'_>,
+    assumptions: &PureFactContext,
+) -> bool {
+    use crate::kernel::ResourceFieldRoot as Field;
+    match (left, right) {
+        (Field::Program(left), Field::Program(right)) => {
+            retained_program_values_proven_equal_for_memory_resolution(left, right, assumptions)
+        }
+        (Field::Algebraic(left), Field::Algebraic(right)) => {
+            algebraic_roots_proven_equal(left, right, assumptions)
+        }
+        // The native comparison has no Integer case; the same retained
+        // root is the same value.
+        (Field::Integer(left), Field::Integer(right)) => left == right,
+        (Field::Input(_), _) | (_, Field::Input(_)) => {
+            resource_field_values_proven_equal(left.native(), right.native(), assumptions)
+        }
+        _ => false,
+    }
+}
+
+/// [`instance_field_values_proven_equal`] over two stored fields: two
+/// retained pointers compare without their selected views, as there.
+pub(crate) fn instance_field_roots_proven_equal(
+    left: crate::kernel::ResourceFieldRoot<'_>,
+    right: crate::kernel::ResourceFieldRoot<'_>,
+    assumptions: &PureFactContext,
+) -> bool {
+    use crate::kernel::ResourceFieldRoot as Field;
+    if let (Field::Program(left), Field::Program(right)) = (left, right)
+        && let (left, right) = (left.numeric_value(), right.numeric_value())
+        && let (Some(left), Some(right)) = (left.value().pointer(), right.value().pointer())
+    {
+        return (assumptions.pointer_provenance_match(left, right)
+            || (assumptions.pointer_metadata_known_equal(left, right)
+                && assumptions.provenance_equal(left.provenance(), right.provenance())))
+            && crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
+                left.address(),
+                right.address(),
+                assumptions,
+            );
+    }
+    if matches!(left, Field::Input(_)) || matches!(right, Field::Input(_)) {
+        return instance_field_values_proven_equal(left.native(), right.native(), assumptions);
+    }
+    resource_field_roots_proven_equal(left, right, assumptions)
+}
+
+/// The algebraic comparison of [`resource_field_values_proven_equal`] over
+/// two retained roots of one algebraic type.
+fn algebraic_roots_proven_equal(
+    left: &KernelTerm,
+    right: &KernelTerm,
+    assumptions: &PureFactContext,
+) -> bool {
+    if left.ty() != right.ty() {
+        return false;
+    }
+    // Identity, then the context's equality. Interned roots of one syntax are
+    // one root, so no structural comparison of the two terms is made.
+    if left == right {
+        return true;
+    }
+    let (Some(left), Some(right)) = (
+        StoredAlgebraicTerm::from_root(left.clone()),
+        StoredAlgebraicTerm::from_root(right.clone()),
+    ) else {
+        return false;
+    };
+    assumptions.proves_exact(&Proposition::Equal(
+        Term::Algebraic(left.clone()),
+        Term::Algebraic(right.clone()),
+    )) || assumptions.proves_exact(&Proposition::Equal(
+        Term::Algebraic(right.clone()),
+        Term::Algebraic(left.clone()),
+    )) || assumptions.decide_boolean_operand(
+        StoredConditionTerm::algebraic_equation(&left, &right).operand_view(),
+    ) == Some(true)
+}
+
 #[cfg(test)]
 pub(crate) fn canonical_program_memory_for_pointer_load(
     memory: &SymbolicMemory,
@@ -291,10 +376,10 @@ pub(crate) fn resources_directly_match(
                 && left.fields().len() == right.fields().len()
                 && left
                     .arguments()
-                    .iter()
-                    .chain(left.fields())
-                    .zip(right.arguments().iter().chain(right.fields()))
-                    .all(|(a, b)| resource_field_values_proven_equal(a, b, assumptions))
+                    .roots()
+                    .chain(left.fields().roots())
+                    .zip(right.arguments().roots().chain(right.fields().roots()))
+                    .all(|(a, b)| resource_field_roots_proven_equal(a, b, assumptions))
         }
         (
             Resource::Composite {
@@ -10574,4 +10659,11 @@ fn the_equation_for_an_indexed_store_names_its_written_point() {
     };
     assert_eq!(address.as_ref(), &slot);
     assert_eq!(read.read_version_id(), point.id());
+}
+
+#[cfg(test)]
+mod resource_field_root_matching_tests {
+    use super::*;
+
+    include!("../scaling_tests/kernel/memory_history/resource_field_root_matching_tests.rs");
 }

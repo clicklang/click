@@ -2917,10 +2917,10 @@ impl<'a> Proof<'a> {
             instance.resource_arguments() == references
                 && instance
                     .arguments()
-                    .iter()
-                    .zip(arguments.iter())
+                    .roots()
+                    .zip(arguments.roots())
                     .all(|(held, asked)| {
-                        crate::kernel::resource_field_values_proven_equal(held, asked, assumptions)
+                        crate::kernel::resource_field_roots_proven_equal(held, asked, assumptions)
                     })
         });
         let Some(instance) = matching.next() else {

@@ -1268,10 +1268,10 @@ pub(super) fn check_quantity_exchange_at_return(
         ) if name == output_name
             && arguments.len() == output_arguments.len()
             && arguments
-                .iter()
-                .zip(output_arguments.iter())
+                .roots()
+                .zip(output_arguments.roots())
                 .all(|(left, right)| {
-                    crate::kernel::resource_field_values_proven_equal(left, right, assumptions)
+                    crate::kernel::resource_field_roots_proven_equal(left, right, assumptions)
                 }) =>
         {
             let description = ResourceDescription::new(

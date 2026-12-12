@@ -407,7 +407,7 @@ pub use descriptor_values::{
     StoredProgramValue,
 };
 mod resource_fields;
-pub(crate) use resource_fields::StoredResourceField;
+pub(crate) use resource_fields::{ResourceFieldRoot, StoredResourceField};
 pub use resource_fields::{ResourceFieldValue, ResourceFieldValues};
 mod resource_algebra;
 pub(crate) use resource_algebra::coalesce_written_resource_descriptions;

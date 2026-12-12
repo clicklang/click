@@ -16303,9 +16303,9 @@ fn check_instance_resource_arguments(
             || description.arguments().len() != arguments.len()
             || !description
                 .arguments()
-                .iter()
-                .zip(arguments.iter())
-                .all(|(a, b)| crate::kernel::resource_field_values_proven_equal(a, b, assumptions))
+                .roots()
+                .zip(arguments.roots())
+                .all(|(a, b)| crate::kernel::resource_field_roots_proven_equal(a, b, assumptions))
         {
             let binder = formal.binding_name().unwrap_or("resource");
             let spelling = formal
@@ -17126,31 +17126,27 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             }
             if let Some((index, (a, b))) = actual
                 .arguments
-                .iter()
-                .zip(child_instance.arguments.iter())
+                .roots()
+                .zip(child_instance.arguments.roots())
                 .enumerate()
                 .find(|(_, (a, b))| {
-                    !crate::kernel::instance_field_values_proven_equal(
-                        (a).into(),
-                        (b).into(),
-                        assumptions,
-                    )
+                    !crate::kernel::instance_field_roots_proven_equal(*a, *b, assumptions)
                 })
             {
                 return Err(ResourceRewriteRefusal::ChildArgumentNotEstablished {
                     child: child.name.clone(),
                     index,
-                    actual: Box::new(a.into_native()),
-                    required: Box::new(b.into_native()),
+                    actual: Box::new(a.native().into_native()),
+                    required: Box::new(b.native().into_native()),
                 });
             }
             if let Some(((field, _), _)) = actual
                 .schema
                 .fields()
                 .iter()
-                .zip(actual.fields.iter().zip(child_instance.fields.iter()))
+                .zip(actual.fields.roots().zip(child_instance.fields.roots()))
                 .find(|(_, (a, b))| {
-                    !crate::kernel::resource_field_values_proven_equal(*a, *b, assumptions)
+                    !crate::kernel::resource_field_roots_proven_equal(*a, *b, assumptions)
                 })
             {
                 return Err(ResourceRewriteRefusal::OwnedMessage(format!(
@@ -21599,15 +21595,11 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
             } else {
                 instance
                     .arguments()
-                    .iter()
-                    .zip(arguments.iter())
+                    .roots()
+                    .zip(arguments.roots())
                     .enumerate()
                     .find(|(_, (a, b))| {
-                        !crate::kernel::instance_field_values_proven_equal(
-                            (a).into(),
-                            (b).into(),
-                            assumptions,
-                        )
+                        !crate::kernel::instance_field_roots_proven_equal(*a, *b, assumptions)
                     })
                     .map(|(index, _)| {
                         format!(
