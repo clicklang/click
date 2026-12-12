@@ -21,8 +21,7 @@ void clear(int32 *a) {
         0 <= k and k < 1 implies 0 <= a[k]
     };
 } by {
-    mark entry;
-    have at(entry, forall (k: int32) {
+    have at(function.entry, forall (k: int32) {
         0 <= k and k < 1 implies 0 <= a[k]
     }) by { close(); }
     step();

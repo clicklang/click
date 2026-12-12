@@ -50,7 +50,7 @@ fn sum(bytes: &[u8]) -> i32 {
         maintain by {
             step(); step();
             if 0u64 < iter.len() {
-                mark iteration;
+                let iteration = loop(0).head;
                 have bytes.len() - iter.len() < bytes.len();
                 have to_integer((bytes.len() - iter.len())) <= 1000 by {
                     have to_integer(iter.len()) <= to_integer(bytes.len());
@@ -103,7 +103,7 @@ fn sum(bytes: &[u8]) -> i32 {
                 have bytes[(bytes.len() - at(iteration, iter.len()))] == at(iteration, bytes[(bytes.len() - iter.len())]) by {
                     close();
                 }
-                mark before_byte_read;
+                let before_byte_read = statement(1).statement(0).read(0).entry;
                 let { result: loaded_byte } = step();
                 have at(before_byte_read, *byte) == loaded_byte;
                 have at(iteration, bytes[(bytes.len() - iter.len())]) == loaded_byte by {

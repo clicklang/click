@@ -1144,7 +1144,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have aligned(successor, 8);
                                                             have child == rid;
 
-                                                            mark transplant;
+                                                            let transplant = region(46).entry;
                                                             have ctx_node_is(up.model, tmp) == 1;
                                                             let { links: incoming, frame: outer_frame } = detach_erase_links(node, tmp, root, { before: up });
                                                             observe(erase_callbacks(augment));
@@ -2064,7 +2064,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have aligned(successor, 8);
                                                             have child == rid;
 
-                                                            mark transplant;
+                                                            let transplant = region(46).entry;
                                                             have ctx_node_is(up.model, tmp) == 1;
                                                             let { links: incoming, frame: outer_frame } = detach_erase_links(node, tmp, root, { before: up });
                                                             observe(erase_callbacks(augment));

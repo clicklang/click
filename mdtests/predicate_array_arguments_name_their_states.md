@@ -20,7 +20,7 @@ void copy_t(char* dst, const char* src) {
     ensures bytes::equal(dst, 0u64, src, 0u64, 4u64);
 } by {
     step();
-    mark copied;
+    let copied = region(1).entry;
     step();
     have at(copied, bytes::equal(dst, 0u64, src, 0u64, 4u64)) by {
         close();

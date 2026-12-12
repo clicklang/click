@@ -24,10 +24,9 @@ void mark_other(int32 *a, int32 *b, int32 *c, int32 n) {
     owns c[0..1];
     ensures zeros(b, 0, n) == old(zeros(a, 0, n));
 } by {
-    mark entry;
-    have zeros(at(entry, a), 0, n) == zeros(at(entry, a), 0, n) by close();
+    have zeros(at(function.entry, a), 0, n) == zeros(at(function.entry, a), 0, n) by close();
     step();
-    have zeros(at(entry, a), 0, n) == zeros(b, 0, n) by {
+    have zeros(at(function.entry, a), 0, n) == zeros(b, 0, n) by {
         close();
         close();
     }

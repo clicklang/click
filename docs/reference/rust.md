@@ -1835,7 +1835,7 @@ fn count(n: u32) -> u32 {
         invariant to_integer(passes) + to_integer(iter.n) == to_integer(n);
         maintain by {
             if 0u32 < iter.n {
-                mark iteration;
+                let iteration = loop(0).head;
                 have iter.n != 0u32;
                 have passes <= 4294967294u32;
                 step_until(loop.back_edge);

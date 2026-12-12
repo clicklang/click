@@ -25,10 +25,9 @@ void mark_somewhere(int32 *v, int32 lo, int32 hi, int32 j, int32 n) {
     owns v[0..n];
     ensures zeros(v, lo, hi) == old(zeros(v, lo, hi));
 } by {
-    mark entry;
-    have zeros(at(entry, v), lo, hi) == zeros(at(entry, v), lo, hi) by close();
+    have zeros(at(function.entry, v), lo, hi) == zeros(at(function.entry, v), lo, hi) by close();
     step();
-    have zeros(at(entry, v), lo, hi) == zeros(v, lo, hi) by {
+    have zeros(at(function.entry, v), lo, hi) == zeros(v, lo, hi) by {
         close();
         close();
     }

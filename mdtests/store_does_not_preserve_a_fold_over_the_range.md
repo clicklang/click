@@ -24,9 +24,8 @@ void mark_one(int32 a[], int32 n, int32 i) {
     requires n <= 1073741823;
     owns a[0..n];
 } by {
-    mark entry;
     step();
-    have icount(a, 0, n) == icount(at(entry, a), 0, n) by {
+    have icount(a, 0, n) == icount(at(function.entry, a), 0, n) by {
         close();
     }
 }

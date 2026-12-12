@@ -281,7 +281,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     unfold(loop_grandparent);
                     have gparent == g by close();
                     have parent == p by close();
-                    mark before_inner_rotation;
+                    let before_inner_rotation = region(16).entry;
                     let grandparent_tag = fold(mirrored_context_double_middle_tag(g, above), { color: Color::Black, word: g->__rb_parent_color });
                     let grandparent_right = fold(mirrored_context_double_middle_link(&g->rb_right), { child: g->rb_right });
                     let grandparent_left = fold(mirrored_context_double_middle_link(&g->rb_left), { child: g->rb_left });
@@ -319,7 +319,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     // Retain the parent's complete word across the checked child-parent setter.
                     unfold(parent_tag);
                     have separate(n_right, memory(p->__rb_parent_color)) by close();
-                    mark before_inner_reparent_call;
+                    let before_inner_reparent_call = statement(1).statement(4).statement(12).statement(3).statement(0).entry;
                     let { after: dirty_middle } = step(insert::rb_set_parent_color, { tree: n_right });
                     reveal(sized_reparent(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), p));
                     have dirty_middle.model == SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right) by close();

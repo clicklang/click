@@ -22,7 +22,7 @@ void claim(int32 *data, int32 *occupied, int32 **kept) {
     unfold(available(data, occupied));
     have separate(memory(occupied[0]), memory(kept[0]));
     unfold(available(data, occupied)[0]);
-    mark before;
+    let before = region(0).entry;
     step();
     have separate(statement(0).footprint, memory(occupied[0])) by {
         deduce(separate(memory(occupied[0]), memory(kept[0])));

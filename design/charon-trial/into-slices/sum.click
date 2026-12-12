@@ -49,7 +49,7 @@ fn sum(bytes: &[u8]) -> i32 {
         invariant total == prefix(bytes, bytes.len() - iter.len());
         maintain by {
             if 0u64 < iter.len() {
-                mark iteration;
+                let iteration = loop(0).head;
                 have to_integer(total) <= 255000 by {
                     deduce(
                         to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(iter.len())),
@@ -87,7 +87,7 @@ fn sum(bytes: &[u8]) -> i32 {
                 have defined(total + byte as i32) by {
                     deduce(0 <= total, to_integer(total) <= 255000);
                 }
-                mark before_total_write;
+                let before_total_write = loop(0).statement(0).entry;
                 have to_integer(total + byte as i32) == to_integer(total) + to_integer(byte as i32);
                 have 0 <= to_integer(at(before_total_write, total)) + to_integer(byte as i32) by {
                     deduce(0 <= total);
