@@ -38,18 +38,18 @@ fn fold_laws_retain_cold_shared_endpoint_dags() {
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let empty = prove_integer_range_fold_empty(
                     index.clone(),
-                    IntegerTerm::constant_i64(0),
+                    IntegerTerm::constant_i64(0).into(),
                     accumulator,
                     item,
-                    body.clone(),
+                    body.clone().into(),
                 );
                 assert!(matches!(empty.proposition(), Proposition::Implies(..)));
                 let append = prove_integer_range_fold_append(
                     index.clone(),
-                    IntegerTerm::constant_i64(0),
+                    IntegerTerm::constant_i64(0).into(),
                     accumulator,
                     item,
-                    body.clone(),
+                    body.clone().into(),
                 )
                 .unwrap();
                 assert!(matches!(append.proposition(), Proposition::Implies(..)));

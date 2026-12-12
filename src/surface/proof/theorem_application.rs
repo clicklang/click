@@ -656,26 +656,18 @@ fn instantiate_integer_range_fold_theorem_application(
     };
 
     let theorem = match application.name.as_str() {
-        "integer_range_fold_empty" => crate::kernel::prove_integer_range_fold_empty(
-            index,
-            initial.as_ref().clone(),
-            accumulator,
-            item,
-            body.as_ref().clone(),
-        ),
-        "integer_range_fold_append" => crate::kernel::prove_integer_range_fold_append(
-            index,
-            initial.as_ref().clone(),
-            accumulator,
-            item,
-            body.as_ref().clone(),
-        )
-        .ok_or_else(|| {
-            error(
+        "integer_range_fold_empty" => {
+            crate::kernel::prove_integer_range_fold_empty(index, initial, accumulator, item, body)
+        }
+        "integer_range_fold_append" => {
+            crate::kernel::prove_integer_range_fold_append(index, initial, accumulator, item, body)
+                .ok_or_else(|| {
+                    error(
                 "the Integer fold append law could not instantiate its checked next-element step"
                     .to_string(),
             )
-        })?,
+                })?
+        }
         _ => unreachable!("checked by is_integer_range_fold_theorem_name"),
     };
     let crate::kernel::Proposition::Implies(guard, conclusion) = theorem.proposition() else {
