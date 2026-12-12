@@ -5229,8 +5229,6 @@ pub(crate) fn substitute_machine_constant_in_pure_proposition(
 // TODO((B) SharedIntegerTerm Deref removal): the walker reads the
 // replacement's native form until `TermRewrite::for_integer_variables`
 // takes a shared one.
-// Its first caller is the surface witness capture (U's next PR).
-#[allow(dead_code)]
 pub(crate) fn substitute_shared_integer_variable_in_pure_proposition(
     proposition: &Proposition,
     from: Variable,

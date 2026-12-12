@@ -4207,7 +4207,7 @@ fn forall_integer_instantiation_keeps_the_exact_guard_and_a_wide_argument() {
             .written(wide.clone().into(), wide.clone().into()),
         true,
     );
-    let argument = InstanceArgument::Integer(wide);
+    let argument = InstanceArgument::Integer(wide.into());
     assert_eq!(
         instantiate_universal(&quantified, &argument).ok(),
         Some(Proposition::Implies(
@@ -4248,7 +4248,7 @@ fn forall_integer_instantiation_rejects_a_missing_guard_or_another_sort() {
             )),
         ),
     );
-    let value = InstanceArgument::Integer(IntegerTerm::var(Variable(612)));
+    let value = InstanceArgument::Integer(IntegerTerm::var(Variable(612)).into());
     let changed = Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::GreaterEqual.written(
             IntegerTerm::var(Variable(612)).into(),
@@ -4282,7 +4282,7 @@ fn forall_integer_instantiation_rejects_a_missing_guard_or_another_sort() {
     assert!(matches!(
         instantiate_universal(
             &machine,
-            &InstanceArgument::Integer(IntegerTerm::constant_i64(4))
+            &InstanceArgument::Integer(IntegerTerm::constant_i64(4).into())
         ),
         Err(ForallInstantiationError::ArgumentSort)
     ));
@@ -4317,7 +4317,7 @@ fn forall_integer_instantiation_renames_nested_forall_and_exists_once() {
         ..
     }) = instantiate_universal(
         &quantified,
-        &InstanceArgument::Integer(IntegerTerm::var(repeated)),
+        &InstanceArgument::Integer(IntegerTerm::var(repeated).into()),
     )
     else {
         panic!("nested forall should remain in the instance");
@@ -4342,7 +4342,7 @@ fn forall_integer_instantiation_renames_nested_forall_and_exists_once() {
 #[test]
 fn forall_integer_instantiation_supports_nested_machine_sorts_and_refuses_unsupported_carriers() {
     let binder = Variable(630);
-    let one = InstanceArgument::Integer(IntegerTerm::constant_i64(1));
+    let one = InstanceArgument::Integer(IntegerTerm::constant_i64(1).into());
     let unsupported = crate::kernel::quantifiers::test_forall(
         Default::default(),
         binder,
@@ -4407,7 +4407,7 @@ fn forall_integer_instantiation_refuses_after_work_exhaustion() {
         ));
         let instance = instantiate_universal(
             &quantified,
-            &InstanceArgument::Integer(IntegerTerm::constant_i64(7)),
+            &InstanceArgument::Integer(IntegerTerm::constant_i64(7).into()),
         );
         crate::instrumentation::emit(crate::instrumentation::VerificationEvent::TacticFinished {
             tactic,

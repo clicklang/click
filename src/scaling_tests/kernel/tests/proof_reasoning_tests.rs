@@ -553,16 +553,18 @@ fn forall_integer_instantiation_work_is_linear_in_nested_binders() {
                 let mut measurements = Vec::new();
                 for depth in [16, 32, 64, 128] {
                     let quantified = nested_integer_forall(depth, capture);
+                    let argument = crate::kernel::proof::fact_reasoning::InstanceArgument::Integer(
+                        if capture {
+                            IntegerTerm::var(Variable(701))
+                        } else {
+                            IntegerTerm::constant_i64(7)
+                        }
+                        .into(),
+                    );
                     let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                         crate::kernel::proof::fact_reasoning::instantiate_universal(
                             &quantified,
-                            &crate::kernel::proof::fact_reasoning::InstanceArgument::Integer(
-                                if capture {
-                                    IntegerTerm::var(Variable(701))
-                                } else {
-                                    IntegerTerm::constant_i64(7)
-                                },
-                            ),
+                            &argument,
                         )
                         .unwrap_or_else(|_| panic!("nested Integer instantiation"))
                     });
@@ -600,14 +602,12 @@ fn forall_integer_instantiation_preserves_repeated_squaring_as_a_shared_expressi
                 Term::Integer(IntegerTerm::constant_i64(0).into()),
             ),
         );
+        let argument = crate::kernel::proof::fact_reasoning::InstanceArgument::Integer(
+            IntegerTerm::constant_i64(2).into(),
+        );
         let (instance, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::proof::fact_reasoning::instantiate_universal(
-                &quantified,
-                &crate::kernel::proof::fact_reasoning::InstanceArgument::Integer(
-                    IntegerTerm::constant_i64(2),
-                ),
-            )
-            .unwrap_or_else(|_| panic!("structural instantiation remains bounded"))
+            crate::kernel::proof::fact_reasoning::instantiate_universal(&quantified, &argument)
+                .unwrap_or_else(|_| panic!("structural instantiation remains bounded"))
         });
         let Proposition::Equal(Term::Integer(term), _) = &instance else {
             panic!("equality")
@@ -653,12 +653,11 @@ fn forall_integer_instantiation_charges_shared_replacement_only_once() {
             Sort::Integer,
             body,
         );
+        let argument =
+            crate::kernel::proof::fact_reasoning::InstanceArgument::Integer(replacement.into());
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::proof::fact_reasoning::instantiate_universal(
-                &quantified,
-                &crate::kernel::proof::fact_reasoning::InstanceArgument::Integer(replacement),
-            )
-            .unwrap_or_else(|_| panic!("shared replacement instantiation"))
+            crate::kernel::proof::fact_reasoning::instantiate_universal(&quantified, &argument)
+                .unwrap_or_else(|_| panic!("shared replacement instantiation"))
         });
         measurements.push(work);
     }
