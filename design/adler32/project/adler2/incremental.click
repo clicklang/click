@@ -7,7 +7,7 @@ fn adler_incremental::incremental(bytes: &[u8], split: usize) -> u32 {
  ensures forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) };
  ensures to_integer(result) == old(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0));
 } by {
- mark input_bytes;
+ let input_bytes = function.entry;
  // Compose the two updates over the uint64 specification at the split.
  have to_integer((bytes.len()) - split) == to_integer((bytes.len())) - to_integer(split);
  have to_integer(split) + to_integer(bytes.len() - split) <= 18446744073709551615 by deduce(
@@ -38,7 +38,7 @@ fn adler_incremental::incremental(bytes: &[u8], split: usize) -> u32 {
  have state.b == 0 by close();
  have to_integer((state.a as u32)) == 1 by { rewrite(state.a, 1); close(); }
  have to_integer((state.b as u32)) == 0 by { rewrite(state.b, 0); close(); }
- mark initial_seed;
+ let initial_seed = statement(2).call(0).entry;
      have forall (k: uint64) { k < split implies prefix[k] == old(bytes[k]) } by {
       intro() {
        intro() {
@@ -114,7 +114,7 @@ fn adler_incremental::incremental(bytes: &[u8], split: usize) -> u32 {
  apply(adler_u16_observation(state.b));
  have to_integer((state.a as u32)) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)) by deduce(to_integer((state.a as u32)) == to_integer(state.a), to_integer(state.a) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)));
  have to_integer((state.b as u32)) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)) by deduce(to_integer((state.b as u32)) == to_integer(state.b), to_integer(state.b) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)));
- mark prefix_done;
+ let prefix_done = statement(3).call(0).entry;
  have forall (k: uint64) { k < bytes.len() - split implies suffix[k] == old((bytes.as_ptr() + split)[k]) } by {
   intro() {
    intro() {

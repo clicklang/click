@@ -161,7 +161,7 @@ impl adler2::Adler32 {
      step();
      have b == 4u32;
      step_until(statement(12).entry);
-     mark reduce_a;
+     let reduce_a = statement(12).entry;
      have at(reduce_a, a_vec.0[0]) == old((bytes[0] as u32));
      have at(reduce_a, a_vec.0[0]) <= 255u32;
      apply(adler_four_byte_lane_below_modulus(at(reduce_a, a_vec.0[0])));
@@ -188,7 +188,7 @@ impl adler2::Adler32 {
      have a_vec.0[3] == at(reduce_a, a_vec.0[3]) % statement(12).call(0).result;
      apply(integer::uint32_less_than_divisor_implies_remainder_is_value(at(reduce_a, a_vec.0[3]), 65521u32));
      have a_vec.0[3] == old((bytes[3] as u32));
-     mark reduce_b;
+     let reduce_b = statement(13).entry;
      have at(reduce_b, b_vec.0[0]) == old((bytes[0] as u32));
      have at(reduce_b, b_vec.0[0]) <= 255u32;
      apply(adler_four_byte_lane_below_modulus(at(reduce_b, b_vec.0[0])));
@@ -221,7 +221,7 @@ impl adler2::Adler32 {
      have b_vec.0[1] <= 1073741823u32;
      have b_vec.0[2] <= 1073741823u32;
      have b_vec.0[3] <= 1073741823u32;
-     mark before_weight;
+     let before_weight = statement(15).entry;
      step_until(statement(16).entry);
      have b_vec.0[0] == at(before_weight, b_vec.0[0]) * 4u32;
      have b_vec.0[0] == old((bytes[0] as u32)) * 4u32;
@@ -257,7 +257,7 @@ impl adler2::Adler32 {
      have av == old((bytes[0] as u32)) by { rewrite(av, a_vec.0[0]); close(); }
      have to_integer(av) <= 255;
      have to_integer(a) + to_integer(av) <= 4294967295 by deduce(to_integer(a) <= 1, to_integer(av) <= 255);
-     mark sum_a_0;
+     let sum_a_0 = loop(3).statement(0).entry;
      apply(integer::uint32_add_to_integer(at(sum_a_0, a), at(sum_a_0, av)));
      step_until(assignment(a, 1).entry); step();
      have a == at(sum_a_0, a) + at(sum_a_0, av);
@@ -272,7 +272,7 @@ impl adler2::Adler32 {
      have av == old((bytes[1] as u32)) by { rewrite(av, a_vec.0[1]); close(); }
      have to_integer(av) <= 255;
      have to_integer(a) + to_integer(av) <= 4294967295 by deduce(to_integer(a) <= 256, to_integer(av) <= 255);
-     mark sum_a_1;
+     let sum_a_1 = loop(3).statement(0).entry;
      apply(integer::uint32_add_to_integer(at(sum_a_1, a), at(sum_a_1, av)));
      step_until(assignment(a, 1).entry); step();
      have a == at(sum_a_1, a) + at(sum_a_1, av);
@@ -287,7 +287,7 @@ impl adler2::Adler32 {
      have av == old((bytes[2] as u32)) by { rewrite(av, a_vec.0[2]); close(); }
      have to_integer(av) <= 255;
      have to_integer(a) + to_integer(av) <= 4294967295 by deduce(to_integer(a) <= 511, to_integer(av) <= 255);
-     mark sum_a_2;
+     let sum_a_2 = loop(3).statement(0).entry;
      apply(integer::uint32_add_to_integer(at(sum_a_2, a), at(sum_a_2, av)));
      step_until(assignment(a, 1).entry); step();
      have a == at(sum_a_2, a) + at(sum_a_2, av);
@@ -305,7 +305,7 @@ impl adler2::Adler32 {
      }
      have to_integer(av) <= 255;
      have to_integer(a) + to_integer(av) <= 4294967295 by deduce(to_integer(a) <= 766, to_integer(av) <= 255);
-     mark sum_a_3;
+     let sum_a_3 = loop(3).statement(0).entry;
      apply(integer::uint32_add_to_integer(at(sum_a_3, a), at(sum_a_3, av)));
      step_until(assignment(a, 1).entry); step();
      have a == at(sum_a_3, a) + at(sum_a_3, av);
@@ -319,7 +319,7 @@ impl adler2::Adler32 {
      have bv == (old((bytes[0] as u32)) * 4u32);
      have to_integer(bv) <= 262080;
      have to_integer(b) + to_integer(bv) <= 4294967295 by deduce(to_integer(b) <= 4, to_integer(bv) <= 262080);
-     mark sum_b_0;
+     let sum_b_0 = loop(4).statement(0).entry;
      apply(integer::uint32_add_to_integer(at(sum_b_0, b), at(sum_b_0, bv)));
      step_until(assignment(b, 5).entry); step();
      have b == at(sum_b_0, b) + at(sum_b_0, bv);
@@ -334,7 +334,7 @@ impl adler2::Adler32 {
      have bv == ((old((bytes[1] as u32)) * 4u32) + (65521u32 - old((bytes[1] as u32))));
      have to_integer(bv) <= 327601;
      have to_integer(b) + to_integer(bv) <= 4294967295 by deduce(to_integer(b) <= 262084, to_integer(bv) <= 327601);
-     mark sum_b_1;
+     let sum_b_1 = loop(4).statement(0).entry;
      apply(integer::uint32_add_to_integer(at(sum_b_1, b), at(sum_b_1, bv)));
      step_until(assignment(b, 5).entry); step();
      have b == at(sum_b_1, b) + at(sum_b_1, bv);
@@ -349,7 +349,7 @@ impl adler2::Adler32 {
      have bv == ((old((bytes[2] as u32)) * 4u32) + ((65521u32 - old((bytes[2] as u32))) * 2u32));
      have to_integer(bv) <= 393122;
      have to_integer(b) + to_integer(bv) <= 4294967295 by deduce(to_integer(b) <= 589685, to_integer(bv) <= 393122);
-     mark sum_b_2;
+     let sum_b_2 = loop(4).statement(0).entry;
      apply(integer::uint32_add_to_integer(at(sum_b_2, b), at(sum_b_2, bv)));
      step_until(assignment(b, 5).entry); step();
      have b == at(sum_b_2, b) + at(sum_b_2, bv);
@@ -364,7 +364,7 @@ impl adler2::Adler32 {
      have bv == ((old((bytes[3] as u32)) * 4u32) + ((65521u32 - old((bytes[3] as u32))) * 3u32));
      have to_integer(bv) <= 458643;
      have to_integer(b) + to_integer(bv) <= 4294967295 by deduce(to_integer(b) <= 982807, to_integer(bv) <= 458643);
-     mark sum_b_3;
+     let sum_b_3 = loop(4).statement(0).entry;
      apply(integer::uint32_add_to_integer(at(sum_b_3, b), at(sum_b_3, bv)));
      step_until(assignment(b, 5).entry); step();
      have b == at(sum_b_3, b) + at(sum_b_3, bv);
@@ -372,9 +372,9 @@ impl adler2::Adler32 {
      step_until(loop(5).entry);
      have remainder.len() == 0u64;
      step_until(statement(22).entry);
-     mark output_a;
+     let output_a = statement(22).entry;
      have at(output_a, a) == ((((1u32 + (old((bytes[0] as u32)))) + (old((bytes[1] as u32)))) + (old((bytes[2] as u32)))) + (old((bytes[3] as u32)))) by deduce(a == ((((1u32 + (old((bytes[0] as u32)))) + (old((bytes[1] as u32)))) + (old((bytes[2] as u32)))) + (old((bytes[3] as u32)))));
-     have (at(output_a, a) % 65521u32) == (((((1u32 + (old((bytes[0] as u32)))) + (old((bytes[1] as u32)))) + (old((bytes[2] as u32)))) + (old((bytes[3] as u32))))) % 65521u32 by { rewrite(at(output_a, a), ((((1u32 + (old((bytes[0] as u32)))) + (old((bytes[1] as u32)))) + (old((bytes[2] as u32)))) + (old((bytes[3] as u32))))); close(); }
+     have (at(output_a, a) % 65521u32) == (((((1u32 + (old((bytes[0] as u32)))) + (old((bytes[1] as u32)))) + (old((bytes[2] as u32)))) + (old((bytes[3] as u32))))) % 65521u32;
      have (at(output_a, a)) % 65521u32 < 65521u32;
      have 0 <= to_integer((at(output_a, a) % 65521u32));
      have to_integer((at(output_a, a) % 65521u32)) <= 4294967295;
@@ -382,9 +382,9 @@ impl adler2::Adler32 {
      apply(integer::lt_le(to_integer((at(output_a, a) % 65521u32)), 65521));
      apply(integer::le_transitive(to_integer((at(output_a, a) % 65521u32)), 65521, 65535));
      step_until(statement(23).entry);
-     mark output_b;
+     let output_b = statement(23).entry;
      have at(output_b, b) == ((((4u32 + (old((bytes[0] as u32)) * 4u32)) + (old((bytes[1] as u32)) * 4u32 + (65521u32 - old((bytes[1] as u32))))) + (old((bytes[2] as u32)) * 4u32 + ((65521u32 - old((bytes[2] as u32))) * 2u32))) + (old((bytes[3] as u32)) * 4u32 + ((65521u32 - old((bytes[3] as u32))) * 3u32))) by deduce(b == ((((4u32 + (old((bytes[0] as u32)) * 4u32)) + (old((bytes[1] as u32)) * 4u32 + (65521u32 - old((bytes[1] as u32))))) + (old((bytes[2] as u32)) * 4u32 + ((65521u32 - old((bytes[2] as u32))) * 2u32))) + (old((bytes[3] as u32)) * 4u32 + ((65521u32 - old((bytes[3] as u32))) * 3u32))));
-     have (at(output_b, b) % 65521u32) == (((((4u32 + (old((bytes[0] as u32)) * 4u32)) + (old((bytes[1] as u32)) * 4u32 + (65521u32 - old((bytes[1] as u32))))) + (old((bytes[2] as u32)) * 4u32 + ((65521u32 - old((bytes[2] as u32))) * 2u32))) + (old((bytes[3] as u32)) * 4u32 + ((65521u32 - old((bytes[3] as u32))) * 3u32)))) % 65521u32 by { rewrite(at(output_b, b), ((((4u32 + (old((bytes[0] as u32)) * 4u32)) + (old((bytes[1] as u32)) * 4u32 + (65521u32 - old((bytes[1] as u32))))) + (old((bytes[2] as u32)) * 4u32 + ((65521u32 - old((bytes[2] as u32))) * 2u32))) + (old((bytes[3] as u32)) * 4u32 + ((65521u32 - old((bytes[3] as u32))) * 3u32)))); close(); }
+     have (at(output_b, b) % 65521u32) == (((((4u32 + (old((bytes[0] as u32)) * 4u32)) + (old((bytes[1] as u32)) * 4u32 + (65521u32 - old((bytes[1] as u32))))) + (old((bytes[2] as u32)) * 4u32 + ((65521u32 - old((bytes[2] as u32))) * 2u32))) + (old((bytes[3] as u32)) * 4u32 + ((65521u32 - old((bytes[3] as u32))) * 3u32)))) % 65521u32;
      have (at(output_b, b)) % 65521u32 < 65521u32;
      have 0 <= to_integer((at(output_b, b) % 65521u32));
      have to_integer((at(output_b, b) % 65521u32)) <= 4294967295;

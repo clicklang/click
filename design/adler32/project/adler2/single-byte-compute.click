@@ -45,7 +45,7 @@ impl adler2::Adler32 {
      step();
      have b == 0u32;
      step_until(assignment(b, 4).entry);
-     mark scalar_mod;
+     let scalar_mod = region(357).entry;
      have at(scalar_mod, b) == 0u32;
      step();
      have b == at(scalar_mod, b) % 65521u32;
@@ -90,7 +90,7 @@ impl adler2::Adler32 {
      have b_vec.0[2] == 131042u32;
      have b_vec.0[3] == 196563u32;
      // Read-only array iteration sums all four original lanes in order.
-     mark before_sum_a;
+     let before_sum_a = region(448).exit;
      have at(before_sum_a, a) == 1u32;
      have at(before_sum_a, a_vec.0[0]) == 0u32;
      have at(before_sum_a, a_vec.0[1]) == 0u32;
@@ -107,7 +107,7 @@ impl adler2::Adler32 {
      rewrite(at(before_sum_a, a_vec.0[3]), 0u32);
      close();
      }
-     mark before_sum_b;
+     let before_sum_b = region(489).exit;
      have at(before_sum_b, b) == 0u32;
      have at(before_sum_b, b_vec.0[0]) == 0u32;
      have at(before_sum_b, b_vec.0[1]) == 65521u32;
@@ -143,7 +143,7 @@ impl adler2::Adler32 {
       deduce(to_integer(a) <= 1, to_integer(byte as u32) <= 255);
      }
      have a <= 4294967295u32 - (byte as u32);
-     mark tail_0_a;
+     let tail_0_a = loop(5).statement(0).entry;
      apply(integer::uint32_add_to_integer(at(tail_0_a, a), at(tail_0_a, byte as u32)));
      step_until(loop(5).statement(1).entry);
      have a == at(tail_0_a, a) + at(tail_0_a, byte as u32);
@@ -155,30 +155,24 @@ impl adler2::Adler32 {
       deduce(to_integer(b) <= 393126, to_integer(a) <= 256);
      }
      have b <= 4294967295u32 - a;
-     mark tail_0_b;
+     let tail_0_b = loop(5).statement(1).entry;
      apply(integer::uint32_add_to_integer(at(tail_0_b, b), at(tail_0_b, a)));
      step_until(assignment(b, 6).entry); step();
      have b == at(tail_0_b, b) + at(tail_0_b, a);
      have b == (393126u32 + (1u32 + old((bytes[0] as u32))));
      step_until(statement(22).entry);
-     mark output_a;
+     let output_a = statement(22).entry;
      have at(output_a, a) == 1u32 + old((bytes[0] as u32));
-     have (at(output_a, a) % 65521u32) == (1u32 + old((bytes[0] as u32))) % 65521u32 by {
-     rewrite(at(output_a, a), 1u32 + old((bytes[0] as u32)));
-     close();
-     }
+     have (at(output_a, a) % 65521u32) == (1u32 + old((bytes[0] as u32))) % 65521u32;
      have (at(output_a, a)) % 65521u32 < 65521u32;
      have 0 <= to_integer((at(output_a, a) % 65521u32));
      have to_integer((at(output_a, a) % 65521u32)) <= 4294967295;
      have to_integer((at(output_a, a) % 65521u32)) < to_integer(65521u32);
      have to_integer((at(output_a, a) % 65521u32)) <= 65535 by deduce(to_integer((at(output_a, a) % 65521u32)) < 65521);
      step_until(statement(23).entry);
-     mark output_b;
+     let output_b = statement(23).entry;
      have at(output_b, b) == 393126u32 + (1u32 + old((bytes[0] as u32)));
-     have (at(output_b, b) % 65521u32) == (393126u32 + (1u32 + old((bytes[0] as u32)))) % 65521u32 by {
-     rewrite(at(output_b, b), 393126u32 + (1u32 + old((bytes[0] as u32))));
-     close();
-     }
+     have (at(output_b, b) % 65521u32) == (393126u32 + (1u32 + old((bytes[0] as u32)))) % 65521u32;
      have (at(output_b, b)) % 65521u32 < 65521u32;
      have 0 <= to_integer((at(output_b, b) % 65521u32));
      have to_integer((at(output_b, b) % 65521u32)) <= 4294967295;

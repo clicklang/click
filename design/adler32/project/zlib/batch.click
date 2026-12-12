@@ -62,7 +62,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     adler_spec_b(old(buf), zlib_prefix_count(old(len), len), 1, 0) == 0
    );
    have viewable(buf[0u64..5552u64]) by close();
-   mark batch_entry;
+   let batch_entry = loop(1).head;
    step(); step();
    step_until(loop(2).entry);
    loop {
@@ -129,7 +129,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
 
      // Keep the original input view across the accumulator stores. The next
      // iteration uses the suffix after the sixteen bytes consumed here.
-     mark before_block;
+     let before_block = loop(2).head;
      have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
    step_until(assignment(adler, 5).entry);
    apply(zlib_batch_read_bound(n, 0u64));
@@ -147,7 +147,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     }
     apply(click::separation::viewable_restrict(memory(buf[0u64..16u64 * n as uint64]), memory(buf[0u64..1u64])));
    }
-   mark byte_0;
+   let byte_0 = loop(2).head;
    step();
    step_until(assignment(sum2, 5).entry);
    step();
@@ -194,7 +194,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 1 == old(buf) + (zlib_batch_count(n) + 1));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 1), adler, sum2, buf[1]));
-   mark byte_1;
+   let byte_1 = region(38).entry;
    step();
    step_until(assignment(sum2, 6).entry);
    step();
@@ -246,7 +246,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 2 == old(buf) + (zlib_batch_count(n) + 2));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 2), adler, sum2, buf[2]));
-   mark byte_2;
+   let byte_2 = region(42).entry;
    step();
    step_until(assignment(sum2, 7).entry);
    step();
@@ -298,7 +298,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 3 == old(buf) + (zlib_batch_count(n) + 3));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 3), adler, sum2, buf[3]));
-   mark byte_3;
+   let byte_3 = region(45).entry;
    step();
    step_until(assignment(sum2, 8).entry);
    step();
@@ -350,7 +350,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 4 == old(buf) + (zlib_batch_count(n) + 4));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 4), adler, sum2, buf[4]));
-   mark byte_4;
+   let byte_4 = region(50).entry;
    step();
    step_until(assignment(sum2, 9).entry);
    step();
@@ -402,7 +402,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 5 == old(buf) + (zlib_batch_count(n) + 5));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 5), adler, sum2, buf[5]));
-   mark byte_5;
+   let byte_5 = region(53).entry;
    step();
    step_until(assignment(sum2, 10).entry);
    step();
@@ -454,7 +454,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 6 == old(buf) + (zlib_batch_count(n) + 6));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 6), adler, sum2, buf[6]));
-   mark byte_6;
+   let byte_6 = region(57).entry;
    step();
    step_until(assignment(sum2, 11).entry);
    step();
@@ -506,7 +506,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 7 == old(buf) + (zlib_batch_count(n) + 7));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 7), adler, sum2, buf[7]));
-   mark byte_7;
+   let byte_7 = region(60).entry;
    step();
    step_until(assignment(sum2, 12).entry);
    step();
@@ -560,7 +560,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 8 == old(buf) + (zlib_batch_count(n) + 8));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 8), adler, sum2, buf[8]));
-   mark byte_8;
+   let byte_8 = region(66).entry;
    step();
    step_until(assignment(sum2, 13).entry);
    step();
@@ -614,7 +614,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 9 == old(buf) + (zlib_batch_count(n) + 9));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 9), adler, sum2, buf[9]));
-   mark byte_9;
+   let byte_9 = region(69).entry;
    step();
    step_until(assignment(sum2, 14).entry);
    step();
@@ -668,7 +668,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 10 == old(buf) + (zlib_batch_count(n) + 10));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 10), adler, sum2, buf[10]));
-   mark byte_10;
+   let byte_10 = region(73).entry;
    step();
    step_until(assignment(sum2, 15).entry);
    step();
@@ -722,7 +722,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 11 == old(buf) + (zlib_batch_count(n) + 11));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 11), adler, sum2, buf[11]));
-   mark byte_11;
+   let byte_11 = region(76).entry;
    step();
    step_until(assignment(sum2, 16).entry);
    step();
@@ -776,7 +776,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 12 == old(buf) + (zlib_batch_count(n) + 12));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 12), adler, sum2, buf[12]));
-   mark byte_12;
+   let byte_12 = region(81).entry;
    step();
    step_until(assignment(sum2, 17).entry);
    step();
@@ -830,7 +830,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 13 == old(buf) + (zlib_batch_count(n) + 13));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 13), adler, sum2, buf[13]));
-   mark byte_13;
+   let byte_13 = region(84).entry;
    step();
    step_until(assignment(sum2, 18).entry);
    step();
@@ -884,7 +884,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 14 == old(buf) + (zlib_batch_count(n) + 14));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 14), adler, sum2, buf[14]));
-   mark byte_14;
+   let byte_14 = region(88).entry;
    step();
    step_until(assignment(sum2, 19).entry);
    step();
@@ -938,7 +938,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     deduce(buf + 15 == old(buf) + (zlib_batch_count(n) + 15));
    }
    apply(zlib_native_component_step(old(buf), (zlib_batch_count(n) + 15), adler, sum2, buf[15]));
-   mark byte_15;
+   let byte_15 = region(91).entry;
    step();
    step_until(assignment(sum2, 20).entry);
    step();
@@ -990,7 +990,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
      have defined(zlib_batch_count(n) + 16);
      have defined(zlib_batch_count(n) + 16) by close();
      step_until(assignment(buf, 1).entry);
-     mark before_advance;
+     let before_advance = region(98).entry;
      step();
      have buf == at(before_advance, buf) + 16 by close();
      have old(buf) + zlib_batch_count(n) + 16 == old(buf) + (zlib_batch_count(n) + 16) by { apply(integer::uint8_pointer_add_associate_int32(old(buf), zlib_batch_count(n), 16)); }
@@ -1031,7 +1031,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
        to_integer(sum2) == to_integer(zlib_batch_count(n) + 16) + adler_weighted_sum(old(buf), zlib_batch_count(n) + 16, zlib_batch_count(n) + 16)
       );
      }
-     mark after_advance;
+     let after_advance = region(99).entry;
      step();
      have separate(statement(7).statement(2).region(1).footprint, memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by close();
      have viewable(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64])) by { preserve(memory(at(before_block, buf)[0u64..16u64 * at(before_block, n) as uint64]), statement(7).statement(2).region(1)); }
@@ -1152,7 +1152,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     close();
    }
    apply(zlib_batch_reduced_components(old(buf), adler, sum2));
-   mark before_reductions;
+   let before_reductions = region(101).entry;
    step(); step();
    have adler == at(before_reductions, adler % 65521u64) by close();
    have sum2 == at(before_reductions, sum2 % 65521u64) by close();
