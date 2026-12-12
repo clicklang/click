@@ -1498,11 +1498,12 @@ fn assignment_certifies_the_registered_signed_operand_without_exporting_it() {
     assert_eq!(right, &root);
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert!(!root.has_cached_native_argument());
-    let Some(crate::kernel::IntegerReadForm::Slot(_, native_output)) = root.integer_read_form()
-    else {
-        panic!("registered read root");
-    };
-    assert!(native_output.get().is_none());
+    // An owned Int64 read is its typed descriptor.
+    assert!(matches!(
+        root.integer_read_form(),
+        Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+    ));
+    assert!(!root.has_cached_machine_leaf());
 
     let literal = ProgramValue::int64_literal(-1);
     let control = store(&state, literal.clone().into());

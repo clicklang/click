@@ -5239,11 +5239,11 @@ mod memory_state_alpha_tests {
             compare::<false>(&word, &retained, true, true);
 
             let held = KernelTerm::from_owned_machine_read(MachineIntegerType::Int64, read);
-            let Some(crate::kernel::IntegerReadForm::Slot(_, compatibility)) =
-                held.integer_read_form()
-            else {
-                panic!("held read");
-            };
+            // An owned Int64 read is its typed descriptor.
+            assert!(matches!(
+                held.integer_read_form(),
+                Some(crate::kernel::IntegerReadForm::Descriptor { .. })
+            ));
             compare::<false>(&word, &held, false, false);
             compare::<true>(&word, &held, false, true);
             compare::<false>(&word, &held, true, true);
@@ -5251,7 +5251,7 @@ mod memory_state_alpha_tests {
                 memory_operands::operand(MachineOperandView::Shared(&held)),
                 memory_operands::operand(MachineOperandView::Old(&word)),
             );
-            assert!(compatibility.get().is_none());
+            assert!(!held.has_cached_machine_leaf());
         }
 
         let word = OldMachineTerm::IntegerAddress(
