@@ -1990,7 +1990,21 @@ impl EqualityGraph {
                     | PureFunctionArgument::ArrayRef { pointer: value, .. } => {
                         pending.push(Work::Value(value))
                     }
-                    PureFunctionArgument::Algebraic(term) => pending.push(Work::Algebraic(term)),
+                    // A root-formed argument is read at its root, as its old
+                    // form would be walked: a variable, match or conditional
+                    // registers nothing and a read registers its address.
+                    PureFunctionArgument::Algebraic(term) => {
+                        use crate::kernel::KernelTermNode as N;
+                        match term.root().map(|root| root.node()) {
+                            Some(N::Variable(_) | N::Match(_) | N::AlgebraicIf { .. }) => {}
+                            Some(N::AlgebraicRead(read))
+                                if let Ok(address) = read.parts().1.written() =>
+                            {
+                                pointers.push(address.clone())
+                            }
+                            _ => pending.push(Work::Algebraic(term)),
+                        }
+                    }
                     PureFunctionArgument::Integer(term) => pending.push(integer_child(term.root())),
                 },
                 Work::Value(value) => match value {
@@ -5336,6 +5350,56 @@ mod boolean_cast_dependency_tests {
             );
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn root_formed_algebraic_arguments_register_pointers_without_export() {
+        use crate::kernel::{AlgebraicArgument, KernelTermImport, TypeParameterName};
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = TypeParameterName::intern("GraphPointerArgT").algebraic_type();
+        let term = |node| AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node,
+        };
+        let address = Address::symbolic(Variable(999_571));
+        let read = term(AlgebraicTermNode::MemoryLoad {
+            point: crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(
+                crate::kernel::SymbolicMemory::new(),
+            )),
+            pointer: Box::new(address.clone()),
+        });
+        let variable = term(AlgebraicTermNode::Variable(Variable(999_572)));
+        let conditional = term(AlgebraicTermNode::If {
+            condition: StoredConditionTerm::variable(Variable(999_573)),
+            then_term: Box::new(read.clone()),
+            else_term: Box::new(variable.clone()),
+        });
+        let walk = |argument: AlgebraicArgument| {
+            let application = SharedPureApplication::intern(
+                "graph_pointer_argument".into(),
+                vec![PureFunctionArgument::Algebraic(argument)],
+            );
+            EqualityGraph::expression_pointer_operands(
+                [],
+                [],
+                [],
+                [&application],
+                &mut Default::default(),
+            )
+        };
+        for (native, expected) in [
+            (read, vec![address]),
+            (variable, Vec::new()),
+            (conditional, Vec::new()),
+        ] {
+            let root = KernelTermImport::default().algebraic(&native);
+            assert!(AlgebraicArgument::is_root_argument(&root));
+            // The old form registers the same pointers as the root.
+            assert_eq!(walk(AlgebraicArgument::from(native)), expected);
+            let conversions = crate::omt_census::conversion_count();
+            assert_eq!(walk(AlgebraicArgument::from_root(root)), expected);
+            assert_eq!(crate::omt_census::conversion_count(), conversions);
+        }
     }
 }
 
