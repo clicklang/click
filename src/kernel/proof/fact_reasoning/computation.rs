@@ -113,10 +113,10 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
             }
         }
         Proposition::Equal(Term::Integer(left), Term::Integer(right)) => {
-            if unchanged_integer_folds_equal(left.old_form(), right.old_form()) {
+            let operands = [&left.clone().into_shared(), &right.clone().into_shared()];
+            if unchanged_integer_folds_equal(operands[0], operands[1]) {
                 Some(true)
             } else {
-                let operands = [&left.clone().into_shared(), &right.clone().into_shared()];
                 integer_affine_comparison(IntegerComparisonOperator::Equal, operands).or_else(
                     || integer_linear_comparison(IntegerComparisonOperator::Equal, operands),
                 )
@@ -202,17 +202,19 @@ fn unchanged_fold_initial(operand: MachineOperandView<'_>) -> Option<MachineOper
     (body.variable() == Some(&accumulator)).then_some(initial)
 }
 
-fn unchanged_fold_observation(value: &IntegerTerm) -> Option<IntegerTerm> {
-    let IntegerTerm::Machine(value) = value else {
-        return None;
-    };
+/// The observation of an int32 machine fold that leaves its initial value
+/// unchanged, read from the term's root without its native reading.
+fn unchanged_fold_observation(value: &SharedIntegerTerm) -> Option<SharedIntegerTerm> {
+    let value = value.root().exact_shared_integer_observation()?;
     if value.ty() != MachineIntegerType::Int32 {
         return None;
     }
-    unchanged_fold_initial(value.operand_view())?.observe(value.ty())
+    unchanged_fold_initial(value.operand_view())?
+        .observe(value.ty())
+        .map(SharedIntegerTerm::from)
 }
 
-fn unchanged_integer_folds_equal(left: &IntegerTerm, right: &IntegerTerm) -> bool {
+fn unchanged_integer_folds_equal(left: &SharedIntegerTerm, right: &SharedIntegerTerm) -> bool {
     let a = unchanged_fold_observation(left);
     let b = unchanged_fold_observation(right);
     (a.is_some() || b.is_some()) && a.as_ref().unwrap_or(left) == b.as_ref().unwrap_or(right)
@@ -435,8 +437,8 @@ fn stored_uint8_literal(
 }
 
 /// Retained native comparisons may read the operands as exact Integers.
-fn stored_uint8_observation(term: &IntegerTerm) -> Option<num_bigint::BigInt> {
-    let IntegerTerm::Machine(value) = term else {
+fn stored_uint8_observation(term: &SharedIntegerTerm) -> Option<num_bigint::BigInt> {
+    let Some(value) = term.root().exact_shared_integer_observation() else {
         return None;
     };
     stored_uint8_literal(value.ty(), value.operand_view()).map(|byte| byte.to_integer())
@@ -459,8 +461,8 @@ fn bitwise_or_has_set_bit(value: MachineOperandView<'_>, width: u32) -> bool {
             .any(|operand| literal_word_bits(operand, width).is_some_and(|bits| bits != 0))
 }
 
-fn observed_bitwise_or_has_set_bit(value: &IntegerTerm) -> bool {
-    let IntegerTerm::Machine(value) = value else {
+fn observed_bitwise_or_has_set_bit(value: &SharedIntegerTerm) -> bool {
+    let Some(value) = value.root().exact_shared_integer_observation() else {
         return false;
     };
     bitwise_or_has_set_bit(value.operand_view(), value.ty().format().bits())
@@ -548,9 +550,9 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
     if let Some((operator, operands)) = written_integer_comparison(condition.operand_view()) {
         let [left, right] = &operands;
         if matches!(operator, Op::Equal | Op::NotEqual)
-            && ((left.as_const().is_some_and(num_traits::Zero::is_zero)
+            && ((left.as_constant().is_some_and(num_traits::Zero::is_zero)
                 && observed_bitwise_or_has_set_bit(right))
-                || (right.as_const().is_some_and(num_traits::Zero::is_zero)
+                || (right.as_constant().is_some_and(num_traits::Zero::is_zero)
                     && observed_bitwise_or_has_set_bit(left)))
         {
             return Some(operator == Op::NotEqual);
@@ -574,8 +576,8 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         let right_byte = stored_uint8_observation(right);
         if (left_byte.is_some() || right_byte.is_some())
             && let (Some(a), Some(b)) = (
-                left_byte.as_ref().or_else(|| left.as_const()),
-                right_byte.as_ref().or_else(|| right.as_const()),
+                left_byte.as_ref().or_else(|| left.as_constant()),
+                right_byte.as_ref().or_else(|| right.as_constant()),
             )
         {
             return Some(operator.accepts_order(a.cmp(b)));
@@ -640,7 +642,8 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
             && relation == CompareRelation::Equal
             && (a.conditional_view().is_some() || b.conditional_view().is_some())
             && let (Some(a), Some(b)) = (a.observe(format), b.observe(format))
-            && let Some(equal) = conditional_int32_equality(&a, &b)
+            && let Some(equal) =
+                conditional_int32_equality(&SharedIntegerTerm::from(a), &SharedIntegerTerm::from(b))
         {
             return Some(equal);
         }
@@ -786,14 +789,14 @@ pub(super) fn known_int32_match_comparison_value(
 /// Evaluate only a chain of selected machine arms. Constructor rewriting
 /// already substitutes the fields, so each guard is checked in its written
 /// form without resolving reads, variable aliases, or calls.
-fn conditional_int32_observation(value: &IntegerTerm) -> Option<IntegerTerm> {
-    let IntegerTerm::Machine(value) = value else {
-        return None;
-    };
+fn conditional_int32_observation(value: &SharedIntegerTerm) -> Option<SharedIntegerTerm> {
+    let value = value.root().exact_shared_integer_observation()?;
     if value.ty() != MachineIntegerType::Int32 {
         return None;
     }
-    selected_int32_arm(value.operand_view())?.observe(MachineIntegerType::Int32)
+    selected_int32_arm(value.operand_view())?
+        .observe(MachineIntegerType::Int32)
+        .map(SharedIntegerTerm::from)
 }
 
 fn selected_int32_arm(mut operand: MachineOperandView<'_>) -> Option<MachineOperandView<'_>> {
@@ -879,13 +882,18 @@ fn conditional_matches_alpha_equal(left: &SharedIntegerTerm, right: &SharedInteg
         && super::super::fact_keys::integer_terms_alpha_equivalent(left, right) == Some(true)
 }
 
-fn conditional_int32_equality(left: &IntegerTerm, right: &IntegerTerm) -> Option<bool> {
+fn conditional_int32_equality(left: &SharedIntegerTerm, right: &SharedIntegerTerm) -> Option<bool> {
     let a = conditional_int32_observation(left);
     let b = conditional_int32_observation(right);
     if a.is_none() && b.is_none() {
         return None;
     }
-    int32_observations_equal(a.as_ref().unwrap_or(left), b.as_ref().unwrap_or(right))
+    let (a, b) = (a.as_ref().unwrap_or(left), b.as_ref().unwrap_or(right));
+    if a == b {
+        Some(true)
+    } else {
+        Some(a.as_constant()? == b.as_constant()?)
+    }
 }
 
 fn int32_observations_equal(a: &IntegerTerm, b: &IntegerTerm) -> Option<bool> {
@@ -1856,9 +1864,9 @@ pub(super) fn integer_operation_bound_comparison(
     }
     fn observation(term: &SharedIntegerTerm) -> Option<&SharedMachineIntegerTerm> {
         scaled(term).or_else(|| match term.as_ref() {
-            IntegerTerm::Add(a, b) if a.as_const().is_some() => scaled(b),
-            IntegerTerm::Add(a, b) if b.as_const().is_some() => scaled(a),
-            IntegerTerm::Subtract(a, b) if b.as_const().is_some() => scaled(a),
+            IntegerTerm::Add(a, b) if a.as_constant().is_some() => scaled(b),
+            IntegerTerm::Add(a, b) if b.as_constant().is_some() => scaled(a),
+            IntegerTerm::Subtract(a, b) if b.as_constant().is_some() => scaled(a),
             _ => None,
         })
     }
@@ -1881,9 +1889,9 @@ pub(super) fn integer_operation_bound_comparison(
     // Its observation has the same type range as the written machine value.
     fn unshifted_observation(term: &SharedIntegerTerm) -> Option<&SharedMachineIntegerTerm> {
         let term = match term.as_ref() {
-            IntegerTerm::Add(a, b) if a.as_const().is_some_and(num_traits::Zero::is_zero) => b,
+            IntegerTerm::Add(a, b) if a.as_constant().is_some_and(num_traits::Zero::is_zero) => b,
             IntegerTerm::Add(a, b) | IntegerTerm::Subtract(a, b)
-                if b.as_const().is_some_and(num_traits::Zero::is_zero) =>
+                if b.as_constant().is_some_and(num_traits::Zero::is_zero) =>
             {
                 a
             }
@@ -1894,12 +1902,12 @@ pub(super) fn integer_operation_bound_comparison(
         };
         Some(value)
     }
-    if let (Some(endpoint), Some(value)) = (left.as_const(), unshifted_observation(right))
+    if let (Some(endpoint), Some(value)) = (left.as_constant(), unshifted_observation(right))
         && endpoint == &crate::kernel::machine_integer::range::observation_range(value).0
     {
         return Some(true);
     }
-    if let (Some(value), Some(endpoint)) = (unshifted_observation(left), right.as_const())
+    if let (Some(value), Some(endpoint)) = (unshifted_observation(left), right.as_constant())
         && endpoint == &crate::kernel::machine_integer::range::observation_range(value).1
     {
         return Some(true);

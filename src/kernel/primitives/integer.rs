@@ -2988,6 +2988,8 @@ impl From<IntegerTerm> for SharedIntegerTerm {
     }
 }
 
+// TODO((B) SharedIntegerTerm Deref removal): callers move to root-node
+// readers file group by file group; the impl is deleted after the last one.
 impl std::ops::Deref for SharedIntegerTerm {
     type Target = IntegerTerm;
 
