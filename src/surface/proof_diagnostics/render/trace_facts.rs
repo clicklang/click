@@ -32,7 +32,7 @@ impl Renderer<'_> {
         } else {
             match fields.get(index).expect("displayed resource field") {
                 ResourceFieldValue::Program(value) => self.cvalue(value),
-                ResourceFieldValue::Integer(value) => self.integer(value),
+                ResourceFieldValue::Integer(value) => self.native_integer(value),
                 ResourceFieldValue::Algebraic(value) => self.algebraic(value),
             }
         }

@@ -5648,15 +5648,13 @@ impl RecordedStates {
     /// Selected diagnostic output; retained loop counts remain common roots.
     pub(crate) fn loop_iteration_bindings(
         &self,
-    ) -> impl Iterator<Item = (String, crate::kernel::IntegerTerm)> {
+    ) -> impl Iterator<Item = (String, crate::kernel::SharedIntegerTerm)> {
         self.loop_iterations.iter().map(|(index, term)| {
             (
                 loop_iterations_spelling(*index),
                 crate::kernel::KernelTermExport::default()
                     .integer(term)
-                    .expect("recorded Integer output")
-                    .as_ref()
-                    .clone(),
+                    .expect("recorded Integer output"),
             )
         })
     }
