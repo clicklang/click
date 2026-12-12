@@ -4328,17 +4328,6 @@ impl ProgramValue {
         })
     }
 
-    /// Canonicalize the C object-pointer conversions a resource's declared
-    /// parameter type admits, preserving the pointer's provenance and bounds.
-    pub(crate) fn resource_argument_at_type(self, expected: ProgramType) -> Self {
-        match self {
-            Self::Pointer(pointer) if pointer.program_type().pointer_types_compatible(expected) => {
-                Self::Pointer(pointer.with_type(expected))
-            }
-            value => value,
-        }
-    }
-
     /// Borrow the written operand of an ordinary machine integer.
     /// A complete pointer word requires an explicit numeric projection.
     pub(crate) fn written_integer_operand(
@@ -6771,7 +6760,9 @@ mod untyped_pointer_type_tests {
             ProgramType::Pointer
         )));
         assert_eq!(
-            typed.clone().resource_argument_at_type(pointer),
+            crate::kernel::ExecutionValue::Native(typed.clone())
+                .resource_argument_at_type(pointer)
+                .into_native(),
             typed.retag_pointer(pointer)
         );
     }
