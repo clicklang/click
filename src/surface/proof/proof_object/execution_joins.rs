@@ -3694,11 +3694,11 @@ impl<'a> Proof<'a> {
         })
     }
 
-    pub(in crate::surface::proof) fn execution_frontier_is_switch(
+    pub(in crate::surface::proof) fn execution_frontier_statement(
         &self,
-    ) -> Result<bool, ClickError> {
+    ) -> Result<Option<&ProgramStatement>, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Ok(false);
+            return Ok(None);
         };
         let execution = self
             .execution()
@@ -3707,13 +3707,22 @@ impl<'a> Proof<'a> {
             FrontierPosition::FunctionEntry => context.function.body(),
             FrontierPosition::StatementEntry { remaining } => remaining.as_ref(),
             FrontierPosition::FunctionExit { .. } | FrontierPosition::RegionBoundary => {
-                return Ok(false);
+                return Ok(None);
             }
         };
         while let ProgramStatement::Seq(statements) = statement {
             statement = statements.first();
         }
-        Ok(matches!(statement, ProgramStatement::Switch { .. }))
+        Ok(Some(statement))
+    }
+
+    pub(in crate::surface::proof) fn execution_frontier_is_switch(
+        &self,
+    ) -> Result<bool, ClickError> {
+        Ok(matches!(
+            self.execution_frontier_statement()?,
+            Some(ProgramStatement::Switch { .. })
+        ))
     }
 
     /// Restores the parent frontier around a decided arm that rests at its

@@ -177,11 +177,11 @@ void write(struct job *job, int32 *dest) {
 /// input facts; count kernel executions and charged work, not wall time.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: nine prepared-call proofs across contract and context sizes"]
+#[ignore = "nightly: twelve prepared-call proofs across contract and context sizes"]
 fn prepared_call_obligations_execute_once_as_contract_and_context_grow() {
     for mode in ["bare", "by", "requires"] {
         let mut samples = Vec::new();
-        for size in [1, 8, 32] {
+        for size in [1, 4, 8, 32] {
             let conditions = (1..=size)
                 .map(|n| format!("ensures result != -{n};\n"))
                 .collect::<String>();
@@ -216,15 +216,13 @@ int32 caller(int32 a, int32 unrelated) {{
 }}
 "#
             );
+            let sources = [(
+                "call.c",
+                "int32 caller(int32 a, int32 unrelated) { return callee(a); }",
+            )];
             let ((result, work), events) = crate::instrumentation::collect(|| {
                 crate::instrumentation::measure_deterministic_work(|| {
-                    verify_c_sources(
-                        &source,
-                        &[(
-                            "call.c",
-                            "int32 caller(int32 a, int32 unrelated) { return callee(a); }",
-                        )],
-                    )
+                    verify_c_sources(&source, &sources)
                 })
             });
             result.unwrap_or_else(|error| panic!("{mode}, {size}: {error}"));
@@ -241,6 +239,18 @@ int32 caller(int32 a, int32 unrelated) {{
                 applications, 1,
                 "{mode}, {size}: a prepared call must not execute twice"
             );
+            if mode == "bare" && size == 1 {
+                let expanded = expand_function_proof_source(&source, &sources, "caller").unwrap();
+                without_implicit_solve_for_claim(
+                    &crate::surface::claim_labels::claim(
+                        &expanded,
+                        &sources,
+                        "ensures result == a",
+                    ),
+                    || verify_c_sources(&expanded, &sources).map_err(|e| e.report()),
+                )
+                .unwrap();
+            }
             samples.push((size, work));
         }
         eprintln!("prepared {mode} call work: {samples:?}");
