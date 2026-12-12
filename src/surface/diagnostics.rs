@@ -654,6 +654,7 @@ pub(super) fn describe_pure_facts_for_diagnostic_spelled(
     format!("{text}{}", labels.trace_legend())
 }
 
+#[cfg(test)]
 pub(super) fn describe_pure_facts(pure_facts: &[Proposition]) -> String {
     if pure_facts.is_empty() {
         return "[]".to_string();

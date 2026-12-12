@@ -879,6 +879,25 @@ pub(crate) fn instantiate_composite_resource_facts_at(
     )
 }
 
+/// Instantiate the definition in `state`, which keeps its populations: a
+/// fact that counts members reads them there.
+pub(crate) fn instantiate_composite_resource_facts_in(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    resources: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> Option<InstantiatedCompositeResourceFacts> {
+    instantiate_composite_resource_facts_in_state(
+        composite,
+        definitions,
+        state.clone(),
+        resources,
+        assumptions,
+        None,
+    )
+}
+
 /// Private member invariants may read only their own body, even when the
 /// ambient proof owns other memory. Otherwise opening one member after an
 /// unrelated write could publish a false current invariant.
