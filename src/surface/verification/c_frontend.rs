@@ -1659,7 +1659,7 @@ pub(super) fn validate_modeled_pthread_binding(
 
     let mut found_pthread = BTreeSet::new();
     for (source_path, unit) in units {
-        for name in crate::languages::c::thread_runtime::MODELED_PTHREAD_FUNCTIONS {
+        for name in crate::languages::c::thread_runtime::modeled_pthread_functions() {
             if unit.shadowed_pthread_names.contains(name) {
                 return Err(ClickError::new(format!(
                     "modeled-pthread binding refuses local shadowing of `{name}` in `{source_path}`"

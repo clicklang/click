@@ -443,7 +443,7 @@ pub(super) fn abstract_guard_acquisition_refusal(
     }
     let requested = storage_range(
         mutex,
-        crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin().mutex_storage_bytes,
+        crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES,
     );
     ledger_storage_write_refusal(&inputs.guard_ledger, &requested, assumptions, false).map(|_| {
         super::RuntimeError::FunctionContract(

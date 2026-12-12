@@ -1181,7 +1181,7 @@ struct Parser {
     /// reading a mark that shares a name with an ended point alias.
     mark_names: BTreeSet<String>,
     contract_proof_bindings: BTreeMap<String, Vec<ResourceClause>>,
-    next_resource_identity: u64,
+    resource_ids: crate::kernel::ResourceBinderIds,
     /// How many `at(point, ..)` expressions enclose the one being parsed.
     /// Inside one, a resource instance name whose block has ended names
     /// the instance the point's scope binds it to.
@@ -2377,7 +2377,7 @@ impl Parser {
             tactic_names: BTreeSet::new(),
             mark_names: BTreeSet::new(),
             contract_proof_bindings: BTreeMap::new(),
-            next_resource_identity: 0,
+            resource_ids: Default::default(),
             at_depth: 0,
             child_slot_identities: BTreeSet::new(),
             in_resource_definition: false,
@@ -9134,7 +9134,9 @@ impl Parser {
         }
         // An empty mutex has no protected resource to deposit. Its named
         // initialization still produces ordinary lifetime authority.
-        if callee == "pthread_mutex_init" && !bound.contains("state") {
+        if callee == crate::languages::c::thread_runtime::MutexOperation::Init.name()
+            && !bound.contains("state")
+        {
             declared.remove("state");
         }
         // An unbound named-contract step uses the ordinary contract checker,
@@ -9157,7 +9159,7 @@ impl Parser {
         // Instantiate the runtime's ordinary state output from the resource
         // type argument on the selected access input. This only names a type;
         // the kernel authenticates the association and grants custody at lock.
-        if callee == "pthread_mutex_lock" {
+        if callee == crate::languages::c::thread_runtime::MutexOperation::Lock.name() {
             let protected = binders
                 .iter()
                 .find(|b| b.binder == "access")
@@ -9399,37 +9401,45 @@ impl Parser {
         })
     }
 
-    /// Runtime specifications supply their binders to the same call-map
-    /// checker as sidecar declarations. Unsupported schema entries are not
-    /// installed until their ordinary authority transport is implemented.
+    /// Register the runtime's authority clauses through the same named
+    /// resource path as imported functions.
     fn record_runtime_resource_binders(
         &mut self,
         runtime: crate::languages::c::thread_runtime::CThreadRuntime,
     ) {
-        use crate::languages::c::thread_runtime::{
-            CThreadRuntime, MutexBinderMode, MutexOperation, MutexResourceRole,
-        };
+        use crate::kernel::{ResourceTerm, ResourceTransferRole};
+        use crate::languages::c::thread_runtime::{CThreadRuntime, MutexOperation};
         if runtime != CThreadRuntime::ModeledPthread {
             return;
         }
+        let kind = |role| match role {
+            ResourceTransferRole::Borrow | ResourceTransferRole::Consume => {
+                CalleeResourceBinderKind::Supplied
+            }
+            ResourceTransferRole::Produce => CalleeResourceBinderKind::Produced,
+        };
         for operation in MutexOperation::ALL {
-            let contract = operation.descriptor();
-            let binders = self
-                .callee_resource_binders
-                .entry(contract.function_name.to_string())
-                .or_default();
-            for binder in contract.implemented_binders() {
-                let family = match binder.role {
-                    MutexResourceRole::Lifetime => Some("mutex_live"),
-                    MutexResourceRole::Access => Some("mutex_use"),
-                    MutexResourceRole::Guard => Some("mutex_guard"),
-                    MutexResourceRole::State | MutexResourceRole::Storage => None,
+            let parameters = operation
+                .interface()
+                .parameters()
+                .iter()
+                .map(|p| p.name().to_owned())
+                .collect::<Vec<_>>();
+            for spec in operation.authorities() {
+                let (identity, name) = spec
+                    .mutex_authority_binding()
+                    .expect("named runtime authority");
+                let (family, mutex) = match spec.term() {
+                    ResourceTerm::MutexLive { mutex, .. } => ("mutex_live", mutex),
+                    ResourceTerm::MutexUse { mutex, .. } => ("mutex_use", mutex),
+                    ResourceTerm::MutexGuard { mutex, .. } => ("mutex_guard", mutex),
+                    _ => unreachable!("mutex authority"),
                 };
-                let resource = family.map(|family| ResourceClause::Named {
+                let resource = ResourceClause::Named {
                     binding: ResourceInstanceBinding {
                         unnamed: false,
-                        name: binder.name().to_string(),
-                        identity: binder.resource_binder(),
+                        name: name.to_owned(),
+                        identity: crate::kernel::ResourceBinder::MutexAuthority(identity),
                         children: vec![],
                         schema: None,
                         fields: None,
@@ -9443,42 +9453,42 @@ impl Parser {
                         resource_arguments: Vec::new(),
                         access: ResourceAccessMode::Own,
                         kind: ResourceKind::Token,
-                        name: family.to_string(),
-                        arguments: vec![SyntaxTerm::ProgramExpression(
-                            ProgramExpression::Variable(("mutex".to_string()).into()),
-                        )],
+                        name: family.to_owned(),
+                        arguments: vec![SyntaxTerm::ProgramExpression((**mutex).clone())],
                         parameter_types: vec![InterfaceType::VoidPointer],
                     }),
-                });
-                binders.insert(
-                    binder.name().to_string(),
-                    CalleeResourceBinder {
-                        identity: binder.resource_binder(),
-                        family: family.map(str::to_string),
-                        resource,
-                        parameter_names: vec!["mutex".to_string(), "attributes".to_string()],
-                        kind: match binder.mode {
-                            MutexBinderMode::Own | MutexBinderMode::Consume => {
-                                CalleeResourceBinderKind::Supplied
-                            }
-                            MutexBinderMode::Produce => CalleeResourceBinderKind::Produced,
-                        },
-                    },
+                };
+                self.record_callee_resource_binder(
+                    operation.name(),
+                    &resource,
+                    &parameters,
+                    kind(spec.role()),
                 );
             }
+            if let Some((identity, role)) = operation.state_binding() {
+                self.callee_resource_binders
+                    .entry(operation.name().to_owned())
+                    .or_default()
+                    .insert(
+                        "state".into(),
+                        CalleeResourceBinder {
+                            identity: crate::kernel::ResourceBinder::Instance(identity),
+                            family: None,
+                            resource: None,
+                            parameter_names: parameters,
+                            kind: kind(role),
+                        },
+                    );
+            }
         }
-        use crate::languages::c::thread_runtime::{
-            ATOMIC_INIT_NAME, ATOMIC_INIT_PAYLOAD_BINDER_ID,
-        };
+        use crate::languages::c::thread_runtime::{ATOMIC_INIT_NAME, atomic_init_payload};
         self.callee_resource_binders
             .entry(ATOMIC_INIT_NAME.to_string())
             .or_default()
             .insert(
                 "payload".to_string(),
                 CalleeResourceBinder {
-                    identity: crate::kernel::ResourceBinder::Instance(InstanceId::from_variable(
-                        Variable(ATOMIC_INIT_PAYLOAD_BINDER_ID),
-                    )),
+                    identity: crate::kernel::ResourceBinder::Instance(atomic_init_payload()),
                     family: None,
                     resource: None,
                     parameter_names: vec!["object".to_string(), "value".to_string()],
@@ -11451,23 +11461,17 @@ impl Parser {
     /// exclusive instance. These are the families that lower to mutex
     /// authority terms.
     fn fresh_resource_identity(&mut self, family: Option<&str>) -> crate::kernel::ResourceBinder {
-        let number = Variable(self.next_resource_identity);
-        self.next_resource_identity += 1;
         if matches!(family, Some("mutex_live" | "mutex_use" | "mutex_guard")) {
-            crate::kernel::ResourceBinder::MutexAuthority(
-                crate::kernel::MutexAuthorityId::from_variable(number),
-            )
+            crate::kernel::ResourceBinder::MutexAuthority(self.resource_ids.authority())
         } else {
-            crate::kernel::ResourceBinder::Instance(InstanceId::from_variable(number))
+            crate::kernel::ResourceBinder::Instance(self.resource_ids.instance())
         }
     }
 
     /// A fresh identity for a binder that can only name an instance: a child
     /// slot, a fold result, or a hidden record.
     fn fresh_instance_identity(&mut self) -> InstanceId {
-        let number = Variable(self.next_resource_identity);
-        self.next_resource_identity += 1;
-        InstanceId::from_variable(number)
+        self.resource_ids.instance()
     }
 
     fn unknown_instance(&self, name: &str, kind: &str) -> ClickError {

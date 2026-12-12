@@ -3,6 +3,7 @@ use super::*;
 use crate::languages::PreparedProgram;
 use crate::languages::c::compiler_import::PreparedCImport;
 use crate::languages::c::target::CTarget;
+use crate::languages::c::thread_runtime::{MutexOperation, PthreadOperation};
 use crate::languages::interface::RecordLayout;
 use sha2::{Digest, Sha256};
 #[cfg(test)]
@@ -2567,7 +2568,7 @@ fn verify_program_in_context(
                 Some(function_block.signature()),
             )? && c_statement_calls(parsed)
                 .iter()
-                .any(|calls| calls.contains("pthread_create"))
+                .any(|calls| calls.contains(PthreadOperation::Create.name()))
             {
                 create_callers.insert(function_block.signature().name().to_string());
             }
@@ -2625,7 +2626,7 @@ fn verify_program_in_context(
             .ok_or_else(|| ClickError::new("modeled pthread caller has no C definition"))?;
             if c_statement_calls(parsed)
                 .iter()
-                .any(|calls| calls.contains("pthread_create"))
+                .any(|calls| calls.contains(PthreadOperation::Create.name()))
             {
                 let partial_rules = function_environment.verified_function_rules();
                 let inline_bodies = function_environment.linked_functions();
@@ -3774,9 +3775,8 @@ fn c_allocator_function(name: &str) -> Option<&'static str> {
 /// The functions the modeled-pthread runtime specifies instead of executing:
 /// assumed to terminate, since the trusted specification stands in for them.
 fn modeled_thread_runtime_names() -> impl Iterator<Item = String> {
-    use crate::languages::c::thread_runtime::{MODELED_PTHREAD_FUNCTIONS, PUBLICATION_OPERATIONS};
-    MODELED_PTHREAD_FUNCTIONS
-        .into_iter()
+    use crate::languages::c::thread_runtime::{PUBLICATION_OPERATIONS, modeled_pthread_functions};
+    modeled_pthread_functions()
         .chain(PUBLICATION_OPERATIONS)
         .map(str::to_string)
 }
@@ -3798,7 +3798,7 @@ fn modeled_pthread_create_workers(
                 function_name,
                 arguments,
                 ..
-            } if function_name == "pthread_create" => {
+            } if function_name == PthreadOperation::Create.name() => {
                 if let Some(E::FunctionAddress(name)) = arguments.get(2) {
                     workers.insert(name.clone());
                 }
@@ -5371,8 +5371,8 @@ fn validate_modeled_pthread_calls(
             function_name,
             arguments,
             ..
-        } => match function_name.as_str() {
-            "pthread_create" => {
+        } => match PthreadOperation::for_name(function_name) {
+            Some(PthreadOperation::Create) => {
                 if arguments.len() != 4
                     || !is_null(&arguments[1])
                     || !matches!(&arguments[2], E::FunctionAddress(_))
@@ -5382,19 +5382,21 @@ fn validate_modeled_pthread_calls(
                     )));
                 }
             }
-            "pthread_join" if arguments.len() != 2 || !is_null(&arguments[1]) => {
+            Some(PthreadOperation::Join) if arguments.len() != 2 || !is_null(&arguments[1]) => {
                 return Err(ClickError::new(format!(
                     "modeled-pthread `pthread_join` in `{source_path}` requires a null result slot"
                 )));
             }
-            "pthread_mutex_init" if arguments.len() != 2 || !is_null(&arguments[1]) => {
+            Some(PthreadOperation::Mutex(MutexOperation::Init))
+                if arguments.len() != 2 || !is_null(&arguments[1]) =>
+            {
                 return Err(ClickError::new(format!(
                     "modeled-pthread `pthread_mutex_init` in `{source_path}` requires null attributes"
                 )));
             }
-            "pthread_mutex_lock" | "pthread_mutex_unlock" | "pthread_mutex_destroy"
-                if arguments.len() != 1 =>
-            {
+            Some(PthreadOperation::Mutex(
+                MutexOperation::Lock | MutexOperation::Unlock | MutexOperation::Destroy,
+            )) if arguments.len() != 1 => {
                 return Err(ClickError::new(format!(
                     "modeled-pthread `{function_name}` in `{source_path}` requires one mutex argument"
                 )));
@@ -8210,8 +8212,11 @@ mod modeled_pthread_binding_tests {
             binding,
             &crate::languages::c::thread_runtime::ModeledPthreadBinding::builtin()
         );
-        assert_eq!(binding.mutex_storage_alignment, 8);
-        assert_eq!(binding.mutex_storage_bytes, 40);
+        assert_eq!(
+            crate::languages::c::thread_runtime::MUTEX_STORAGE_ALIGNMENT,
+            8
+        );
+        assert_eq!(crate::languages::c::thread_runtime::MUTEX_STORAGE_BYTES, 40);
         assert_eq!(binding.target, CTarget::X86_64LinuxUserspace);
     }
 

@@ -543,6 +543,8 @@ pub(crate) enum Producer {
     /// A private pointer witness with no recorded origin when its resource
     /// body first names it.
     ResourceWitness,
+    /// Resource binders in the modeled runtime, in declaration order.
+    RuntimeResourceBinder,
 }
 
 // Hash the number before the origin, as before the fields were reordered for
@@ -14330,6 +14332,41 @@ pub enum ResourceBinder {
     MutexAuthority(MutexAuthorityId),
 }
 
+/// Number a declaration unit's resource binders in source order. Runtime
+/// declarations have their own producer so loading them never renumbers
+/// source binders, even if the file selects its runtime after other items.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ResourceBinderIds {
+    next: u64,
+    producer: Option<Producer>,
+}
+
+impl ResourceBinderIds {
+    pub(crate) fn runtime() -> Self {
+        Self {
+            next: 0,
+            producer: Some(Producer::RuntimeResourceBinder),
+        }
+    }
+
+    fn allocate(&mut self) -> Variable {
+        let number = self.next;
+        self.next += 1;
+        match self.producer {
+            Some(producer) => Variable::produced(producer, number),
+            None => Variable(number),
+        }
+    }
+
+    pub(crate) fn instance(&mut self) -> InstanceId {
+        InstanceId::from_variable(self.allocate())
+    }
+
+    pub(crate) fn authority(&mut self) -> MutexAuthorityId {
+        MutexAuthorityId::from_variable(self.allocate())
+    }
+}
+
 impl ResourceBinder {
     /// The instance this binder names, if it is an instance binder.
     pub const fn instance(self) -> Option<InstanceId> {
@@ -14348,7 +14385,7 @@ impl ResourceBinder {
     }
 
     /// The number this binder is carried as, for hidden binder spellings
-    /// and runtime binder descriptors.
+    /// and runtime binder maps.
     pub const fn variable(self) -> Variable {
         match self {
             ResourceBinder::Instance(identity) => identity.variable(),

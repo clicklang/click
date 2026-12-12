@@ -9192,7 +9192,7 @@ impl Parser {
     /// continue to resolve by their ordinary C spelling. Call right after
     /// consuming the name token so a duplicate diagnostic points at it.
     fn declare_name(&mut self, name: &str) -> Result<BindingName, CSyntaxError> {
-        if matches!(name, "pthread_create" | "pthread_join") {
+        if super::thread_runtime::PthreadOperation::is_thread_function(name) {
             self.shadowed_pthread_names.insert(name.to_string());
         }
         if self.enum_constants.contains_key(name) {
@@ -9257,7 +9257,7 @@ impl Parser {
     /// two sibling blocks reuse the same C spelling. The source spelling is
     /// retained in the scope table so later expressions resolve normally.
     fn declare_static_name(&mut self, name: &str) -> Result<BindingName, CSyntaxError> {
-        if matches!(name, "pthread_create" | "pthread_join") {
+        if super::thread_runtime::PthreadOperation::is_thread_function(name) {
             self.shadowed_pthread_names.insert(name.to_string());
         }
         if self.enum_constants.contains_key(name) {
