@@ -868,6 +868,14 @@ trailing constant offset with the next constant when the sum fits, so a chain
 of increments stays shallow and later overflow decisions do not walk every
 earlier increment (`signed_increment_overflow_checks_stay_flat_per_assignment`).
 
+A left-associated sum of exact `int32` loads keeps its written operands.
+On a single path, each load's certified equality to a literal can establish
+the next sum's value and definedness by checked addition. The evaluator
+carries the admitted prefix into the next operand. It retains the ordinary
+overflow split when the addition fails and keeps written obligations on
+the written proof path (`summing_exact_alias_reads_tracks_the_number_of_terms`,
+`alias_sum_checks_the_result_and_the_final_overflow`).
+
 The graph decides difference constraints only. Non-linear arithmetic,
 relations between sums of variables, and an overflow bound resting on a guard
 over a sum (`a <= INT_MAX - b`) are out of its reach. Simple checking does not
@@ -1156,6 +1164,13 @@ argument-direct bodies. Controls: `repeated_writing_calls_ignore_unrelated_folde
 `call_frame_preparation_must_not_open_unrelated_composites`. Resource-family
 selection and selected-address composite candidates remain.
 
+A framed call writing through symbolic pointers can select concrete
+cells from the same pointer-reachable projection as a store. Private
+scalar slots stay out of that selection. Explicit aliases and direct
+writes retain the full candidate rule
+(`releasing_one_box_ignores_private_pointer_slots`,
+`call_havoc_private_slot_selection_matches_full_invalidation`).
+
 **Statement exit.** Result publication has a test-build discovery guard;
 condition fact transport is registered as discovery. Cell-map and effect
 queries, ownership validation and composite framing during preparation still
@@ -1171,7 +1186,11 @@ checks naming consistency independently of these cost measurements.
 `interface_abstraction_work_scales_with_unrelated_locals_and_memory` allows 3x
 work per doubling of stable state: a loose check, not ambient independence.
 `abstract_execution_state_for_interface_join_across` already uses persistent
-differences for parts of the join. Writing loop heads reuse the cache's
+differences for parts of the join. An interface branch records its
+checked successor on the common trace. Each following split reads the
+difference from that context
+(`sequential_branch_work_ignores_previous_interfaces`).
+Writing loop heads reuse the cache's
 pointer-reachable projection and skip private scalar slots
 (`loop_head_havoc_ignores_private_scalar_slots`). Loop exit reconciliation
 selects changes from persistent differences

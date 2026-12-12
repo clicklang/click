@@ -12389,6 +12389,13 @@ impl ExecutionProofCore {
         self.evidence_state = Some(joined_state);
         self.evidence_source = source;
         self.evidence_completed = false;
+        // The checked join establishes its successor context on the
+        // common trace. The next split can extend it by the new facts
+        // instead of admitting every earlier interface again in both arms.
+        let successor = successor_facts.assumptions();
+        self.publication_case_facts
+            .cover_context(&successor.execution_fact_projection);
+        self.advance_path_context(successor);
         Ok(interface_effect_facts)
     }
 

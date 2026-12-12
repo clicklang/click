@@ -2582,3 +2582,83 @@ fn observing_saved_memory_ignores_aliases_states_and_unrelated_owners() {
         );
     }
 }
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: four complete alias sums including the former budget failure"]
+fn summing_exact_alias_reads_tracks_the_number_of_terms() {
+    let work = [8, 16, 32, 64].map(|n| {
+        let sample = run(aliases, n);
+        assert_eq!(sample.steps.len(), 5);
+        sample.steps[3].1
+    });
+    eprintln!("alias sum work: {work:?}");
+    assert!(
+        work.windows(2).all(|pair| pair[1] * 2 <= pair[0] * 5),
+        "doubling the sum revisits earlier reads: {work:?}"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: three complete alias proofs including two refusal paths"]
+fn alias_sum_checks_the_result_and_the_final_overflow() {
+    let (c, proof) = aliases(3);
+    let check = |value: i32, expected: i32| {
+        let c = c.replace("b->v = 1;", &format!("b->v = {value};"));
+        let proof = proof
+            .replace(
+                "owns *b;",
+                &format!("owns *b;\n    ensures result == {expected};"),
+            )
+            .replace("    step();\n}", "    step();\n    close();\n}");
+        verify_c_sources(&proof, &[("hunt.c", &c)])
+    };
+    check(7, 21).unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(check(7, 20).is_err());
+    // The first sum fits. A wrapping implementation would return this
+    // negative result instead of refusing the final signed addition.
+    assert!(check(800_000_000, -1_894_967_296).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: release costs across four complete heap proofs"]
+fn releasing_one_box_ignores_private_pointer_slots() {
+    let work = [4, 8, 16, 32].map(|n| {
+        let sample = run(heap_objects, n);
+        assert_eq!(sample.steps.len(), 5 * n + 1);
+        [sample.steps[4 * n].1, sample.steps[5 * n - 1].1]
+    });
+    eprintln!("first and last heap release work: {work:?}");
+    for position in [0, 1] {
+        assert!(
+            work.iter().all(|w| w[position] <= work[0][position] + 16),
+            "one release scans unrelated private slots: {work:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: complete interface branches with growing prefixes"]
+fn sequential_branch_work_ignores_previous_interfaces() {
+    let work = [4, 8, 16, 32].map(|n| {
+        let (c, proof) = branches(n);
+        let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&proof, &[("hunt.c", c.as_str())])
+        });
+        result.unwrap_or_else(|error| panic!("at {n}: {}", error.report()));
+        samples
+            .iter()
+            .filter(|s| s.tactic.tactic_name == "branch")
+            .map(|s| s.work)
+            .max()
+            .expect("branch work")
+    });
+    eprintln!("branch control work: {work:?}");
+    assert!(
+        work.iter().all(|units| *units <= work[0] + 64),
+        "branch revisits previous interfaces: {work:?}"
+    );
+}

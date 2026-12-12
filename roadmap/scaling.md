@@ -19,50 +19,40 @@ Fix the underlying representation rather than adding a cache or a skip in
 front of a scan that stays linear. A fix is done when a deterministic
 regression over several sizes shows the step flat.
 
-## Reproduce the remaining growth
+## Remaining measurements
+
+The loop return grows by four units per loop despite a single local.
+Trace the accumulated effects at exit. In two runs of `order_chain`,
+mean step time grew from 7–8 ms at N = 8 to 24–26 ms at N = 128 while
+maximum step work went from 4,260 to 4,292. Profile for uncharged work
+under isolated load. Account for the operation's own effect when reading
+the other growth flags. The deep chain reads N links and the straight-line
+return ends N locals.
 
 ```sh
 cargo build --profile profiling --bin click
 python3 scripts/step-scaling-hunt.py --sizes 4,8,16,32,64,128
-python3 scripts/step-scaling-hunt.py heap_objects branches --steps --sizes 8,32,64,128
+python3 scripts/step-scaling-hunt.py loops order_chain --steps --sizes 8,32,64,128
 ```
 
-The hunt reports deterministic work for the generated caller. Use
-`--steps` to separate repeated operations from a final return that ends N
-locals. The script prints the generated directory so a failing proof can be
-replayed. Twelve of thirteen shapes verified through 128 in the audit.
-Verification alone does not establish the work bound.
+## Recent regressions covered
+
+Deterministic work from the generated caller, measured with the debug
+verifier. Use `--steps` to distinguish the releases from the final return.
 
 | Operation | N = 8 | 32 | 64 | 128 |
 | --- | ---: | ---: | ---: | ---: |
-| `aliases` sum assignment | 26,566 | 259,750 | over budget | untested |
-| `heap_objects` first release | 502 | 698 | 956 | 1,470 |
-| `heap_objects` last release | 437 | 629 | 885 | 1,397 |
-| `branches` last branch | 4,232 | 12,494 | 23,502 | 45,524 |
+| `aliases` sum assignment | 10,791 | 41,535 | 82,527 | 164,511 |
+| `heap_objects` first release | 440 | 444 | 446 | 448 |
+| `heap_objects` last release | 373 | 373 | 373 | 373 |
+| `branches` last branch | 1,989 | 1,995 | 1,995 | 2,001 |
 
-1. **Alias reads in one expression.** After a store and a call, summing N
-   reads through distinct aliases of the same box exhausts the 750,000-unit
-   simple budget at 64. The expression itself grows. Separate its cost from
-   alias resolution by varying the number of terms and aliases independently.
-   With 64 aliases, reading just `q0->v` costs 1,447 units, repeating it 64
-   times costs 152,123, and repeating `b->v` 64 times costs 3,955. Trace
-   repeated work inside the assignment before attributing it to the call.
-2. **Heap releases.** Each `drop_box` consumes one box. Its work is similar
-   across positions within a function but grows with function size even at
-   the last release. The existing position test at N = 12 misses this.
-   Compare a fixed release across sizes, growing locals, retained objects
-   and prior calls separately. The last N steps before the return are releases.
-3. **Sequential branches.** At N = 128 the first branch costs 1,863 units
-   and the last costs 45,524. The largest simple step stays at 494. Isolate
-   split, join and proof construction with the arm size fixed before
-   attributing the growth to a particular operation.
-
-Other growth flags need interpretation. The deep chain reads N links and
-the straight-line return ends N locals. The loop return grows by four
-units per loop despite a single local. Trace the accumulated effects at
-exit. In two repeat runs of `order_chain`, mean step time grew from
-7–8 ms at N = 8 to 24–26 ms at N = 128 while maximum step work went
-from 4,260 to 4,292. Profile for uncharged work under isolated load.
+The sum previously exceeded the 750,000-unit simple budget at 64.
+Its regression covers a single path with exact signed 32-bit reads.
+The release test grows private pointer slots. The branch test grows
+previous interfaces while holding each new split and join fixed.
+See [Verification Efficiency](../docs/internals/verification-efficiency.md)
+for the scope of these checks.
 
 ## What the existing checks establish
 
