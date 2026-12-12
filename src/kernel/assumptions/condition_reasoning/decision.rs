@@ -751,12 +751,6 @@ impl PureFactContext {
         ) {
             return Some(value);
         }
-        let written = std::array::from_fn::<_, 2, _>(|index| {
-            held[index]
-                .clone()
-                .unwrap_or_else(|| operands[index].written_predicate_operand())
-        });
-        let [left, right] = written.each_ref().map(|operand| operand.as_ref());
         if let Some(value) = self.decide_exact_signed_constant_order(view) {
             return Some(value);
         }
@@ -775,22 +769,40 @@ impl PureFactContext {
                         return Some(true);
                     }
                 }
-                MachineIntegerType::Int64
+                MachineIntegerType::Int64 => {
+                    let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
                     if crate::kernel::memory_history::wide_loads_have_same_canonical_value(
-                        left, right,
-                    ) =>
-                {
-                    return Some(true);
+                        &left, &right,
+                    ) {
+                        return Some(true);
+                    }
                 }
                 _ => {}
             }
         }
         let simplified = self.shared_word_checking_form(view).unwrap_or_else(|| {
-            StoredConditionTerm::machine_compare(
+            if let [Some(left), Some(right)] = &held {
+                return StoredConditionTerm::machine_compare(
+                    format,
+                    relation,
+                    self.simplify_bitvector_under_assumptions(left),
+                    self.simplify_bitvector_under_assumptions(right),
+                );
+            }
+            // A typed promotion root simplifies through the shared rules,
+            // without its written word.
+            let simplified = std::array::from_fn::<_, 2, _>(|index| match &held[index] {
+                Some(word) => {
+                    SimplifiedOperand::Written(self.simplify_bitvector_under_assumptions(word))
+                }
+                None => SimplifiedOperand::Typed(
+                    self.simplify_machine_operand_under_assumptions(operands[index], format),
+                ),
+            });
+            crate::kernel::machine_integer::comparison::condition_for_operand_views(
                 format,
                 relation,
-                self.simplify_bitvector_under_assumptions(left),
-                self.simplify_bitvector_under_assumptions(right),
+                simplified.each_ref().map(SimplifiedOperand::view),
             )
         });
         if let Some(value) = simplified.producer_view().constant() {
@@ -5161,6 +5173,21 @@ fn held_predicate_operand(
             None
         }
         _ => Some(operand.written_predicate_operand()),
+    }
+}
+
+/// One side of a comparison after simplification under the facts.
+enum SimplifiedOperand {
+    Written(OldMachineTerm),
+    Typed(crate::kernel::SharedMachineIntegerTerm),
+}
+
+impl SimplifiedOperand {
+    fn view(&self) -> MachineOperandView<'_> {
+        match self {
+            Self::Written(word) => MachineOperandView::Old(word),
+            Self::Typed(term) => term.operand_view(),
+        }
     }
 }
 

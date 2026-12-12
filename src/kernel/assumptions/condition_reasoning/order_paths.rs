@@ -1155,12 +1155,8 @@ impl PureFactContext {
             return crate::kernel::machine_integer::comparison::native_comparison_view(view, true)
                 .is_some_and(|order| graph.decide_shared_order(&order) == Some(true));
         }
-        if let Some((format, relation, operands)) = field.written_comparison_operands() {
-            return graph.decide_comparison_operands(
-                format,
-                relation,
-                operands.map(MachineOperandView::Old),
-            ) == Some(true);
+        if let Some((format, relation, operands)) = view.comparison() {
+            return graph.decide_comparison_operands(format, relation, operands) == Some(true);
         }
         field
             .is_pointer_equality()
