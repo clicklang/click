@@ -7479,25 +7479,6 @@ fn evaluate_loop_effect_segment_value_with_facts(
     )
 }
 
-pub(super) fn evaluate_resource_argument_value(
-    state: &ExecutionState,
-    expression: &ProgramExpression,
-    assumptions: &PureFactContext,
-    label: &str,
-    budget: &mut ExecutionBudget,
-    diagnostic: &mut Option<RuntimeError>,
-) -> ExecutionResult<Result<ProgramValue, ValueRefusal>> {
-    Ok(evaluate_loop_effect_segment_value_capturing(
-        state,
-        expression,
-        assumptions,
-        label,
-        budget,
-        Some(diagnostic),
-    )?
-    .map(|(value, _)| value))
-}
-
 pub(super) fn evaluate_resource_argument_value_retained(
     state: &ExecutionState,
     expression: &ProgramExpression,
