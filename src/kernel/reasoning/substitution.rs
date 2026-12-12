@@ -4376,6 +4376,25 @@ fn collect_scalar_producer_bound_variables(
     }
 }
 
+/// A typed call argument's bound variables, read from its root: an Integer
+/// argument binds nothing, a machine integer is its own operand, and any
+/// other root is walked by [`collect_shared_bound_variables`].
+fn push_call_argument_root<'a>(
+    argument: &'a KernelTerm,
+    pending: &mut Vec<&'a KernelTerm>,
+    variables: &mut BTreeSet<Variable>,
+) {
+    match argument.ty() {
+        crate::kernel::KernelType::Integer => {}
+        crate::kernel::KernelType::Program(ty)
+            if MachineIntegerType::from_program_type(*ty).is_some() =>
+        {
+            collect_machine_bound_variables(MachineOperandView::Shared(argument), variables);
+        }
+        _ => pending.push(argument),
+    }
+}
+
 fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Variable>) {
     let mut pending = vec![root];
     let mut seen = std::collections::HashSet::new();
@@ -4457,10 +4476,7 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                     {
                         pending.push(argument);
                     } else {
-                        let descriptor = crate::kernel::KernelTermExport::default()
-                            .argument(argument)
-                            .expect("typed call argument");
-                        collect_call_argument_bound_variables(&descriptor, variables);
+                        push_call_argument_root(argument, &mut pending, variables);
                     }
                 }
             }
@@ -4504,6 +4520,25 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
             KernelTermNode::Match(matched) => {
                 pending.extend(&matched.arguments);
                 pending.extend(matched.arms.iter().flat_map(|arm| &arm.bindings));
+            }
+            KernelTermNode::AlgebraicRead(read) => {
+                let (point, address) = read.parts();
+                collect_memory_bitvector_variables(point.seen_memory().memory(), variables);
+                collect_pointer_offset_bound_variables(
+                    &address.written().expect("retained read address").offset,
+                    variables,
+                );
+            }
+            KernelTermNode::AlgebraicCall(call) => {
+                for (argument, shared) in call.arguments.iter().zip(&call.shared_machine_arguments)
+                {
+                    match shared {
+                        Some(value) => {
+                            collect_machine_bound_variables(value.operand_view(), variables)
+                        }
+                        None => push_call_argument_root(argument, &mut pending, variables),
+                    }
+                }
             }
             _ if matches!(
                 root.ty(),
@@ -9957,6 +9992,50 @@ mod integer_function_traversal_tests {
 #[cfg(test)]
 mod integer_match_substitution_scope_tests {
     use super::*;
+
+    #[test]
+    fn algebraic_call_arguments_collect_bound_variables_without_algebraic_export() {
+        use crate::kernel::{KernelMatch, KernelTermExport};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
+        let variable = |id| AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::Variable(Variable(id)),
+        };
+        let inner = AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::PureFunctionApplication {
+                name: "bound_inner".into(),
+                arguments: vec![
+                    PureFunctionArgument::algebraic(variable(996_481)),
+                    PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(
+                        Variable(996_482),
+                    ))),
+                ],
+            },
+        };
+        let source = AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::PureFunctionApplication {
+                name: "bound_outer".into(),
+                arguments: vec![
+                    PureFunctionArgument::algebraic(inner),
+                    PureFunctionArgument::algebraic(variable(996_483)),
+                ],
+            },
+        };
+        let root = KernelTermImport::default().algebraic(&source);
+        assert!(matches!(root.node(), KernelTermNode::AlgebraicCall(_)));
+        let mut expected = BTreeSet::new();
+        collect_algebraic_bound_variables(&source, &mut expected);
+        assert!(expected.contains(&Variable(996_481)) && expected.contains(&Variable(996_483)));
+        let exports = KernelTermExport::algebraic_export_count();
+        let mut actual = BTreeSet::new();
+        collect_shared_bound_variables(&root, &mut actual);
+        assert_eq!(actual, expected);
+        assert_eq!(KernelTermExport::algebraic_export_count(), exports);
+    }
 
     #[test]
     fn match_binder_lookup_borrows_the_scrutinee_fields_and_declarations() {
