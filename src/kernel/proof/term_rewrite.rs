@@ -4625,12 +4625,12 @@ impl<'a> TermRewrite<'a> {
                     // including transitions between known and opaque bounds.
                     mapped = to.clone().with_address(mapped.address().clone());
                 }
+                let format = range.bound_format();
+                let (start, end) = range.retained_bounds();
+                let start = self.stored_machine_word(start, format);
+                let end = self.stored_machine_word(end, format);
                 let mut result = range
-                    .with_bounds(
-                        mapped.address().clone(),
-                        self.bits(range.bound_terms().0),
-                        self.bits(range.bound_terms().1),
-                    )
+                    .with_stored_bounds(mapped.address().clone(), start, end)
                     .with_pointer_carrier(&mapped);
                 result.typed_carrier = range.typed_carrier;
                 Resource::Memory(result)
@@ -15711,6 +15711,64 @@ mod pointer_integer_rewrite_tests {
                 MachineOperandView::Shared(root).written_literal_bits(),
                 Some((format, 7))
             );
+        }
+    }
+
+    #[test]
+    fn range_bounds_are_rewritten_at_their_retained_roots() {
+        let _session = VerificationSession::enter();
+        for (format, id) in [
+            (MachineIntegerType::Int32, 1_007_620),
+            (MachineIntegerType::UInt64, 1_007_630),
+        ] {
+            let word =
+                |id| KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id));
+            let (source, end, other) = (word(id), word(id + 1), word(id + 2));
+            let start = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [source.clone(), end.clone()],
+            );
+            let base = Pointer::new(
+                Address::symbolic(Variable(id + 3)),
+                ProgramType::Int32Pointer,
+            );
+            let resource = Resource::Memory(
+                MemoryRange::from_retained_bounds(&base, start.into(), end.clone().into(), 4)
+                    .unwrap(),
+            );
+            let replacement = KernelTerm::written_machine_literal(format, 3);
+            let mut absent = TermRewrite::for_bits(
+                MachineOperandView::Shared(&other),
+                MachineOperandView::Shared(&replacement),
+            );
+            assert_eq!(absent.resource(&resource), resource);
+            assert!(!absent.replaced_anything());
+            assert_eq!(absent.refusal(), None);
+
+            let mut rewrite = TermRewrite::for_bits(
+                MachineOperandView::Shared(&source),
+                MachineOperandView::Shared(&replacement),
+            );
+            let conversions = crate::omt_census::conversion_count();
+            let Resource::Memory(result) = rewrite.resource(&resource) else {
+                panic!("expected a memory range");
+            };
+            assert_eq!(crate::omt_census::conversion_count(), conversions);
+            assert!(rewrite.replaced_anything());
+            assert_eq!(rewrite.refusal(), None);
+            let (start, rewritten_end) = result.retained_bounds();
+            assert_eq!(rewritten_end.root(), Some(&end));
+            let (actual, op, operands) = start.operand_view().binary().unwrap();
+            assert_eq!((actual, op), (format, MachineBinaryOp::Add));
+            let [
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            ] = operands
+            else {
+                panic!("expected the retained ordered operands");
+            };
+            assert_eq!((left, right), (&replacement, &end));
         }
     }
 

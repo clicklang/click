@@ -32,6 +32,8 @@ pub(crate) struct Conversion {
 #[inline(always)]
 #[cfg_attr(feature = "omt-census", track_caller)]
 pub(crate) fn enter(kind: &'static str) -> Conversion {
+    #[cfg(test)]
+    TEST_CONVERSIONS.with(|count| count.set(count.get() + 1));
     #[cfg(feature = "omt-census")]
     {
         enabled::enter(kind, std::panic::Location::caller());
@@ -42,6 +44,18 @@ pub(crate) fn enter(kind: &'static str) -> Conversion {
         let _ = kind;
         Conversion {}
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_CONVERSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The number of [`enter`] calls on this thread, nested ones included, so a
+/// unit test can assert that an operation converts nothing to the old format.
+#[cfg(test)]
+pub(crate) fn conversion_count() -> usize {
+    TEST_CONVERSIONS.with(std::cell::Cell::get)
 }
 
 /// [`enter`] when `converts` holds.

@@ -3559,6 +3559,45 @@ impl MemoryRange {
         }
     }
 
+    /// The machine format both bounds are stored at.
+    pub(crate) fn bound_format(&self) -> MachineIntegerType {
+        self.kind.machine_format()
+    }
+
+    /// [`Self::with_bounds`] for bounds already stored at
+    /// [`Self::bound_format`].
+    pub(crate) fn with_stored_bounds(
+        &self,
+        base: Address,
+        start: StoredMachineTerm,
+        end: StoredMachineTerm,
+    ) -> Self {
+        let format = self.kind.machine_format();
+        let bound = |term: StoredMachineTerm| {
+            // As in `with_bounds`: a signed index reads an unsigned literal's
+            // bits as a signed index.
+            if format == MachineIntegerType::Int32
+                && let Some((MachineIntegerType::UInt32, bits)) =
+                    term.operand_view().written_literal_bits()
+            {
+                StoredMachineTerm::from_root(KernelTerm::written_machine_literal(
+                    format,
+                    u128::from(bits as u32),
+                ))
+                .expect("int32 literal")
+            } else {
+                term
+            }
+        };
+        Self {
+            start_bound: bound(start),
+            end_bound: bound(end),
+            base,
+            holes: Default::default(),
+            ..self.clone()
+        }
+    }
+
     /// The range of cells a guarded universal read can reach.
     ///
     /// `pointer` is a cell read inside `forall v { guard implies ... }`. When
