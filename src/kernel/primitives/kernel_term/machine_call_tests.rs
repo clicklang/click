@@ -832,3 +832,103 @@ fn algebraic_call_arguments_keep_their_root_until_a_reader_asks() {
     let hasher = BuildHasherDefault::<DefaultHasher>::default();
     assert_eq!(hasher.hash_one(&arguments[0]), hasher.hash_one(&eager));
 }
+
+fn keyed_maybe_type() -> AlgebraicType {
+    let arguments = vec![AlgebraicValueType::Program(ProgramType::Int32)];
+    let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
+        AlgebraicVariantType {
+            name: "None".to_string(),
+            fields: Vec::new(),
+        },
+        AlgebraicVariantType {
+            name: "Some".to_string(),
+            fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
+        },
+    ]
+    .into();
+    let value_type = AlgebraicValueType::Algebraic {
+        name: "Maybe".to_string(),
+        arguments: arguments.clone(),
+    };
+    AlgebraicType {
+        rigid: false,
+        name: "Maybe".to_string(),
+        arguments,
+        variants: variants.clone(),
+        schemas: std::sync::Arc::new(AlgebraicSchemas::new(std::collections::BTreeMap::from([
+            (value_type, variants),
+        ]))),
+    }
+}
+
+#[test]
+fn root_formed_algebraic_arguments_compare_and_hash_by_key_without_export() {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = keyed_maybe_type();
+    let constructor = |variant: &str, fields| AlgebraicTerm {
+        algebraic_type: ty.clone(),
+        node: AlgebraicTermNode::Constructor {
+            variant: variant.into(),
+            fields,
+        },
+    };
+    let payload = |id| {
+        AlgebraicValue::Program(ProgramValue::Int32(RetainedInt32::from_written_word(
+            OldMachineTerm::var(Variable(id)),
+        )))
+    };
+    // Variables, a nullary constructor, and constructors over distinct
+    // payloads: every pair is either the same term or a different one.
+    let terms = [
+        AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::Variable(Variable(995_911)),
+        },
+        AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::Variable(Variable(995_912)),
+        },
+        constructor("None", Vec::new()),
+        constructor("Some", vec![payload(995_913)]),
+        constructor("Some", vec![payload(995_914)]),
+    ];
+    let import = |term: &AlgebraicTerm| KernelTermImport::for_exact_field_inputs().algebraic(term);
+    let formed = terms
+        .each_ref()
+        .map(|term| AlgebraicArgument::from_root(import(term)));
+    let old = terms
+        .each_ref()
+        .map(|term| AlgebraicArgument::from(term.clone()));
+    let hasher = BuildHasherDefault::<DefaultHasher>::default();
+    let hash = |argument: &AlgebraicArgument| hasher.hash_one(argument);
+    let before = crate::omt_census::conversion_count();
+    for i in 0..terms.len() {
+        for j in 0..terms.len() {
+            let same = i == j;
+            // old/old (native), old/root and root/old (key), root/root (key):
+            // each agrees on equality and order, and equal arguments hash alike.
+            let pairs = [
+                (&old[i], &old[j]),
+                (&old[i], &formed[j]),
+                (&formed[i], &old[j]),
+                (&formed[i], &formed[j]),
+            ];
+            let native = terms[i].cmp(&terms[j]);
+            for (left, right) in pairs {
+                assert_eq!(left == right, same, "{i} {j}");
+                assert_eq!(left.cmp(right), native, "{i} {j}");
+                if same {
+                    assert_eq!(hash(left), hash(right), "{i}");
+                }
+            }
+        }
+    }
+    // Only old-formed sides read an old form; no root was exported.
+    assert_eq!(crate::omt_census::conversion_count(), before);
+    assert!(
+        formed
+            .iter()
+            .all(|argument| argument.0.old_form.get().is_none())
+    );
+}
