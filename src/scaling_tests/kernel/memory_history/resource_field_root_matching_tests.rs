@@ -71,7 +71,9 @@ fn field_root_matching_is_linear_in_the_field_count() {
 // this matcher (the native matcher makes the same call) and is reported
 // separately.
 fn deep_field_root_matching_work(depth: usize, decision_only: bool) -> usize {
-    use crate::kernel::{CompareRelation, ResourceFieldRoot, ResourceFieldValues, StoredConditionTerm};
+    use crate::kernel::{
+        CompareRelation, ResourceFieldRoot, ResourceFieldValues, StoredConditionTerm,
+    };
     let _session = crate::kernel::VerificationSession::enter();
     let chain = |base: u64| {
         (0..depth).fold(OldMachineTerm::var(Variable(base)), |term, _| {
@@ -85,9 +87,7 @@ fn deep_field_root_matching_work(depth: usize, decision_only: bool) -> usize {
     };
     let (left_word, right_word) = (chain(990_500_001), chain(990_500_002));
     let field = |word: OldMachineTerm| {
-        ResourceFieldValues::from_minted(vec![AlgebraicValue::Program(crate::kernel::uint32(
-            word,
-        ))])
+        ResourceFieldValues::from_minted(vec![AlgebraicValue::Program(crate::kernel::uint32(word))])
     };
     let (left, right) = (field(left_word.clone()), field(right_word.clone()));
     let context = PureFactContext::new().assume_proposition(Proposition::condition_is(
@@ -116,9 +116,10 @@ fn deep_field_root_matching_work(depth: usize, decision_only: bool) -> usize {
         unreachable!("program fields")
     };
     let (left, right) = (left.numeric_value(), right.numeric_value());
-    let (Some((format, left)), Some((_, right))) =
-        (left.value().written_machine(), right.value().written_machine())
-    else {
+    let (Some((format, left)), Some((_, right))) = (
+        left.value().written_machine(),
+        right.value().written_machine(),
+    ) else {
         unreachable!("machine words")
     };
     let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
