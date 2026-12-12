@@ -10,7 +10,7 @@ import "rbtree_size_rotate_model.click";
 import "rbtree_size_model_unique.click";
 import "rbtree_size_valid_value.click";
 import "rbtree_size_rotate_set_parents.click";
-import "rbtree_size_reparent_preserve_color_call.click";
+import "rbtree_size_reparent_named.click";
 import "rbtree_size_rotation_transfers.click";
 
 spec enum SizedInsertContextDoubleTransferPhase {
@@ -206,6 +206,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 invariant state.model == sized_context_double_transfer_before(g, p, node, above, pv, gv, far, m, mv, middle_left, middle_right, nv, t, tv, tl, tr, u, uv, ul, ur);
                 initialize by close();
                 maintain by {
+                    apply(reparent_sized());
                     let { tree: loop_tree, link: link } = unfold(state);
                     reveal(sized_context_double_transfer_before(g, p, node, above, pv, gv, far, m, mv, middle_left, middle_right, nv, t, tv, tl, tr, u, uv, ul, ur));
                     have loop_tree.model == SizedTree::Node(g, above, Color::Black, gv, SizedTree::Node(p, g, Color::Red, pv, far, SizedTree::Node(node, p, Color::Red, nv, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), SizedTree::Node(t, node, Color::Black, tv, tl, tr))), SizedTree::Node(u, g, Color::Black, uv, ul, ur)) by {
@@ -310,7 +311,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     step(); // Enter the nonnull transferred-child branch.
                     reveal(sized_root_color_bit(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)));
                     have 1 == sized_root_color_bit(n_left.model) by close();
-                    let { after: dirty_middle } = step(insert::rb_set_parent_color, { tree: n_left });
+                    let { after: dirty_middle } = step(ReparentSized, { tree: n_left });
                     reveal(sized_reparent(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), p));
                     have dirty_middle.model == SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right) by close();
                     let { metadata: m_size, left: m_left, right: m_right } = unfold(dirty_middle);
@@ -324,7 +325,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let before_parent_update = fold(sized_recompute_at(p), { model: SizedTree::Node(p, g, Color::Red, pv, far, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)), metadata: p_size, left: p_left, right: p_right });
                     reveal(sized_root_color_bit(SizedTree::Node(p, g, Color::Red, pv, far, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right))));
                     have 0 == sized_root_color_bit(before_parent_update.model) by close();
-                    let { after: demoted } = step(insert::rb_set_parent_color, { tree: before_parent_update });
+                    let { after: demoted } = step(ReparentSized, { tree: before_parent_update });
                     reveal(sized_reparent(SizedTree::Node(p, g, Color::Red, pv, far, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)), node));
                     have demoted.model == SizedTree::Node(p, node, Color::Red, pv, far, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)) by close();
                     unfold(outer_right); unfold(inner_left); unfold(node_tag);
@@ -388,7 +389,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     step();
                     reveal(sized_root_color_bit(SizedTree::Node(t, node, Color::Black, tv, tl, tr)));
                     have 1 == sized_root_color_bit(moving.model) by close();
-                    let { after: moved } = step(insert::rb_set_parent_color, { tree: moving });
+                    let { after: moved } = step(ReparentSized, { tree: moving });
                     apply(sized_reparent_observations(SizedTree::Node(t, node, Color::Black, tv, tl, tr), g));
                     reveal(sized_reparent(SizedTree::Node(t, node, Color::Black, tv, tl, tr), g));
                     have moved.model == SizedTree::Node(t, g, Color::Black, tv, tl, tr) by close();

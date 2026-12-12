@@ -75,6 +75,26 @@ aliases, missing definitions, and multiple ordinary contracts for one C
 definition are rejected. Named contracts remain the way to give one function
 additional separately proved interfaces.
 
+Use the same source alias in an execution theorem and its function address.
+For example, given the ordinary specification of `first::helper` above, prove
+a named contract for that definition with
+
+<!-- verified-example: mdtests/qualified_inline_function_executes.md -->
+```click
+contract int32 ReturnsOne() { ensures result == 1; }
+theorem first_returns_one() executes first::helper() {
+    ensures ReturnsOne(&first::helper) by {
+        step_until(function.exit);
+        close();
+    }
+}
+```
+
+The address carries the selected definition's signature. Click rejects
+`ReturnsOne(&second::helper)` as the conclusion of this theorem even if the
+two helpers have identical signatures. See
+`mdtests/qualified_inline_function_executes_wrong_unit.md`.
+
 A directory can set the C target and modeled runtime once for its sidecars in
 `click.project.json`, with optional `target` and `runtime` string fields. For
 example, `{"target":"x86_64-unknown-linux-gnu","runtime":"modeled-pthread"}`

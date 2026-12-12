@@ -262,6 +262,13 @@ struct SourceBindingInfo {
     array_shape: Option<Vec<u32>>,
 }
 
+/// A definition keeps its own signature even when the unqualified name is ambiguous.
+#[derive(Clone)]
+pub(in crate::surface) struct QualifiedFunction {
+    pub(in crate::surface) execution: String,
+    pub(in crate::surface) signature: Option<crate::kernel::CallbackSignature>,
+}
+
 /// The program facts a sidecar is parsed against: its struct and union
 /// layouts, and by function, the objects a contract may name and the locals
 /// that are memory-backed.
@@ -279,7 +286,7 @@ pub(in crate::surface) struct ProgramLayouts {
     pub(in crate::surface) string_literal_owners:
         std::sync::Arc<BTreeMap<String, BTreeSet<Option<String>>>>,
     /// A C definition's execution name, indexed by translation unit and source spelling.
-    pub(in crate::surface) qualified_functions: BTreeMap<(String, String), String>,
+    pub(in crate::surface) qualified_functions: BTreeMap<(String, String), QualifiedFunction>,
     /// By C source spelling, the function a contract's `&name` addresses:
     /// its execution name and declared signature. `None` where translation
     /// units declare the spelling differently, so `&name` names no one function.
@@ -1161,7 +1168,7 @@ struct Parser {
     symbols: names::SymbolTable,
     source_aliases: BTreeMap<String, String>,
     ambiguous_default_source_aliases: BTreeMap<String, BTreeSet<String>>,
-    qualified_functions: BTreeMap<(String, String), String>,
+    qualified_functions: BTreeMap<(String, String), QualifiedFunction>,
     /// By C source spelling, the function a contract's `&name` addresses:
     /// its execution name and declared signature. `None` where translation
     /// units declare the spelling differently, so `&name` names no one function.
@@ -3095,7 +3102,8 @@ impl Parser {
                     .qualified_functions
                     .get(&(source.clone(), name.to_string()))
                 {
-                    program_function_names.insert(signature.name().to_string(), target.clone());
+                    program_function_names
+                        .insert(signature.name().to_string(), target.execution.clone());
                 }
             }
         }
@@ -3826,15 +3834,20 @@ impl Parser {
             && self.peek_ident().is_some_and(is_source_alias)
     }
 
-    fn parse_qualified_program_name(&mut self) -> Result<(String, ProgramExpression), ClickError> {
+    fn parse_c_source_member(&mut self) -> Result<(String, String), ClickError> {
         let written = self.expect_c_declaration_ident("C source alias")?;
-        let (alias, mut name) = match written.split_once("::") {
+        let (alias, name) = match written.split_once("::") {
             Some((alias, name)) => (alias.to_string(), name.to_string()),
             None => {
                 self.expect(Token::ColonColon)?;
                 (written, self.expect_ident("C declaration name")?)
             }
         };
+        Ok((alias, name))
+    }
+
+    fn parse_qualified_program_name(&mut self) -> Result<(String, ProgramExpression), ClickError> {
+        let (alias, mut name) = self.parse_c_source_member()?;
         if self.peek() == Some(&Token::ColonColon) {
             self.expect(Token::ColonColon)?;
             let local = self.expect_ident("function-local static name")?;
@@ -5032,7 +5045,26 @@ impl Parser {
         let mut executed_reference_params = BTreeSet::new();
         let executes = if self.peek_ident() == Some("executes") {
             self.position += 1;
-            let callback = self.expect_ident("callback parameter")?;
+            let callback = if self.is_qualified_program_name() {
+                let (alias, name) = self.parse_c_source_member()?;
+                let source = self
+                    .lookup_source_alias(&alias)?
+                    .expect("known source alias");
+                let written = format!("{alias}::{name}");
+                if self.qualified_objects.is_none() {
+                    written
+                } else {
+                    self.qualified_functions
+                        .get(&(source.clone(), name))
+                        .ok_or_else(|| {
+                            self.error(format!("no C definition for `{written}` in `{source}`"))
+                        })?
+                        .execution
+                        .clone()
+                }
+            } else {
+                self.expect_ident("callback parameter")?
+            };
             self.expect(Token::LParen)?;
             let call_parameters = self.parse_parameters()?;
             self.expect(Token::RParen)?;
@@ -5544,7 +5576,7 @@ impl Parser {
                     self.qualified_functions
                         .get(&(path.clone(), name.to_string()))
                 })
-                .map(String::as_str)
+                .map(|target| target.execution.as_str())
                 .unwrap_or_else(|| signature.name())
                 .to_string()
         });
@@ -16838,6 +16870,11 @@ impl Parser {
         {
             return Err(self.error("a capturing C++ lambda cannot convert to a function pointer"));
         }
+        if self.peek() == Some(&Token::Amp)
+            && let Some(address) = self.try_qualified_function_address()?
+        {
+            return Ok(address);
+        }
         if self.peek() == Some(&Token::Amp) && self.at_reference_parameter_address() {
             return self.parse_reference_parameter_address();
         }
@@ -16943,6 +16980,39 @@ impl Parser {
         self.parse_contract_postfix_suffix(expression)
     }
 
+    /// Leave qualified objects and function-local statics to the lvalue parser.
+    fn try_qualified_function_address(&mut self) -> Result<Option<SyntaxTerm>, ClickError> {
+        let start = self.position;
+        self.position += 1;
+        if self.is_qualified_program_name() {
+            let (alias, name) = self.parse_c_source_member()?;
+            let source = self
+                .lookup_source_alias(&alias)?
+                .expect("known source alias");
+            let written = format!("{alias}::{name}");
+            if !matches!(
+                self.peek(),
+                Some(
+                    Token::ColonColon | Token::LParen | Token::LBracket | Token::Dot | Token::Arrow
+                )
+            ) && let Some(target) = self.qualified_functions.get(&(source.clone(), name))
+            {
+                let signature = target.signature.ok_or_else(|| {
+                    self.error(format!("unsupported function address `&{written}`"))
+                })?;
+                return Ok(Some(SyntaxTerm::CUnary {
+                    operand: Box::new(SyntaxTerm::Binding(written)),
+                    op: CUnaryOp::FunctionAddress {
+                        key: target.execution.clone(),
+                        signature,
+                    },
+                }));
+            }
+        }
+        self.position = start;
+        Ok(None)
+    }
+
     /// The function `&name` addresses at `&`, with its declared signature:
     /// `name` is a C function no value in scope shadows, and no postfix
     /// operator follows it.
@@ -16953,7 +17023,9 @@ impl Parser {
         if self.names.contains_any(NameKind::VALUES, name)
             || matches!(
                 self.tokens.get(self.position + 2),
-                Some(Token::LParen | Token::LBracket | Token::Dot | Token::Arrow)
+                Some(
+                    Token::ColonColon | Token::LParen | Token::LBracket | Token::Dot | Token::Arrow
+                )
             )
         {
             return None;
