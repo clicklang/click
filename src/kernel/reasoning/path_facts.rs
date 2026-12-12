@@ -1779,7 +1779,8 @@ pub(in crate::kernel) fn add_required_proof_obligation_with_context(
     context: Option<&str>,
     introductions: Option<&std::sync::Arc<LoweringIntroductions>>,
 ) {
-    add_required_proof_obligation_with_context_and_site(
+    insert_required_obligation(
+        ObligationPolicy::VerificationCondition,
         obligations,
         assumptions,
         proposition,
@@ -1791,8 +1792,14 @@ pub(in crate::kernel) fn add_required_proof_obligation_with_context(
     );
 }
 
+enum ObligationPolicy {
+    VerificationCondition,
+    WithoutSearch,
+}
+
 #[allow(clippy::too_many_arguments)]
-fn add_required_proof_obligation_with_context_and_site(
+fn insert_required_obligation(
+    policy: ObligationPolicy,
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
     proposition: Proposition,
@@ -1802,20 +1809,27 @@ fn add_required_proof_obligation_with_context_and_site(
     statement_entry_required: bool,
     live_view_write: bool,
 ) {
-    // Suppression is the exact index, the frozen condition checker for a
-    // proposition that is already one bare condition, or the retained atomic
-    // memory/resource checkers. A required verification condition with
-    // logical structure is emitted for an ordinary Surface tactic to
-    // discharge.
-    if !statement_entry_required
-        && !assumptions.retains_required_obligations()
-        && required_obligation_is_exactly_discharged(assumptions, &proposition)
-    {
-        return;
+    if !statement_entry_required && !assumptions.retains_required_obligations() {
+        let discharged = match policy {
+            ObligationPolicy::VerificationCondition => {
+                required_obligation_is_exactly_discharged(assumptions, &proposition)
+            }
+            ObligationPolicy::WithoutSearch => {
+                selected_obligation_is_stated(assumptions, &proposition)
+            }
+        };
+        if discharged {
+            return;
+        }
     }
-    let mut obligation = ProofObligation::verification_condition(proposition)
-        .with_shared_introductions(introductions)
-        .with_statement_entry_required(statement_entry_required);
+    let mut obligation = match policy {
+        ObligationPolicy::WithoutSearch if !statement_entry_required => {
+            ProofObligation::new(proposition)
+        }
+        _ => ProofObligation::verification_condition(proposition),
+    }
+    .with_shared_introductions(introductions)
+    .with_statement_entry_required(statement_entry_required);
     obligation.live_view_write = live_view_write;
     if let Some(call_site) = call_site {
         obligation = obligation.with_call_requirement_site(call_site.clone());
@@ -1859,7 +1873,8 @@ pub(in crate::kernel) fn add_required_proof_obligation_without_search(
     context: Option<&str>,
     introductions: Option<&std::sync::Arc<LoweringIntroductions>>,
 ) {
-    add_required_proof_obligation_without_search_and_site(
+    insert_required_obligation(
+        ObligationPolicy::WithoutSearch,
         obligations,
         assumptions,
         proposition,
@@ -1896,68 +1911,14 @@ fn selected_obligation_is_stated(assumptions: &PureFactContext, proposition: &Pr
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn add_required_proof_obligation_without_search_and_site(
-    obligations: &mut Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-    proposition: Proposition,
-    context: Option<&str>,
-    introductions: Option<&std::sync::Arc<LoweringIntroductions>>,
-    call_site: Option<&std::sync::Arc<CallRequirementSource>>,
-    statement_entry_required: bool,
-    live_view_write: bool,
-) {
-    if !statement_entry_required
-        && !assumptions.retains_required_obligations()
-        && selected_obligation_is_stated(assumptions, &proposition)
-    {
-        return;
-    }
-    let mut obligation = if statement_entry_required {
-        ProofObligation::verification_condition(proposition)
-    } else {
-        ProofObligation::new(proposition)
-    }
-    .with_shared_introductions(introductions)
-    .with_statement_entry_required(statement_entry_required);
-    obligation.live_view_write = live_view_write;
-    if let Some(call_site) = call_site {
-        obligation = obligation.with_call_requirement_site(call_site.clone());
-    }
-    let obligation = match context {
-        Some(context) => obligation.with_context(context),
-        None => obligation,
-    };
-    if let Some(existing) = obligations.iter_mut().find(|existing| {
-        existing.proposition == obligation.proposition
-            && existing.statement_entry_required == statement_entry_required
-    }) {
-        match (
-            existing.call_requirement_site(),
-            obligation.call_requirement_site(),
-        ) {
-            (None, Some(_)) => {
-                *existing = obligation;
-                return;
-            }
-            (Some(_), None) | (None, None) => return,
-            (Some(existing), Some(incoming)) if existing.as_ref() == incoming.as_ref() => return,
-            (Some(_), Some(_)) => {
-                obligations.push(obligation);
-                return;
-            }
-        }
-    }
-    obligations.push(obligation);
-}
-
 pub(in crate::kernel) fn append_required_proof_obligations(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
     new_obligations: &[ProofObligation],
 ) {
     for obligation in new_obligations {
-        add_required_proof_obligation_with_context_and_site(
+        insert_required_obligation(
+            ObligationPolicy::VerificationCondition,
             obligations,
             assumptions,
             obligation.proposition().clone(),
@@ -1976,7 +1937,8 @@ pub(in crate::kernel) fn append_required_proof_obligations_without_search(
     new_obligations: &[ProofObligation],
 ) {
     for obligation in new_obligations {
-        add_required_proof_obligation_without_search_and_site(
+        insert_required_obligation(
+            ObligationPolicy::WithoutSearch,
             obligations,
             assumptions,
             obligation.proposition().clone(),
@@ -2010,7 +1972,8 @@ pub(in crate::kernel) fn append_required_proof_obligations_under_path_context(
             introductions.extend(recorded.iter().cloned());
             std::sync::Arc::new(introductions)
         });
-        add_required_proof_obligation_with_context_and_site(
+        insert_required_obligation(
+            ObligationPolicy::VerificationCondition,
             obligations,
             assumptions,
             proposition,
@@ -2907,7 +2870,8 @@ mod mandatory_integer_obligation_tests {
                 .with_context("old context")
                 .with_introductions(vec![LoweringIntroduction::PathFactGuard]),
         ];
-        add_required_proof_obligation_with_context_and_site(
+        insert_required_obligation(
+            ObligationPolicy::VerificationCondition,
             &mut tuple_obligations,
             &assumptions,
             tuple_proposition,
