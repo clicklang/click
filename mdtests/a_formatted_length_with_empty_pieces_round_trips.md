@@ -1,12 +1,10 @@
-# A formatted length's trailing zero pieces stay inside one canonical cast
+# A formatted length with empty pieces round-trips
 
-`snprintf`'s field plan states its result as the sum of its pieces' lengths converted to `int32`. Here the three `%s` pieces are empty strings, so the sum
-is `decimal_length(value) + 0 + 0 + 0`. The conversion of a 64-bit sum to its
-low 32-bit word moves the trailing literals out of the conversion as one
-offset, and a zero offset disappears. It moves the whole trailing chain,
-not only the last literal, so the term it builds is a fixed point: raising
-the call's result fact and lowering it back gives the same term
-(`docs/internals/raise-lower-principle.md`).
+`snprintf`'s field plan states its result as the sum of its pieces' lengths
+converted to `int32`. The three `%s` pieces here are empty strings, so the
+output size equals `decimal_length(value)`. The call's result fact raises and
+lowers to the same term
+([raise-lower principle](../docs/internals/raise-lower-principle.md)).
 
 ```c filename=empty_pieces.c
 int snprintf(char *buf, unsigned long size, const char *fmt, ...);

@@ -10590,6 +10590,9 @@ fn memory_independent_click_functions(
     for definition in definitions {
         // A library primitive operation has no body and reads no memory.
         let Some(body) = definition.body() else {
+            if mode == MemoryScan::Reads {
+                candidates.insert(definition.name().to_string());
+            }
             continue;
         };
         if mode == MemoryScan::Conservative && lambdas::has_function_parameters(definition) {
@@ -10819,6 +10822,9 @@ fn click_proposition_reads_memory(
             pointer: expression,
             ..
         } => contract_expression_reads_memory(expression, callees),
+        SyntaxProposition::PredicateCall { name, arguments } if name == "ieee_eq" => arguments
+            .iter()
+            .any(|argument| contract_expression_reads_memory(argument, callees)),
         // Resource separation, containment, loadability, states, and
         // predicates all observe the C state.
         SyntaxProposition::Separate { .. }
@@ -12793,6 +12799,14 @@ fn parameter_is_click_array_ref(parameter: &FunctionParameter) -> bool {
         .click_type()
         .interface_type()
         .is_some_and(|interface_type| click_array_element_type(interface_type).is_some())
+}
+
+fn parameter_carries_click_memory_state(parameter: &FunctionParameter) -> bool {
+    parameter_is_click_array_ref(parameter)
+        || matches!(
+            parameter.click_type().interface_type(),
+            Some(InterfaceType::Slice(_))
+        )
 }
 
 fn click_array_element_type(interface_type: InterfaceType) -> Option<ProgramType> {

@@ -1,5 +1,5 @@
 //! A memory-reading pure function is indexed by the states of its direct
-//! array parameters. Every read in its body must use one of those states.
+//! array or slice parameters. Every read in its body must use one of those states.
 //! An address unpacked from an algebraic value has no state of its own.
 
 use super::*;
@@ -18,7 +18,7 @@ pub(super) fn validate_read_sources(
         .map(|parameter| {
             (
                 parameter.name().to_string(),
-                parameter_is_click_array_ref(parameter),
+                parameter_carries_click_memory_state(parameter),
             )
         })
         .collect();
@@ -58,6 +58,13 @@ fn pointer_has_state(expression: &SyntaxTerm, bindings: &BinderMap<bool>) -> boo
             else_branch,
             ..
         } => pointer_has_state(then_branch, bindings) && pointer_has_state(else_branch, bindings),
+        SyntaxTerm::Call { name, arguments }
+            if (generic_instance_source_name(name) == crate::surface::RUST_SLICE_AS_PTR
+                || generic_instance_source_name(name) == crate::surface::RUST_STR_AS_PTR)
+                && arguments.len() == 1 =>
+        {
+            pointer_has_state(&arguments[0], bindings)
+        }
         SyntaxTerm::ProgramExpression(ProgramExpression::Cast { expression, .. })
         | SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
             pointer: expression,
@@ -66,9 +73,15 @@ fn pointer_has_state(expression: &SyntaxTerm, bindings: &BinderMap<bool>) -> boo
         | SyntaxTerm::ProgramExpression(ProgramExpression::Subobject {
             pointer: expression,
             ..
-        }) => program_pointer_has_state(expression, bindings),
+        })
+        | SyntaxTerm::ProgramExpression(ProgramExpression::SliceData(expression)) => {
+            program_pointer_has_state(expression, bindings)
+        }
         SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(place)) => {
             program_pointer_has_state(place, bindings)
+        }
+        SyntaxTerm::ProgramExpression(ProgramExpression::Index(base, _)) => {
+            program_pointer_has_state(base, bindings)
         }
         _ => false,
     }
@@ -85,7 +98,10 @@ fn program_pointer_has_state(expression: &ProgramExpression, bindings: &BinderMa
         | ProgramExpression::Subobject {
             pointer: expression,
             ..
-        } => program_pointer_has_state(expression, bindings),
+        }
+        | ProgramExpression::SliceData(expression) => {
+            program_pointer_has_state(expression, bindings)
+        }
         ProgramExpression::AddressOf(place) => match place.as_ref() {
             ProgramExpression::Index(base, _) => program_pointer_has_state(base, bindings),
             _ => false,
@@ -95,12 +111,68 @@ fn program_pointer_has_state(expression: &ProgramExpression, bindings: &BinderMa
     }
 }
 
+fn check_program_expression(
+    expression: &ProgramExpression,
+    bindings: &BinderMap<bool>,
+) -> Result<(), ()> {
+    match expression {
+        ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
+            if !program_pointer_has_state(pointer, bindings) {
+                return Err(());
+            }
+            check_program_expression(pointer, bindings)
+        }
+        ProgramExpression::Index(base, index) => {
+            check_program_expression(base, bindings)?;
+            check_program_expression(index, bindings)
+        }
+        ProgramExpression::Cast {
+            expression: operand,
+            ..
+        }
+        | ProgramExpression::PointerOffsetBytes {
+            pointer: operand, ..
+        }
+        | ProgramExpression::Subobject {
+            pointer: operand, ..
+        }
+        | ProgramExpression::AddressOf(operand)
+        | ProgramExpression::SliceData(operand)
+        | ProgramExpression::SliceLength(operand) => check_program_expression(operand, bindings),
+        _ if program_expression_reads_no_memory(expression) => Ok(()),
+        _ => Err(()),
+    }
+}
+
 fn restore(bindings: &mut BinderMap<bool>, name: &SurfaceBinder, previous: Option<bool>) {
     if let Some(value) = previous {
         bindings.insert(name, value);
     } else {
         bindings.remove(name);
     }
+}
+
+fn check_resource_count(
+    resource: &ResourceClause,
+    bindings: &mut BinderMap<bool>,
+    functions: &BTreeMap<&str, &ClickFunctionDefinition>,
+    independent: &BTreeSet<String>,
+) -> Result<(), ()> {
+    let ResourceClause::Declared {
+        arguments,
+        resource_type_arguments,
+        ..
+    } = resource
+    else {
+        return Err(());
+    };
+    for argument in arguments {
+        check_expression(argument, bindings, functions, independent)?;
+    }
+    for argument in resource_type_arguments {
+        check_resource_count(argument, bindings, functions, independent)?;
+    }
+    Ok(())
 }
 
 fn check_expression(
@@ -164,7 +236,7 @@ fn check_expression(
             if !independent.contains(generic_instance_source_name(name)) {
                 if let Some(callee) = functions.get(generic_instance_source_name(name)) {
                     for (parameter, argument) in callee.parameters().iter().zip(arguments) {
-                        if parameter_is_click_array_ref(parameter)
+                        if parameter_carries_click_memory_state(parameter)
                             && !pointer_has_state(argument, bindings)
                         {
                             return Err(());
@@ -293,14 +365,14 @@ fn check_expression(
             check(right, bindings)?;
         }
         SyntaxTerm::ProgramExpression(value) => {
-            if !program_expression_reads_no_memory(value) {
-                return Err(());
-            }
+            check_program_expression(value, bindings)?;
+        }
+        SyntaxTerm::ResourceCount(resource) => {
+            check_resource_count(resource, bindings, functions, independent)?;
         }
         SyntaxTerm::QualifiedC { .. }
         | SyntaxTerm::ResourceField(_)
         | SyntaxTerm::Resource(_)
-        | SyntaxTerm::ResourceCount(_)
         | SyntaxTerm::ResourceWildcard
         | SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
@@ -334,6 +406,11 @@ fn check_proposition(
             pointer: expression,
             ..
         } => check(expression, bindings)?,
+        SyntaxProposition::PredicateCall { name, arguments } if name == "ieee_eq" => {
+            for argument in arguments {
+                check(argument, bindings)?;
+            }
+        }
         SyntaxProposition::PredicateCall { .. } => return Err(()),
         SyntaxProposition::And(left, right)
         | SyntaxProposition::Or(left, right)

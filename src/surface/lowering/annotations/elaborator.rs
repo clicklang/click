@@ -712,11 +712,15 @@ impl Elaborator<'_> {
                             _ => None,
                         }
                     }
-                    _ => self
-                        .contract_expression_click_type(expression, typing)?
-                        .interface_type()?
-                        .pointee_type()
-                        .map(InterfaceType::to_kernel_type),
+                    _ => {
+                        let definition = self.definitions.functions.get(name)?;
+                        self.instantiate_click_function_for_call(definition, arguments, typing)
+                            .ok()?
+                            .return_type()
+                            .interface_type()?
+                            .pointee_type()
+                            .map(InterfaceType::to_kernel_type)
+                    }
                 }
             }
             _ => None,

@@ -247,7 +247,7 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
         if !definition
             .parameters()
             .iter()
-            .any(parameter_is_click_array_ref)
+            .any(parameter_carries_click_memory_state)
             && !independent.contains(definition.name())
         {
             return Err(ClickError::new(format!(

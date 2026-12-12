@@ -7489,7 +7489,7 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
     assert!(!root.has_cached_native_argument());
     let text = diagnostics::describe_contract_expression(&surface);
     assert_eq!(text, "exact(load<Bool>(p))");
-    let parsed = parser::parse(&format!("function probe(p: uint8*) -> Bool {{ {text} }}"))
+    let parsed = parser::parse(&format!("function probe(p: uint8[]) -> Bool {{ {text} }}"))
         .expect("typed Boolean load parses");
     let expression = parsed.click_function_definitions()[0].body().unwrap();
     let spec = crate::surface::lowering::elaborate_fixed_state_expression(

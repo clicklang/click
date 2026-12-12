@@ -3971,10 +3971,8 @@ fn assert_every_record_round_trips(lines: &[String]) {
 /// allocation. Their base used to be spelled through `(void *)`, which keeps
 /// the parameter's own carrier, so the raised subject lowered to a range
 /// over a different carrier.
-/// The low-word conversion of `snprintf`'s length sum moves every trailing
-/// zero piece out of the cast, so the call's result fact raises and lowers
-/// back to itself. Peeling only the last literal left
-/// `(d + 0u64 + 0u64) as uint32`, which lowered to `(d + 0u64) as uint32`.
+/// The Click `snprintf` interface computes the full output size from its
+/// fields. Its result fact must raise and lower back to the same sum.
 #[test]
 fn a_formatted_length_with_empty_pieces_round_trips() {
     let (source, programs) = super::expansion_tests::mdtest_sources(
@@ -3989,7 +3987,7 @@ fn a_formatted_length_with_empty_pieces_round_trips() {
     });
     let results = lines
         .iter()
-        .filter(|line| line.contains("decimal_length") && line.contains(".result =="))
+        .filter(|line| line.contains("output_size") && line.contains(".result =="))
         .collect::<Vec<_>>();
     assert!(
         !results.is_empty(),

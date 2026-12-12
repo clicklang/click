@@ -23,8 +23,8 @@ function write_requests(history: List<WriteAttempt>) -> List<List<uint8>>
 
 // Decimal rendering as C's `printf` family writes an integer: the fewest
 // digits that write it, most significant first, so zero is "0". A digit is
-// its ASCII character, `'0'` through `'9'`. The C front end states each
-// `snprintf` call's output with these functions
+// its ASCII character, `'0'` through `'9'`. The `snprintf` Click interface
+// states each call's output with these functions
 // (docs/reference/language/c.md#formatted-output).
 
 // 10 to the power `e`, for the exponents of a 64-bit value's digits.
