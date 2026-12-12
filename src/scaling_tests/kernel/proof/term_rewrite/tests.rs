@@ -1691,6 +1691,37 @@ fn algebraic_equalities_visit_shared_constructor_fields_once_for_variable_querie
 }
 
 #[test]
+fn root_formed_algebraic_call_arguments_visit_shared_fields_once_without_export() {
+    for depth in [8, 32, 96] {
+        let _session = VerificationSession::enter();
+        let ty = algebraic_match_tests::tree_type();
+        let variable = Variable(982826);
+        let mut tree = KernelTerm::variable(KernelType::Algebraic(ty.clone()), variable);
+        for _ in 0..depth {
+            tree = KernelConstructor {
+                algebraic_type: ty.clone(),
+                variant: "Pair".into(),
+                fields: vec![tree.clone(), tree],
+            }
+            .into_term();
+        }
+        let argument = PureFunctionArgument::Algebraic(crate::kernel::AlgebraicArgument::from_root(
+            tree,
+        ));
+        let exports = KernelTermExport::algebraic_export_count();
+        let conversions = crate::omt_census::conversion_count();
+        let mut vars = CarrierVariables::for_rewrite(true);
+        collect_argument_carriers(&argument, &mut vars, &mut BTreeSet::new());
+        assert!(!vars.exhausted());
+        assert_eq!(vars.algebraic, BTreeSet::from([variable]));
+        // The argument, then each shared node once.
+        assert_eq!(vars.nodes, depth + 2);
+        assert_eq!(KernelTermExport::algebraic_export_count(), exports);
+        assert_eq!(crate::omt_census::conversion_count(), conversions);
+    }
+}
+
+#[test]
 fn boolean_calls_collect_shared_arithmetic_without_building_a_native_call() {
     for depth in [8, 32, 96] {
         let _session = VerificationSession::enter();
