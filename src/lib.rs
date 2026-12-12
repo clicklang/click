@@ -6,11 +6,8 @@
 #![allow(clippy::result_large_err)]
 // Alpha keys and interned registered loads refer to each other through `Arc`,
 // and proving the resulting cycle `Sync` takes the trait solver past the
-// default depth. At 320 the proof sat close enough to the limit that whether
-// it overflowed depended on evaluation order, so an incremental build over a
-// cache from a neighbouring commit hit rustc's "unstable fingerprints for
-// evaluate_obligation" ICE while a clean build passed; 512 leaves headroom.
-#![recursion_limit = "512"]
+// default depth.
+#![recursion_limit = "320"]
 #![allow(clippy::too_many_arguments)]
 // Interned kernel terms carry `Arc`-shared memo cells, so every set and map
 // keyed by a term looks mutable to Clippy. The cells are content-derived
