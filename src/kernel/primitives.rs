@@ -2496,12 +2496,18 @@ impl SubobjectBounds {
             name: format!("{SUBOBJECT_COVERS_PREDICATE_PREFIX}{width}"),
             arguments: vec![
                 pointer(self.start().clone()),
-                pointer(
-                    range
-                        .base()
-                        .offset_by_elements(range.start().clone(), width),
-                ),
-                pointer(range.base().offset_by_elements(range.end().clone(), width)),
+                pointer(range_element_address(
+                    range.base(),
+                    range.start_operand(),
+                    width,
+                    RangeIndexKind::Int32,
+                )),
+                pointer(range_element_address(
+                    range.base(),
+                    range.end_operand(),
+                    width,
+                    RangeIndexKind::Int32,
+                )),
             ],
         }
     }
@@ -11493,8 +11499,7 @@ impl MemoryArena {
         } else if let MemoryDerivation::CallHavoc { mutable_ranges, .. } = step {
             for range in mutable_ranges {
                 crate::instrumentation::record_deterministic_work(1);
-                let (start, end) = range.bound_terms();
-                if start == end {
+                if range.has_identical_bound_terms() {
                     continue;
                 }
                 let Some((span, alignment)) = static_call_range(range) else {
