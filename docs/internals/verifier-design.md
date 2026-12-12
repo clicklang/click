@@ -391,8 +391,13 @@ owned under another form, state the alias and separation explicitly and
 use `preserve` and `rewrite` to carry the required read across the write, as in
 `mdtests/do_while_restored_field_frame_remains_separate.md`. Build-boundary
 checks reject the removed evidence and alias enumeration routes. Automatic
-store preservation selects at most one owned member per written base from the
-persistent base index; a crowded bucket declines without visiting its members.
+store preservation selects at most one member per written base from the
+persistent base index. A crowded bucket declines without visiting its members.
+The write requires an owner. A read can also use a checked borrow in the
+same composition when its occurrence binds that exact view. This keeps the
+pointer in `mdtests/fold_through_a_borrowed_pointer_after_a_store.md`
+available after a store through it. An owner's ordinary view supplies no
+such separation.
 The parameter partition uses the same singleton rule for cached reads. Without
 current store owners, historical selection reads the root and at most one
 composition per written base; it does not enumerate crowded historical buckets.

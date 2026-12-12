@@ -2360,16 +2360,9 @@ impl PureFactContext {
             })
     }
 
-    /// Whether ownership alone keeps an access of `bytes` at `pointer` off a
-    /// store's written bytes: some composition owns the write through one
-    /// member and every byte of this access through a different one.
-    ///
-    /// This is the partition law of a valid composition, the one
-    /// [`crate::kernel::memory_history::owned_composition_store_separated_evidence`]
-    /// and [`Self::composition_separated_members`] already apply; only the
-    /// route to the two members differs. Both memberships
-    /// are full, assumption-checked containments of the whole access, not
-    /// of its first element, and the same guards apply: the two addresses
+    /// A store writes through an owned member. A different member of the
+    /// same composition can protect the read through ownership or a checked
+    /// borrow. Both members must cover the complete accesses. The addresses
     /// must not be proven equal, and ranges whose distinct base spellings
     /// were later proven equal must not overlap. Lookup is by base, so the
     /// question checks only singleton member buckets under the written bases.
@@ -2430,7 +2423,7 @@ impl PureFactContext {
             .find(|(resources, write_entry, write_range)| {
                 spellings.iter().any(|(base, access)| {
                     resources
-                        .unique_owned_memory_member_with_base(base)
+                        .unique_store_read_member_with_base(base)
                         .is_some_and(|(entry, range)| {
                             entry != *write_entry
                                 && self.access_held_by_range(access, bytes, range)

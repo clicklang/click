@@ -5514,15 +5514,39 @@ impl ResourceContext {
         &self,
         base: &Address,
     ) -> Option<(u64, &MemoryRange)> {
+        let (entry, fact) = self.unique_memory_entry_with_base(base)?;
+        Some((entry, fact.memory_own_range()?))
+    }
+
+    /// A store may preserve a read through a separate owner or a checked
+    /// borrow. An owner's own observation is also a view, but carries no
+    /// borrow binding and gives no separation from the owner.
+    pub(in crate::kernel) fn unique_store_read_member_with_base(
+        &self,
+        base: &Address,
+    ) -> Option<(u64, &MemoryRange)> {
+        let (entry, fact) = self.unique_memory_entry_with_base(base)?;
+        if let Some(range) = fact.memory_own_range() {
+            return Some((entry, range));
+        }
+        Some((entry, self.borrowed_memory_member(entry)?))
+    }
+
+    fn borrowed_memory_member(&self, entry: u64) -> Option<&MemoryRange> {
+        let fact = self.fact(entry);
+        let range = fact.memory_view_range()?;
+        let binding = self.borrow_dependency(self.occurrence(entry))?;
+        (binding.viewed == *fact).then_some(range)
+    }
+
+    fn unique_memory_entry_with_base(&self, base: &Address) -> Option<(u64, &ResourceFact)> {
         crate::instrumentation::record_deterministic_work(1);
         let entries = self.storage.index.memory_by_base.get(base)?;
         if entries.len() != 1 {
             return None;
         }
         let entry = *entries.iter().next()?;
-        self.fact(entry)
-            .memory_own_range()
-            .map(|range| (entry, range))
+        Some((entry, self.fact(entry)))
     }
 
     pub(in crate::kernel) fn unique_owned_memory_fact_with_base(
@@ -5733,17 +5757,10 @@ impl ResourceContext {
             if let Some(entries) = self.storage.index.memory_by_base.get(&base) {
                 for entry in entries.iter() {
                     crate::instrumentation::record_deterministic_work(1);
-                    let fact = self.fact(*entry);
                     let range = if borrowed {
-                        let Some(binding) = self.borrow_dependency(self.occurrence(*entry)) else {
-                            continue;
-                        };
-                        if binding.viewed != *fact {
-                            continue;
-                        }
-                        fact.memory_view_range()
+                        self.borrowed_memory_member(*entry)
                     } else {
-                        fact.memory_own_range()
+                        self.fact(*entry).memory_own_range()
                     };
                     if let Some(range) = range.filter(|range| accepts(range)) {
                         return Some(range);
