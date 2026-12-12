@@ -91,15 +91,17 @@ intended obligation.
 
 ### Augmented
 
-Connect the concrete subtree-size proofs to the general entry points.
-Cover arbitrary transferred subtrees in double rotations, flip chains
-ending in rotations, and non-leaf erasure with writable propagate, copy
-and rotate callbacks. Check both the callback footprint and the resulting
-metadata. The pinned
-[rotation](../integrations/linux-rbtree/rbtree_insert.click) and
+The [writable callback checks](../integrations/linux-rbtree/README.md#writable-subtree-size-callbacks)
+cover eight rotation cases, insertion stops, chains of color flips ending
+without rotation, and an immediate-successor erasure on the pinned bodies. They check actual size-field writes through modular callback contracts.
+The general [rotation](../integrations/linux-rbtree/rbtree_insert.click) and
 [erase callback](../integrations/linux-rbtree/rbtree_erase_callbacks.click)
-contracts used by both public header wrappers grant no metadata writes. A proof using those contracts can
-establish the structural result only.
+contracts still establish structural results with non-writing callbacks.
+
+Extend the writable proofs to arbitrary transferred subtrees in double
+rotations, flip chains ending in rotations, the remaining splice cases and
+color repair after erasure. Return the structural and metadata guarantees
+together from each general public contract.
 
 The pinned bodies impose the following obligations on a subtree-size instance.
 

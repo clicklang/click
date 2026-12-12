@@ -1,0 +1,306 @@
+// A black root with two red leaves. The right leaf is the immediate
+// successor. The copy writes 3 before propagation repairs the cache to 2.
+verifying "inputs/lib/rbtree.c" as linux;
+verifying "rbtree/rbtree-augmented/rbtree_size_propagate.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_compute.c";
+verifying "rbtree/rbtree-augmented/rbtree_size_copy.c";
+import "rbtree_size_propagate_tree.click";
+import "rbtree_size_valid_value.click";
+
+void linux::rb_set_parent(struct rb_node* rb, struct rb_node* p) {
+    owns rb->__rb_parent_color;
+    requires (rb->__rb_parent_color & 1) == 0;
+    requires aligned(p, 8);
+    ensures rb->__rb_parent_color == address(p);
+    ensures ((rb->__rb_parent_color & ~3) as (struct rb_node *)) == p;
+} by {
+    have aligned(p, 4) by deduce(aligned(p, 8));
+    step_until(function.exit);
+    have rb->__rb_parent_color == ((old(rb->__rb_parent_color) & 1) | address(p));
+    have rb->__rb_parent_color == address(p) by {
+        rewrite(rb->__rb_parent_color, (old(rb->__rb_parent_color) & 1) | address(p));
+        rewrite(old(rb->__rb_parent_color) & 1, 0); close();
+    }
+    close();
+}
+
+void linux::__rb_change_child(struct rb_node* old, struct rb_node* new, struct rb_node* parent, struct rb_root* root) {
+    owns root->rb_node;
+    requires parent == 0;
+    requires root->rb_node == old;
+    ensures root->rb_node == new;
+} by { step_until(function.exit); close(); }
+
+resource size_erase_callbacks(augment: const struct rb_augment_callbacks*) {
+    views *augment;
+    fact CopySize(augment->copy);
+    fact PropagateTree(augment->propagate);
+}
+
+spec enum SizePair { Children(struct rb_node*, struct rb_node*), }
+
+resource size_erase_at(node: struct rb_node*, root: struct rb_root*) {
+    field model: SizePair;
+    field input: SizedTree;
+    match model {
+        SizePair::Children(l, s) => {
+            owns root->rb_node;
+            owns tree: sized_at(node);
+            fact root->rb_node == node;
+            fact node != 0;
+            fact root != 0;
+            fact l != 0;
+            fact s != 0;
+            fact l != s;
+            fact tree.model == input;
+            fact input == SizedTree::Node(node, 0, Color::Black, 3,
+                SizedTree::Node(l, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty),
+                SizedTree::Node(s, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty));
+        },
+    }
+}
+
+resource red_child(p: struct rb_node*, parent: struct rb_node*) {
+    owns p->__rb_parent_color;
+    fact p->__rb_parent_color == address(parent);
+    fact ((p->__rb_parent_color & ~3) as (struct rb_node *)) == parent;
+}
+
+resource empty_right(p: struct rb_node*) {
+    owns p->rb_right;
+    fact p->rb_right == 0;
+}
+
+resource saved_tag(p: struct rb_node*) {
+    field word: uint64;
+    owns p->__rb_parent_color;
+    fact p->__rb_parent_color == word;
+}
+
+resource saved_children(p: struct rb_node*) {
+    field lhs: int32*;
+    field rhs: int32*;
+    owns p->rb_left;
+    owns p->rb_right;
+    fact p->rb_left == lhs;
+    fact p->rb_right == rhs;
+}
+
+resource saved_root(root: struct rb_root*, p: struct rb_node*) {
+    owns root->rb_node;
+    fact root->rb_node == p;
+}
+
+function size_pair_shape(pair: SizePair) -> RbTree {
+    match pair {
+        SizePair::Children(l, s) => RbTree::Node(s, 0, Color::Black,
+            RbTree::Node(l, s, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Empty),
+    }
+}
+
+function size_pair_root(pair: SizePair) -> struct rb_node* {
+    match pair { SizePair::Children(l, s) => s, }
+}
+
+theorem pair_count(l: struct rb_node*, s: struct rb_node*) {
+    ensures rb_subtree_size(size_pair_shape(SizePair::Children(l, s))) == 2 by {
+        reveal(size_pair_shape(SizePair::Children(l, s)));
+        rewrite(size_pair_shape(SizePair::Children(l, s)), RbTree::Node(s, 0, Color::Black,
+            RbTree::Node(l, s, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Empty));
+        reveal(rb_subtree_size(RbTree::Empty));
+        reveal(rb_subtree_size(RbTree::Node(l, s, Color::Red, RbTree::Empty, RbTree::Empty)));
+        have rb_subtree_size(RbTree::Node(l, s, Color::Red, RbTree::Empty, RbTree::Empty)) == 1 by {
+            rewrite(rb_subtree_size(RbTree::Node(l, s, Color::Red, RbTree::Empty, RbTree::Empty)),
+                rb_subtree_size(RbTree::Empty) + rb_subtree_size(RbTree::Empty) + 1);
+            rewrite(rb_subtree_size(RbTree::Empty), 0); close();
+        }
+        reveal(rb_subtree_size(RbTree::Node(s, 0, Color::Black,
+            RbTree::Node(l, s, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Empty)));
+        rewrite(rb_subtree_size(RbTree::Node(s, 0, Color::Black, RbTree::Node(l, s, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Empty)),
+            rb_subtree_size(RbTree::Node(l, s, Color::Red, RbTree::Empty, RbTree::Empty)) + rb_subtree_size(RbTree::Empty) + 1);
+        rewrite(rb_subtree_size(RbTree::Node(l, s, Color::Red, RbTree::Empty, RbTree::Empty)), 1);
+        rewrite(rb_subtree_size(RbTree::Empty), 0);
+        close();
+    }
+}
+
+struct rb_node* linux::__rb_erase_augmented(struct rb_node* node, struct rb_root* root,
+                                             const struct rb_augment_callbacks* augment) {
+    consumes before: size_erase_at(node, root);
+    views size_erase_callbacks(augment);
+    produces node->__rb_parent_color;
+    produces node->rb_left;
+    produces node->rb_right;
+    produces victim: size_metadata(node);
+    produces root->rb_node;
+    produces whole: sized_result_at(0);
+    ensures result == 0;
+    ensures victim.value == 3;
+    ensures root->rb_node == size_pair_root(old(before.model));
+    ensures sized_result_root(whole.model) == root->rb_node;
+    ensures sized_shape(sized_result_tree(whole.model)) == size_pair_shape(old(before.model));
+    ensures sized_counts_valid(sized_result_tree(whole.model)) == 1;
+    ensures to_integer(sized_value(sized_result_tree(whole.model))) == 2;
+} by {
+    match before.model {
+        SizePair::Children(l, s) => {
+            let { tree: tree } = unfold(before);
+            let { metadata: victim, left: left, right: right } = unfold(tree);
+            let { metadata: next_size, left: sl, right: sr } = unfold(right);
+            unfold(sl); unfold(sr);
+            let { metadata: left_size, left: ll, right: lr } = unfold(left);
+            unfold(ll); unfold(lr);
+            reveal(color_bit(Color::Red)); reveal(color_bit(Color::Black));
+            have node->rb_left == l;
+            have node->rb_left != 0;
+            have node->rb_right != 0;
+            have node->rb_right == s;
+            have node->__rb_parent_color == 1;
+            have (l->__rb_parent_color & 1) == 0;
+            have (s->__rb_parent_color & 1) == 0;
+            let ltag = fold(saved_tag(l), { word: l->__rb_parent_color });
+            let lkids = fold(saved_children(l), { lhs: l->rb_left, rhs: l->rb_right });
+            let stag = fold(saved_tag(s), { word: s->__rb_parent_color });
+            let ntag = fold(saved_tag(node), { word: node->__rb_parent_color });
+            fold(saved_root(root, node));
+            have s->rb_left == 0;
+            have s->rb_right == 0;
+            // Linux reads child2 and calls copy before installing the left link.
+            step_until(statement(4).statement(5).statement(7).statement(2).entry);
+            fold(empty_right(s));
+            with(size_erase_callbacks(augment)) {
+                have separate(victim, memory(*augment)) by close();
+                have separate(next_size, memory(*augment)) by close();
+                step(CopySize, { source: victim, target: next_size });
+            }
+            have next_size.value == 3;
+            have victim.value == 3;
+            have successor == s;
+            have child2 == 0;
+            have node->rb_left == l;
+            // Load the retained child and run the full kernel WRITE_ONCE.
+            step_until(assignment(tmp, 5).entry);
+            with(size_erase_callbacks(augment)) {
+                have separate(memory(successor->rb_left), memory(*augment)) by close();
+            }
+            step(); step(); step(); step(); step(); step(); step(); step(); step(); step(); step();
+            have s->rb_left == l;
+            unfold(empty_right(s));
+            have s->rb_right == 0;
+            let skids = fold(saved_children(s), { lhs: s->rb_left, rhs: s->rb_right });
+            unfold(ltag);
+            have (l->__rb_parent_color & 1) == 0;
+            step(linux::rb_set_parent);
+            have l->__rb_parent_color == address(s);
+            fold(red_child(l, s));
+            unfold(ntag);
+            have node->__rb_parent_color == 1;
+            step(); step();
+            unfold(saved_root(root, node));
+            step(linux::__rb_change_child);
+            have root->rb_node == s;
+            fold(saved_root(root, s));
+            unfold(stag);
+            have (s->__rb_parent_color & 1) == 0;
+            step_until(statement(5).entry);
+            have rebalance == 0;
+            have tmp == s;
+            have s->__rb_parent_color == 1;
+            unfold(lkids); unfold(red_child(l, s)); unfold(skids);
+            reveal(sized_parent_is(SizedTree::Empty, l));
+            reveal(sized_value(SizedTree::Empty));
+            have l->__rb_parent_color == address(s);
+            have aligned(s, 4) by deduce(aligned(s, 8));
+            have (address(s) & 7u64) == 0u64 by close();
+            apply(click::integer::uint64_mask_subset(address(s), 7u64, 1u64));
+            apply(click::integer::uint64_mask_subset(address(s), 7u64, 3u64));
+            have (l->__rb_parent_color & 1) == 0;
+            let ll = fold(sized_at(l->rb_left), { model: SizedTree::Empty });
+            let lr = fold(sized_at(l->rb_right), { model: SizedTree::Empty });
+            let left = fold(sized_at(l), {
+                model: SizedTree::Node(l, s, Color::Red, 1, SizedTree::Empty, SizedTree::Empty),
+                left: ll, right: lr, metadata: left_size
+            });
+            reveal(sized_parent_is(SizedTree::Empty, s));
+            reveal(sized_parent_is(SizedTree::Node(l, s, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), s));
+            let right = fold(sized_at(s->rb_right), { model: SizedTree::Empty });
+            // Only the new root has a stale count. Propagate to the null stop.
+            let focus = fold(sized_recompute_at(s), {
+                model: SizedTree::Node(s, 0, Color::Black, 3, SizedTree::Node(l, s, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), left: left, right: right, metadata: next_size
+            });
+            let frames = fold(sized_context_at(s, s, 0, 3), { model: SizedContext::Top });
+            let path = fold(sized_path_at(s, 0, 3), {
+                model: SizedPath::Path(s, SizedContext::Top), frames: frames
+            });
+            reveal(sized_value(SizedTree::Node(s, 0, Color::Black, 3, SizedTree::Node(l, s, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty)));
+            reveal(sized_path_context(SizedPath::Path(s, SizedContext::Top)));
+            reveal(sized_path_root(SizedPath::Path(s, SizedContext::Top)));
+            reveal(sized_context_parent(SizedContext::Top, 0));
+            reveal(sized_parent_is(SizedTree::Node(s, 0, Color::Black, 3, SizedTree::Node(l, s, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), 0));
+            have address(s) != 0u64;
+            let walk = fold(sized_walk_at(s, 0), {
+                model: SizedWalk::Active(3, SizedTree::Node(s, 0, Color::Black, 3, SizedTree::Node(l, s, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), SizedPath::Path(s, SizedContext::Top)), focus: focus, path: path
+            });
+            reveal(sized_walk_tree(SizedWalk::Active(3, SizedTree::Node(s, 0, Color::Black, 3, SizedTree::Node(l, s, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), SizedPath::Path(s, SizedContext::Top))));
+            reveal(sized_walk_pending(SizedWalk::Active(3, SizedTree::Node(s, 0, Color::Black, 3, SizedTree::Node(l, s, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), SizedPath::Path(s, SizedContext::Top))));
+            reveal(sized_walk_root(SizedWalk::Active(3, SizedTree::Node(s, 0, Color::Black, 3, SizedTree::Node(l, s, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), SizedPath::Path(s, SizedContext::Top))));
+            reveal(sized_plug(SizedContext::Top, SizedTree::Node(s, 0, Color::Black, 3, SizedTree::Node(l, s, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty)));
+            reveal(sized_shape(SizedTree::Node(s, 0, Color::Black, 3, SizedTree::Node(l, s, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty)));
+            reveal(sized_shape(SizedTree::Node(l, s, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)));
+            reveal(sized_shape(SizedTree::Empty));
+            apply(pair_count(l, s));
+            reveal(size_pair_shape(SizePair::Children(l, s)));
+            reveal(size_pair_root(SizePair::Children(l, s)));
+            have sized_shape(sized_walk_tree(walk.model)) == size_pair_shape(old(before.model));
+            have sized_walk_root(walk.model) == s;
+            have rb_subtree_size(sized_shape(sized_walk_tree(walk.model))) == 2 by {
+                rewrite(sized_shape(sized_walk_tree(walk.model)), size_pair_shape(old(before.model)));
+                rewrite(old(before.model), SizePair::Children(l, s)); close();
+            }
+            have rb_subtree_size(sized_shape(sized_walk_tree(walk.model))) <= 2147483647 by {
+                rewrite(rb_subtree_size(sized_shape(sized_walk_tree(walk.model))), 2); close();
+            }
+            with(size_erase_callbacks(augment)) {
+                have separate(walk, memory(*augment)) by close();
+                let { whole: whole } = step(PropagateTree, { walk: walk });
+            }
+            apply(sized_valid_value_matches_size(sized_result_tree(whole.model)));
+            have to_integer(sized_value(sized_result_tree(whole.model))) == 2 by {
+                rewrite(to_integer(sized_value(sized_result_tree(whole.model))),
+                    rb_subtree_size(sized_shape(sized_result_tree(whole.model))));
+                rewrite(sized_shape(sized_result_tree(whole.model)), size_pair_shape(old(before.model)));
+                rewrite(old(before.model), SizePair::Children(l, s)); close();
+            }
+            unfold(saved_root(root, s));
+            step_until(function.exit);
+            close();
+
+        },
+    }
+}
+
+void linux::rb_erase_augmented(struct rb_node* node, struct rb_root* root,
+                                             const struct rb_augment_callbacks* augment) {
+    consumes before: size_erase_at(node, root);
+    views size_erase_callbacks(augment);
+    produces node->__rb_parent_color;
+    produces node->rb_left;
+    produces node->rb_right;
+    produces victim: size_metadata(node);
+    produces root->rb_node;
+    produces whole: sized_result_at(0);
+    ensures victim.value == 3;
+    ensures root->rb_node == size_pair_root(old(before.model));
+    ensures sized_result_root(whole.model) == root->rb_node;
+    ensures sized_shape(sized_result_tree(whole.model)) == size_pair_shape(old(before.model));
+    ensures sized_counts_valid(sized_result_tree(whole.model)) == 1;
+    ensures to_integer(sized_value(sized_result_tree(whole.model))) == 2;
+} by {
+    step();
+    with(size_erase_callbacks(augment)) {
+        have separate(before, memory(*augment)) by close();
+    }
+    let { victim: victim, whole: whole } = step(linux::__rb_erase_augmented, { before: before });
+    step_until(function.exit);
+    close();
+}

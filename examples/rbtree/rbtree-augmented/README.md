@@ -1,5 +1,10 @@
 # Linux augmented rbtree entry points
 
+The [pinned augmentation checks](../../../integrations/linux-rbtree/README.md#writable-subtree-size-callbacks)
+reuse the callback proofs and selected rotation cases here against the
+recorded kernel translation unit. They also check copy and propagation
+together on an immediate-successor erase.
+
 These sidecars connect the public augmented entry points to the separately
 verified insertion, splice, and color-repair contracts. The wrapper definitions
 are extracted verbatim from Linux v6.8.12 in
@@ -29,8 +34,8 @@ plus the sizes of its new children. This justifies copying the old root's
 summary and recomputing the demoted node. The concrete recomputation proof below establishes the bounded machine sum;
 the recursive metadata invariant below supplies the mathematical connection;
 the concrete callbacks restore this invariant through recomputation, rotation,
-and arbitrary ancestor propagation. Connecting writable callbacks to the
-augmented entry points remains unfinished.
+and arbitrary ancestor propagation. The general augmented contracts still
+need writable callbacks.
 
 The C frontend checks the type query, static assertion, and member offset used
 by Linux `container_of`; unsigned pointer subtraction preserves the offset and
@@ -177,9 +182,7 @@ returned structural ownership and models. `RotateSizedStructure` also certifies
 that the unchanged rotation callback preserves an independently owned `rb_at`
 tree at its new root while updating the source and target cache values. Its
 proof exposes the existing guarded separation premises in all four child
-null/non-null cases, then checks the call and returned frame. These are callback
-frame contracts; writable callback-table integration with insertion and erasure
-remains pending.
+null/non-null cases, then checks the call and returned frame.
 
 `rbtree_size_callbacks.click` connects the writable copy interface to the
 concrete generated callback table. Its C translation unit combines the unchanged
@@ -196,7 +199,8 @@ checked arbitrary ancestor loop. Rotation dispatch accepts a left or right dirty
 subtree model, selects the corresponding proved callback interface inside the
 borrowed table scope, and returns a recursively valid sized subtree. Both named
 rotation interfaces preserve the structural shape and establish the repaired
-root count. Connection to insertion and erasure remains to be checked.
+root count. The pinned checks exercise writable callbacks at selected
+insertion and erasure sites.
 
 
 `rbtree_size_insert.click` begins the writable-callback insertion boundary with
