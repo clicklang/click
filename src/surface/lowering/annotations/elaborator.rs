@@ -712,7 +712,11 @@ impl Elaborator<'_> {
                             _ => None,
                         }
                     }
-                    _ => None,
+                    _ => self
+                        .contract_expression_click_type(expression, typing)?
+                        .interface_type()?
+                        .pointee_type()
+                        .map(InterfaceType::to_kernel_type),
                 }
             }
             _ => None,

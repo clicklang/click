@@ -255,6 +255,11 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                 definition.name()
             )).with_kind(ClickErrorKind::Type));
         }
+        function_memory::validate_read_sources(
+            definition,
+            &click_function_definition_map,
+            &independent,
+        )?;
         let mut calls = BTreeSet::new();
         collect_click_function_calls(body, &mut calls);
         function_calls.insert(definition.name().to_string(), calls);
