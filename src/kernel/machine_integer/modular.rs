@@ -9,7 +9,7 @@
 use super::range;
 use super::{Operation, comparison, representation};
 use crate::kernel::{
-    BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerTerm, KernelTerm,
+    BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerNode, KernelTerm,
     MachineIntegerConstant, MachineIntegerType, MachineOperandView, OldMachineTerm,
     SharedIntegerTerm, SharedMachineIntegerTerm, StoredConditionTerm,
 };
@@ -144,8 +144,8 @@ pub(crate) fn word32_rewrite_replacement(
 ) -> Option<(MachineIntegerType, KernelTerm)> {
     let [_, right] = equality_operands(condition, value)?;
     let format = MachineIntegerType::UInt32;
-    if let IntegerTerm::Machine(machine) = right.as_ref() {
-        return Some((machine.ty(), written_machine_root(machine)));
+    if let IntegerNode::Machine(machine) = right.node() {
+        return Some((machine.ty(), written_machine_root(&machine)));
     }
     let mut projection = ResidueProjection::new(format, true);
     match projection.word(&right)? {
@@ -187,21 +187,21 @@ impl ResidueProjection {
         )))
     }
 
-    fn word(&mut self, term: &IntegerTerm) -> Option<Residue> {
+    fn word(&mut self, term: &SharedIntegerTerm) -> Option<Residue> {
         crate::instrumentation::record_deterministic_work(1);
         self.nodes += 1;
         if self.nodes > 64 {
             return None;
         }
         let modulus = self.modulus;
-        Some(match term {
-            IntegerTerm::Machine(machine)
+        Some(match term.node() {
+            IntegerNode::Machine(machine)
                 if machine.ty().format().bits() == modulus.format().bits() =>
             {
                 self.observed = true;
                 if self.preserve_observation {
                     let source = machine.ty();
-                    let root = written_machine_root(machine);
+                    let root = written_machine_root(&machine);
                     Residue::Shared(
                         root.checking_machine_cast_preserving_sign_pairs(source, modulus),
                     )
@@ -212,9 +212,9 @@ impl ResidueProjection {
                     }
                 }
             }
-            IntegerTerm::Constant(constant) => self.constant(constant)?,
-            IntegerTerm::Negate(inner) => {
-                let inner = self.word(inner)?;
+            IntegerNode::Constant(constant) => self.constant(constant)?,
+            IntegerNode::Negate(inner) => {
+                let inner = self.word(&inner)?;
                 Residue::operation(
                     modulus,
                     Operation::Subtract,
@@ -224,9 +224,9 @@ impl ResidueProjection {
                 )?
             }
             _ => {
-                let (operation, left, right) = Operation::of_exact(term)?;
-                let left = self.word(left)?;
-                let right = self.word(right)?;
+                let (operation, left, right) = Operation::of_shared(term)?;
+                let left = self.word(&left)?;
+                let right = self.word(&right)?;
                 Residue::operation(modulus, operation, left, right, self.preserve_observation)?
             }
         })
@@ -239,7 +239,7 @@ pub(crate) fn has_word_equality_projection(condition: BooleanOperandView<'_>, va
     let Some([left, right]) = equality_operands(condition, value) else {
         return false;
     };
-    let mut pending = vec![left.as_ref(), right.as_ref()];
+    let mut pending = vec![left, right];
     let (mut count, mut observed) = (0, false);
     while let Some(term) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
@@ -247,12 +247,12 @@ pub(crate) fn has_word_equality_projection(condition: BooleanOperandView<'_>, va
         if count > 64 {
             return false;
         }
-        match term {
-            IntegerTerm::Machine(machine) if machine.ty().format().bits() == 32 => observed = true,
-            IntegerTerm::Constant(_) => {}
-            IntegerTerm::Negate(inner) => pending.push(inner),
+        match term.node() {
+            IntegerNode::Machine(machine) if machine.ty().format().bits() == 32 => observed = true,
+            IntegerNode::Constant(_) => {}
+            IntegerNode::Negate(inner) => pending.push(inner),
             _ => {
-                let Some((_, left, right)) = Operation::of_exact(term) else {
+                let Some((_, left, right)) = Operation::of_shared(&term) else {
                     return false;
                 };
                 pending.push(right);

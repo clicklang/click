@@ -11,9 +11,10 @@ pub(crate) use fact_identity::{FactOperand, fact_operand_identity};
 use super::range;
 use super::{Relation, identity, representation};
 use crate::kernel::{
-    BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerTerm, KernelTerm,
-    KernelTermImport, KernelTermNode, MachineIntegerType, MachineOperandView, OldMachineTerm,
-    Proposition, SharedIntegerTerm, SharedMachineIntegerTerm, StoredConditionTerm,
+    BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerNode, IntegerTerm,
+    KernelIntegerOperator, KernelTerm, KernelTermImport, KernelTermNode, MachineIntegerType,
+    MachineOperandView, OldMachineTerm, Proposition, SharedIntegerTerm, SharedMachineIntegerTerm,
+    StoredConditionTerm,
 };
 
 /// A written comparison for structural matching. Unlike checking views, this
@@ -1990,39 +1991,44 @@ pub(crate) fn comparison_view_through_integer_operations(
     // Read through value-preserving observations before choosing an operation format.
     let [left, right] = operands
         .each_ref()
-        .map(|operand| &**operand.read_through_ref());
-    let operation =
-        |side: &IntegerTerm| matches!(side, IntegerTerm::Add(..) | IntegerTerm::Subtract(..));
-    if !operation(left) && !operation(right) {
+        .map(|operand| operand.read_through_ref());
+    let ring_operands = |side: &SharedIntegerTerm| match side.node() {
+        IntegerNode::Binary(KernelIntegerOperator::Add | KernelIntegerOperator::Subtract, a, b) => {
+            Some([a, b])
+        }
+        _ => None,
+    };
+    let [left_operands, right_operands] = [left, right].map(ring_operands);
+    if left_operands.is_none() && right_operands.is_none() {
         return None;
     }
     // The machine formats the sides observe, directly or as operands.
     let mut types = Vec::new();
-    for side in [left, right] {
-        let operands = match side {
-            IntegerTerm::Add(a, b) | IntegerTerm::Subtract(a, b) => vec![&**a, &**b],
-            other => vec![other],
-        };
+    for (side, operands) in [(left, left_operands), (right, right_operands)] {
+        let operands = operands.map_or_else(|| vec![side.clone()], Vec::from);
         for operand in operands {
-            if let IntegerTerm::Machine(machine) = operand
+            if let IntegerNode::Machine(machine) = operand.node()
                 && !types.contains(&machine.ty())
             {
                 types.push(machine.ty());
             }
         }
     }
+    let operation = |side: &SharedIntegerTerm| ring_operands(side).is_some();
     types.into_iter().find_map(|ty| {
         let mut bounds = Vec::new();
-        let mut read = |side: &IntegerTerm| -> Option<IntegerTerm> {
+        let mut read = |side: &SharedIntegerTerm| -> Option<SharedIntegerTerm> {
             if !operation(side) {
                 return Some(side.clone());
             }
-            let (observed, needed) = identity::machine_operation_of_integer_value(side, ty)?;
+            // TODO((B)): read the operation through the observation-only
+            // identity form once `machine_integer/identity.rs` has one.
+            let (observed, needed) =
+                identity::machine_operation_of_integer_value(side.as_ref(), ty)?;
             bounds.extend(needed);
-            Some(observed)
+            Some(observed.into())
         };
         let (left, right) = (read(left)?, read(right)?);
-        let (left, right): (SharedIntegerTerm, SharedIntegerTerm) = (left.into(), right.into());
         Some((
             native_comparison_from_integer_operands(operator, [&left, &right], value)?,
             bounds,

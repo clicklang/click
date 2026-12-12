@@ -328,8 +328,8 @@ impl TermClasses {
     /// register their existing shared graph, never a boxed expansion.
     pub(in crate::kernel::equality_graph) fn add_modular_integer_equality(
         &mut self,
-        left: &crate::kernel::IntegerTerm,
-        right: &crate::kernel::IntegerTerm,
+        left: &crate::kernel::SharedIntegerTerm,
+        right: &crate::kernel::SharedIntegerTerm,
     ) -> bool {
         let (mut remaining, mut observed) = (64, false);
         let mut pending = Vec::new();
@@ -353,17 +353,17 @@ impl TermClasses {
 
     fn modular_integer_word32(
         &mut self,
-        term: &crate::kernel::IntegerTerm,
+        term: &crate::kernel::SharedIntegerTerm,
         remaining: &mut usize,
         observed: &mut bool,
         pending: &mut Vec<(u64, u64)>,
     ) -> Option<u64> {
         use crate::kernel::machine_integer::Operation;
-        use crate::kernel::{IntegerTerm as I, MachineOperandView as V};
+        use crate::kernel::{IntegerNode as I, MachineOperandView as V};
         use num_traits::ToPrimitive;
         crate::instrumentation::record_deterministic_work(1);
         *remaining = remaining.checked_sub(1)?;
-        Some(match term {
+        Some(match term.node() {
             I::Machine(machine) if machine.ty().format().bits() == 32 => {
                 *observed = true;
                 match machine.operand_view() {
@@ -377,14 +377,14 @@ impl TermClasses {
                 self.intern_int32(&T::constant(residue.to_u32()?))
             }
             I::Negate(inner) => {
-                let inner = self.modular_integer_word32(inner, remaining, observed, pending)?;
+                let inner = self.modular_integer_word32(&inner, remaining, observed, pending)?;
                 let zero = self.intern_int32(&T::constant(0));
                 self.modular_word_operation(MachineBinaryOp::Subtract, zero, inner, pending)
             }
             _ => {
-                let (operation, left, right) = Operation::of_exact(term)?;
-                let left = self.modular_integer_word32(left, remaining, observed, pending)?;
-                let right = self.modular_integer_word32(right, remaining, observed, pending)?;
+                let (operation, left, right) = Operation::of_shared(term)?;
+                let left = self.modular_integer_word32(&left, remaining, observed, pending)?;
+                let right = self.modular_integer_word32(&right, remaining, observed, pending)?;
                 let op = match operation {
                     Operation::Add => MachineBinaryOp::Add,
                     Operation::Subtract => MachineBinaryOp::Subtract,

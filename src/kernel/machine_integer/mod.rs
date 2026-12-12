@@ -148,6 +148,28 @@ impl Operation {
         Some((operation, &arguments[0], &arguments[1]))
     }
 
+    /// The ring operation a shared Integer term applies at its root, with
+    /// its operand handles, read from the root node.
+    pub(crate) fn of_shared(
+        term: &crate::kernel::SharedIntegerTerm,
+    ) -> Option<(
+        Self,
+        crate::kernel::SharedIntegerTerm,
+        crate::kernel::SharedIntegerTerm,
+    )> {
+        use crate::kernel::KernelIntegerOperator as Op;
+        let crate::kernel::IntegerNode::Binary(operator, left, right) = term.node() else {
+            return None;
+        };
+        let operation = match operator {
+            Op::Add => Self::Add,
+            Op::Subtract => Self::Subtract,
+            Op::Multiply => Self::Multiply,
+            _ => return None,
+        };
+        Some((operation, left, right))
+    }
+
     pub(crate) fn of_exact(term: &IntegerTerm) -> Option<(Self, &IntegerTerm, &IntegerTerm)> {
         match term {
             IntegerTerm::Add(left, right) => Some((Self::Add, &**left, &**right)),
