@@ -199,6 +199,7 @@ theorem heap_member_check_order(node: uint64, target: uint64, left: Bool, right:
             have node_first == true by close();
             have check_node == true by close();
             rewrite(node_first, true);
+            rewrite(left_first, if left { true } else { check_node });
             rewrite(check_node, true);
             if left {
                 close();
@@ -209,6 +210,7 @@ theorem heap_member_check_order(node: uint64, target: uint64, left: Bool, right:
             have node_first == check_left by close();
             have check_node == right by close();
             rewrite(node_first, check_left);
+            rewrite(left_first, if left { true } else { check_node });
             rewrite(check_node, right);
             close();
         }

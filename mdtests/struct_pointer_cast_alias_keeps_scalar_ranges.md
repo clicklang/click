@@ -13,5 +13,5 @@ theorem inspect(p: struct item*) {
 ```
 
 ```expect
-fail: could not establish `contains(memory(((p as (void *)) as (int32 *))[0..1]), memory(((p as (void *)) as (int32 *))[1]))`
+fail: could not establish `contains(memory(q[0..1]), memory(q[1]))`
 ```

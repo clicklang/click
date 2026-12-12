@@ -76,8 +76,9 @@ pub(crate) use object::{
 pub(crate) use obligations::{
     CheckedProposition, ClaimGoalError, ClaimGoalEvidence, ClaimResourceReceipt,
     ContractClosingGoal, ContractClosingGoals, FrontierObligation, FunctionOutcomeObligation,
-    LiveAllocationObligation, OutcomeClaimGoals, OutcomeExecutionFacts, OutcomeGoal,
-    OutcomeIdentity, OutcomeProofCore, OutcomeProofState, ProofObligation, PropositionObligation,
+    LetDefinition, LetWitness, LiveAllocationObligation, OutcomeClaimGoals, OutcomeExecutionFacts,
+    OutcomeGoal, OutcomeIdentity, OutcomeProofCore, OutcomeProofState, ProofObligation,
+    PropositionObligation,
 };
 #[cfg(test)]
 pub(crate) use storage::SharedVec;

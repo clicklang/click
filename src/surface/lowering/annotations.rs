@@ -266,6 +266,7 @@ fn fixed_measure_state(expression: &SyntaxTerm) -> Option<FixedMeasureState> {
 }
 
 mod comparison_elaboration;
+pub(in crate::surface) use comparison_elaboration::ContractLetKind;
 mod declarations;
 mod declared_scope;
 mod elaborator;
@@ -2902,6 +2903,39 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
         Some(clause) => lowerer.lower_elaborated_proof_clause(clause, &context),
         None => lowerer.click_proposition_to_spec_proposition(proposition, &context),
     }
+}
+
+/// How a contract `let`'s value binds at a theorem's fixed state, from the
+/// theorem's declarations and the values bound before it: the kind its
+/// elaboration as a `let` gives it.
+pub(in crate::surface) fn fixed_state_contract_let_kind(
+    click_type: Option<&ClickType>,
+    value: &SyntaxTerm,
+    state: &ExecutionState,
+    values: ProgramValueBindings,
+    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    click_parameter_types: &BTreeMap<String, ClickType>,
+    spec_definitions: SpecDefinitions<'_>,
+) -> Option<ContractLetKind> {
+    let retained_states = RecordedStates::new();
+    let (mut lowerer, mut context) = fixed_state_elaboration(
+        BTreeMap::new(),
+        BTreeMap::new(),
+        state,
+        values.clone(),
+        values,
+        None,
+        &retained_states,
+        spec_definitions,
+        BTreeSet::new(),
+        BTreeMap::new(),
+    );
+    lowerer.click_parameter_types = click_parameter_types.clone().into();
+    lowerer.local_type_state = Some(state);
+    context.integer_values = integer_values.clone();
+    lowerer
+        .elaborator()
+        .contract_let_kind(click_type, value, &TypingEnvironment::of(&context))
 }
 
 /// Elaborates an algebraic expression at a fixed proof state without

@@ -2743,6 +2743,7 @@ fn verify_program_in_context(
         let implicit_safety_clause = EnsureClause {
             refinement: None,
             proof_bindings: Vec::new(),
+            proof_goal: None,
             name: None,
             ensure: Ensure::Proposition(SyntaxProposition::Comparison {
                 left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),

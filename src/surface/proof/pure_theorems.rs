@@ -243,6 +243,10 @@ pub(super) struct PureTheoremContext {
     /// Immutable specification parameter names, retained for diagnostics.
     pub(super) diagnostic_names: std::sync::Arc<[(Variable, String)]>,
     pub(super) declaration_bindings: BTreeMap<String, SyntaxTerm>,
+    /// The defining facts of the contract `let`s an `ensures` clause's proof
+    /// names as opaque values: facts its proof starts from, not premises of
+    /// the theorem.
+    pub(super) let_definitions: Vec<crate::kernel::proof::LetDefinition>,
     /// The theorem's starting point: the memory it quantifies over, as the
     /// first point of a path of its own.
     pub(super) point: crate::kernel::ProgramPoint,
@@ -265,131 +269,202 @@ impl PureTheoremContext {
             .with_click_parameter_types(&self.native_parameter_types)
     }
 
+    /// The context a proof of one `ensures` clause starts in, with the
+    /// contract `let`s that clause reads in scope. A value `let` names a
+    /// fresh opaque value, with a defining fact the proof starts from; a
+    /// `Prop`, function or algebraic `let` is bound by name and unfolded in
+    /// lowering, as a predicate is. The theorem's exported statement is
+    /// unchanged: its clauses read each `let` through a `let` binding.
     fn with_declaration_bindings(
         &self,
         bindings: &[(String, Option<ClickType>, SyntaxTerm)],
         spec_definitions: SpecDefinitions<'_>,
     ) -> Result<Self, ClickError> {
         let mut context = self.clone();
-        let names: BTreeSet<_> = bindings
-            .iter()
-            .flat_map(|(_, _, value)| contract_expression_referenced_names(value))
-            .collect();
-        let mut substitutions = BTreeMap::new();
-        for name in names {
-            if let Some(value) = self.values.get(&name) {
-                substitutions.insert(
-                    name.clone(),
-                    SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone())),
-                );
-            } else if let Some(value) = self.integer_values.get(&name) {
-                let captured = SurfaceBinder::fresh();
-                substitutions.insert(name, captured.reference());
-                context.integer_values = context
-                    .integer_values
-                    .with_inserted(captured, value.clone());
-            }
-        }
+        let state = ExecutionState::at_point(&context.point);
         let assumptions = assumptions_from_propositions(&context.requires);
+        let mut diagnostic_names = context.diagnostic_names.to_vec();
         for (name, click_type, value) in bindings {
-            let value =
-                substitute_contract_expression(value, &substitutions).map_err(ClickError::new)?;
-            let promoted = super::surface_lowering::promote_integer_expression(
-                &value,
-                &context.integer_values,
-                &PersistentBinderMap::default(),
-            );
-            let referenced_binders = || {
-                let mut binders = BinderSet::new();
-                collect_contract_expression_referenced_binders(&promoted, &mut binders);
-                binders
-            };
-            let is_integer = match click_type.as_ref() {
-                Some(ClickType::Integer) => true,
-                Some(_) => false,
-                None if matches!(value, SyntaxTerm::Lambda { .. })
-                    || lambdas::is_proposition_value(&value)
-                    || matches!(&value, SyntaxTerm::Call { name, .. } if spec_definitions.functions.get(name).is_some_and(|definition| definition.return_type() == &ClickType::Proposition)) =>
-                {
-                    false
-                }
-                None => referenced_binders()
-                    .into_iter()
-                    .any(|binder| context.integer_values.get(&binder).is_some()),
-            };
-            let value = if is_integer {
-                let value = match crate::surface::lowering::lower_contract_integer_to_spec(
-                    &promoted,
-                    &context.integer_values,
-                ) {
-                    Ok(value) => value,
-                    Err(_) => {
-                        // Conversion-backed and function-backed aliases also
-                        // need shared terms. Inlining their source expressions
-                        // would double a binary alias chain at every binding.
-                        let state = ExecutionState::at_point(&context.point);
-                        let integer_values = referenced_binders()
-                            .into_iter()
-                            .filter_map(|name| {
-                                context
-                                    .integer_values
-                                    .get(&name)
-                                    .map(|value| (name, value.clone()))
-                            })
-                            .fold(PersistentBinderMap::default(), |values, (name, value)| {
-                                values.with_inserted(name, value)
-                            });
-                        let spec = crate::surface::lowering::elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
-                            &SyntaxProposition::Comparison {
-                                left: promoted,
-                                operator: ComparisonOperator::Equal,
-                                right: SyntaxTerm::IntegerLiteral("0".into()),
-                            }, BTreeMap::new(), BTreeMap::new(), &state, &state, ProgramValueBindings::new(), ProgramValueBindings::new(),
-                            Default::default(), &integer_values, None, &RecordedStates::new(), spec_definitions,
-                            BTreeSet::new(), BTreeMap::new(), Default::default(), None,).map_err(ClickError::new)?;
-                        let crate::kernel::SpecProposition::IntegerComparison { left, .. } = spec
-                        else {
-                            // An unannotated machine conversion can reference
-                            // Integer inputs without having an Integer result.
-                            // Keep its typed expression rather than narrowing it.
-                            if click_type.as_ref() == Some(&ClickType::Integer) {
-                                return Err(ClickError::new(
-                                    "declaration alias must be an Integer expression",
-                                ));
-                            }
-                            substitutions.insert(name.clone(), value.clone());
-                            context.declaration_bindings.insert(name.clone(), value);
-                            continue;
-                        };
-                        let term = crate::kernel::capture_spec_integer_value(&state, &left, Some(&state), &assumptions)
-                            .map_err(|refusal| ClickError::new(crate::surface::proof_diagnostics::render::describe_spec_capture_refusal(&refusal)))?;
-                        crate::kernel::SpecIntegerExpression::Term(term.into())
-                    }
-                };
-                let captured = SurfaceBinder::fresh();
-                let reference = captured.reference();
-                context.integer_values = context.integer_values.with_inserted(captured, value);
-                reference
-            } else if crate::surface::lowering::narrow_typed_arithmetic(click_type.as_ref(), &value)
-            {
-                // A narrow typed `let` names its native sum (G2), as the
-                // clauses read it; the bare value would be C's promoted one.
-                SyntaxTerm::Let {
-                    name: name.clone().into(),
-                    click_type: click_type.clone(),
-                    value: Box::new(value),
-                    body: Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                        (name.clone()).into(),
-                    ))),
-                }
+            // A value reads an earlier `let` by its name: one with a proof
+            // value is typed by it, and one bound by name reads as its value.
+            let value = &if context.declaration_bindings.is_empty() {
+                value.clone()
             } else {
-                value
+                substitute_contract_expression(value, &context.declaration_bindings)
+                    .map_err(ClickError::new)?
             };
-            substitutions.insert(name.clone(), value.clone());
-            context.declaration_bindings.insert(name.clone(), value);
+            let kind = crate::surface::lowering::fixed_state_contract_let_kind(
+                click_type.as_ref(),
+                value,
+                &state,
+                context.values.clone(),
+                &context.integer_values,
+                &context.native_parameter_types,
+                spec_definitions,
+            );
+            // The definition's `let` states the type the classification
+            // gives, which an untyped Integer `let` does not spell.
+            let mut defined_type = click_type.clone();
+            let (reference, witness) = match kind {
+                Some(crate::surface::lowering::ContractLetKind::Integer) => {
+                    defined_type = Some(ClickType::Integer);
+                    let witness = issue_let_witness(name, crate::kernel::Sort::Integer)?;
+                    let variable = witness.variable();
+                    context.integer_values = context.integer_values.with_inserted(
+                        name.clone(),
+                        crate::kernel::SpecIntegerExpression::Term(
+                            crate::kernel::IntegerTerm::var(variable).into(),
+                        ),
+                    );
+                    diagnostic_names.push((variable, name.clone()));
+                    (SyntaxTerm::Binding(name.clone()), witness)
+                }
+                Some(crate::surface::lowering::ContractLetKind::Native(Some(
+                    ref declared @ (ClickType::Program(_) | ClickType::CObjectPointer { .. }),
+                ))) => {
+                    let interface_type = declared
+                        .interface_type()
+                        .expect("a program type has an interface type")
+                        .clone();
+                    let sort = let_value_sort(name, interface_type.clone().to_kernel_type())?;
+                    let witness = issue_let_witness(name, sort)?;
+                    let variable = witness.variable();
+                    context.values.insert(
+                        name.clone(),
+                        theorem_symbolic_value(interface_type, variable, variable),
+                    );
+                    (
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                            name.clone().into(),
+                        )),
+                        witness,
+                    )
+                }
+                // An untyped literal has no type of its own: the literal
+                // takes the type of each place that reads it.
+                Some(crate::surface::lowering::ContractLetKind::Native(None))
+                    if click_type.is_none() && unsuffixed_literal(value) =>
+                {
+                    context
+                        .declaration_bindings
+                        .insert(name.clone(), value.clone());
+                    continue;
+                }
+                Some(
+                    crate::surface::lowering::ContractLetKind::Proposition
+                    | crate::surface::lowering::ContractLetKind::Algebraic(_)
+                    | crate::surface::lowering::ContractLetKind::Native(Some(ClickType::Function {
+                        ..
+                    })),
+                ) => {
+                    // Bound by name: resolve the names it reads against the
+                    // values in scope here, so a proof-local introduction
+                    // that shadows one does not recapture it.
+                    let value = context.capture_declaration_references(value)?;
+                    context.declaration_bindings.insert(name.clone(), value);
+                    continue;
+                }
+                Some(crate::surface::lowering::ContractLetKind::Native(_)) | None => {
+                    return Err(ClickError::new(format!(
+                        "contract `let {name}` has no type a proof can name its value at"
+                    )));
+                }
+            };
+            // `name == let name = value in name`: the value at the type the
+            // `let` gives it, as the theorem's clauses read it.
+            let definition = SyntaxProposition::Comparison {
+                left: reference.clone(),
+                operator: ComparisonOperator::Equal,
+                right: SyntaxTerm::Let {
+                    name: name.clone().into(),
+                    click_type: defined_type,
+                    value: Box::new(value.clone()),
+                    body: Box::new(reference),
+                },
+            };
+            let (fact, _, _) = lower_stated_proposition(
+                &definition,
+                &PureFactContext::new(),
+                context.contract_environment(),
+                FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+                spec_definitions,
+                FixedStateLoweringOptions {
+                    integer_values: Some(&context.integer_values),
+                    obligation_assumptions: Some(&assumptions),
+                    ..Default::default()
+                },
+            )
+            .map_err(|reason| {
+                ClickError::new(format!("could not define contract `let {name}`: {reason}"))
+            })?;
+            context.let_definitions.push(witness.define(fact));
         }
+        context.diagnostic_names = diagnostic_names.into();
         Ok(context)
     }
+
+    /// `value` with each theorem value it names replaced by that value, as a
+    /// by-name `let` is bound: a machine value as itself, an Integer one
+    /// through a captured binder.
+    fn capture_declaration_references(
+        &mut self,
+        value: &SyntaxTerm,
+    ) -> Result<SyntaxTerm, ClickError> {
+        let mut substitutions = BTreeMap::new();
+        for name in contract_expression_referenced_names(value) {
+            if let Some(bound) = self.values.get(&name) {
+                substitutions.insert(
+                    name.clone(),
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(bound.clone())),
+                );
+            } else if let Some(bound) = self.integer_values.get(&name) {
+                let captured = SurfaceBinder::fresh();
+                substitutions.insert(name, captured.reference());
+                self.integer_values = self.integer_values.with_inserted(captured, bound.clone());
+            } else if let Some(bound) = self.declaration_bindings.get(&name) {
+                substitutions.insert(name.clone(), bound.clone());
+            }
+        }
+        substitute_contract_expression(value, &substitutions).map_err(ClickError::new)
+    }
+}
+
+/// The sort a contract `let`'s native value ranges over when its proof's
+/// conclusion generalizes the value: the value's machine format, `Bool`,
+/// or its pointer type.
+fn let_value_sort(name: &str, ty: ProgramType) -> Result<crate::kernel::Sort, ClickError> {
+    if let Some(integer) = MachineIntegerType::from_program_type(ty) {
+        Ok(crate::kernel::Sort::machine_integer(integer))
+    } else if ty == ProgramType::Bool {
+        Ok(crate::kernel::Sort::Condition)
+    } else if ty.is_pointer() || ty.is_slice_pointer() {
+        Ok(crate::kernel::Sort::ProgramPointer(ty))
+    } else {
+        Err(ClickError::new(format!(
+            "contract `let {name}` has no type a proof can name its value at"
+        )))
+    }
+}
+
+/// Whether `value` is an unsuffixed integer literal, possibly negated.
+fn unsuffixed_literal(value: &SyntaxTerm) -> bool {
+    match value {
+        SyntaxTerm::IntegerLiteral(_) => true,
+        SyntaxTerm::Negate(inner) => matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_)),
+        _ => false,
+    }
+}
+
+/// A fresh witness naming contract `let name`'s value in a theorem's proof.
+fn issue_let_witness(
+    name: &str,
+    sort: crate::kernel::Sort,
+) -> Result<crate::kernel::proof::LetWitness, ClickError> {
+    crate::kernel::proof::LetWitness::issue(name, sort).ok_or_else(|| {
+        ClickError::new(format!(
+            "contract `let {name}` could not be given a fresh value"
+        ))
+    })
 }
 
 /// The checked theorem statement and descent rule for this proof's local
@@ -823,6 +898,7 @@ pub(super) fn pure_theorem_context(
         diagnostic_names,
         // Synthesized obligations use names too. Retain the declared model
         // parameters' types and identities for those generated expressions.
+        let_definitions: Vec::new(),
         declaration_bindings: theorem
             .parameters()
             .iter()
@@ -911,6 +987,219 @@ pub(in crate::surface) fn pure_theorem_parameter_values(
     pure_theorem_parameter_values_with_generic_pointers(parameters, &BTreeSet::new())
 }
 
+/// The symbolic value of a theorem's native value of `interface_type`: a
+/// parameter's, or a contract `let`'s inside its proof. A pointer's address
+/// is offset by `pointer_variable`; every other value is `variable`.
+fn theorem_symbolic_value(
+    interface_type: InterfaceType,
+    variable: Variable,
+    pointer_variable: Variable,
+) -> ProgramValue {
+    match interface_type {
+        InterfaceType::Int128 => MachineIntegerType::Int128.symbolic_value(variable),
+        InterfaceType::UInt128 => MachineIntegerType::UInt128.symbolic_value(variable),
+        InterfaceType::Parameter(name) => {
+            crate::kernel::symbolic_call_result(ProgramType::Parameter(name), variable)
+        }
+        InterfaceType::ParameterPointer(name) => {
+            crate::kernel::symbolic_call_result(ProgramType::ParameterPointer(name), variable)
+        }
+        // A slice parameter is one value named by its binder
+        // (`design/rust-slice-values.md`).
+        InterfaceType::Slice(element) => {
+            crate::kernel::symbolic_call_result(ProgramType::SlicePointer(element), variable)
+        }
+        InterfaceType::Void => unreachable!("pure theorem parameters cannot be void"),
+        // A `Bool` parameter is a binder of the kernel sort (Stage 5),
+        // carried as its cast to `uint8` (rule C1).
+        InterfaceType::Bool => ProgramValue::bool_variable(variable),
+        InterfaceType::VoidPointer | InterfaceType::VoidPointerPointer | InterfaceType::Pointer => {
+            ProgramValue::typed_pointer(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 1),
+                ),
+                interface_type.to_kernel_type(),
+            )
+        }
+        InterfaceType::Int8 => MachineIntegerType::Int8.symbolic_value(variable),
+        InterfaceType::Int16 => MachineIntegerType::Int16.symbolic_value(variable),
+        InterfaceType::Int32 => MachineIntegerType::Int32.symbolic_value(variable),
+        InterfaceType::UInt32 => MachineIntegerType::UInt32.symbolic_value(variable),
+        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned) => {
+            MachineIntegerType::UInt8.symbolic_value(variable)
+        }
+        InterfaceType::Char(crate::languages::c::syntax::PlainChar::Signed) => {
+            MachineIntegerType::Int8.symbolic_value(variable)
+        }
+        InterfaceType::UInt8 => MachineIntegerType::UInt8.symbolic_value(variable),
+        InterfaceType::UInt16 => MachineIntegerType::UInt16.symbolic_value(variable),
+        InterfaceType::Int64(_) => MachineIntegerType::Int64.symbolic_value(variable),
+        InterfaceType::UInt64(_) => MachineIntegerType::UInt64.symbolic_value(variable),
+        InterfaceType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
+        InterfaceType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
+        InterfaceType::Int8Pointer | InterfaceType::Int8Array(_) => ProgramValue::typed_pointer(
+            Address::new(
+                AddressBase::ExternalArgument,
+                scale_int32_offset(OldMachineTerm::var(pointer_variable), 1),
+            ),
+            ProgramType::Int8Pointer,
+        ),
+        InterfaceType::Int16Pointer | InterfaceType::Int16Array(_) => ProgramValue::typed_pointer(
+            Address::new(
+                AddressBase::ExternalArgument,
+                scale_int32_offset(OldMachineTerm::var(pointer_variable), 2),
+            ),
+            ProgramType::Int16Pointer,
+        ),
+        InterfaceType::UInt16Pointer | InterfaceType::UInt16Array(_) => {
+            ProgramValue::typed_pointer(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 2),
+                ),
+                ProgramType::UInt16Pointer,
+            )
+        }
+        InterfaceType::Int32Pointer | InterfaceType::Int32Array(_) => ProgramValue::typed_pointer(
+            Address::new(
+                AddressBase::ExternalArgument,
+                scale_int32_offset(OldMachineTerm::var(pointer_variable), 4),
+            ),
+            ProgramType::Int32Pointer,
+        ),
+        InterfaceType::CharPointer(_)
+        | InterfaceType::CharArray(_, _)
+        | InterfaceType::UInt8Pointer
+        | InterfaceType::UInt8Array(_) => ProgramValue::typed_pointer(
+            Address::new(
+                AddressBase::ExternalArgument,
+                scale_int32_offset(OldMachineTerm::var(pointer_variable), 1),
+            ),
+            ProgramType::UInt8Pointer,
+        ),
+        InterfaceType::UInt32Pointer | InterfaceType::UInt32Array(_) => {
+            ProgramValue::typed_pointer(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 4),
+                ),
+                ProgramType::UInt32Pointer,
+            )
+        }
+        InterfaceType::Int64Pointer(_) | InterfaceType::Int64Array(_, _) => {
+            ProgramValue::typed_pointer(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 8),
+                ),
+                ProgramType::Int64Pointer,
+            )
+        }
+        InterfaceType::Int128Pointer | InterfaceType::Int128Array(_) => {
+            ProgramValue::typed_pointer(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 16),
+                ),
+                ProgramType::Int128Pointer,
+            )
+        }
+        InterfaceType::UInt64Pointer(_) | InterfaceType::UInt64Array(_, _) => {
+            ProgramValue::typed_pointer(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 8),
+                ),
+                ProgramType::UInt64Pointer,
+            )
+        }
+        InterfaceType::UInt128Pointer | InterfaceType::UInt128Array(_) => {
+            ProgramValue::typed_pointer(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 16),
+                ),
+                ProgramType::UInt128Pointer,
+            )
+        }
+        InterfaceType::Float32Pointer | InterfaceType::Float32Array(_) => {
+            ProgramValue::typed_pointer(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 4),
+                ),
+                ProgramType::Float32Pointer,
+            )
+        }
+        InterfaceType::Float64Pointer | InterfaceType::Float64Array(_) => {
+            ProgramValue::typed_pointer(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    scale_int32_offset(OldMachineTerm::var(pointer_variable), 8),
+                ),
+                ProgramType::Float64Pointer,
+            )
+        }
+        InterfaceType::Int8PointerPointer => {
+            let element_width = interface_type
+                .pointee_type()
+                .expect("pointer-to-pointer parameter has a pointee")
+                .to_kernel_type()
+                .byte_width();
+            ProgramValue::typed_pointer(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    scale_int32_offset(
+                        OldMachineTerm::var(pointer_variable),
+                        i64::from(element_width),
+                    ),
+                ),
+                interface_type.to_kernel_type(),
+            )
+        }
+        InterfaceType::Int32PointerPointer
+        | InterfaceType::CharPointerPointer(_)
+        | InterfaceType::UInt8PointerPointer
+        | InterfaceType::Int16PointerPointer
+        | InterfaceType::UInt16PointerPointer
+        | InterfaceType::UInt32PointerPointer
+        | InterfaceType::Int128PointerPointer
+        | InterfaceType::Int64PointerPointer(_)
+        | InterfaceType::UInt128PointerPointer
+        | InterfaceType::UInt64PointerPointer(_)
+        | InterfaceType::Float32PointerPointer
+        | InterfaceType::Float64PointerPointer => {
+            let element_width = interface_type
+                .pointee_type()
+                .expect("pointer-to-pointer parameter has a pointee")
+                .to_kernel_type()
+                .byte_width();
+            ProgramValue::typed_pointer(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    scale_int32_offset(
+                        OldMachineTerm::var(pointer_variable),
+                        i64::from(element_width),
+                    ),
+                ),
+                interface_type.to_kernel_type(),
+            )
+        }
+        InterfaceType::FunctionPointer(_) => ProgramValue::typed_pointer(
+            Address::symbolic_function(variable),
+            interface_type.to_kernel_type(),
+        ),
+        InterfaceType::PointerArray(_, _, _) => ProgramValue::typed_pointer(
+            Address::new(
+                AddressBase::ExternalArgument,
+                scale_int32_offset(OldMachineTerm::var(pointer_variable), 8),
+            ),
+            interface_type.to_kernel_type(),
+        ),
+    }
+}
+
 fn pure_theorem_parameter_values_with_generic_pointers(
     parameters: &[FunctionParameter],
     generic_pointers: &BTreeSet<String>,
@@ -920,332 +1209,11 @@ fn pure_theorem_parameter_values_with_generic_pointers(
         .enumerate()
         .filter_map(|(index, parameter)| {
             let interface_type = parameter.click_type().interface_type()?;
-            let value = match interface_type {
-                InterfaceType::Int128 => {
-                    MachineIntegerType::Int128.symbolic_value(Variable(index as u64))
-                }
-                InterfaceType::UInt128 => {
-                    MachineIntegerType::UInt128.symbolic_value(Variable(index as u64))
-                }
-                InterfaceType::Parameter(name) => crate::kernel::symbolic_call_result(
-                    ProgramType::Parameter(name),
-                    Variable(index as u64),
-                ),
-                InterfaceType::ParameterPointer(name) => crate::kernel::symbolic_call_result(
-                    ProgramType::ParameterPointer(name),
-                    Variable(index as u64),
-                ),
-                // A slice parameter is one value named by its binder
-                // (`design/rust-slice-values.md`).
-                InterfaceType::Slice(element) => crate::kernel::symbolic_call_result(
-                    ProgramType::SlicePointer(element),
-                    Variable(index as u64),
-                ),
-                InterfaceType::Void => unreachable!("pure theorem parameters cannot be void"),
-                // A `Bool` parameter is a binder of the kernel sort (Stage 5),
-                // carried as its cast to `uint8` (rule C1).
-                InterfaceType::Bool => ProgramValue::bool_variable(Variable(index as u64)),
-                InterfaceType::VoidPointer
-                | InterfaceType::VoidPointerPointer
-                | InterfaceType::Pointer => ProgramValue::typed_pointer(
-                    Address::new(
-                        AddressBase::ExternalArgument,
-                        scale_int32_offset(
-                            OldMachineTerm::var(Variable::produced(
-                                crate::kernel::Producer::PointerArgument,
-                                index as u64,
-                            )),
-                            1,
-                        ),
-                    ),
-                    interface_type.to_kernel_type(),
-                ),
-                InterfaceType::Int8 => {
-                    MachineIntegerType::Int8.symbolic_value(Variable(index as u64))
-                }
-                InterfaceType::Int16 => {
-                    MachineIntegerType::Int16.symbolic_value(Variable(index as u64))
-                }
-                InterfaceType::Int32 => {
-                    MachineIntegerType::Int32.symbolic_value(Variable(index as u64))
-                }
-                InterfaceType::UInt32 => {
-                    MachineIntegerType::UInt32.symbolic_value(Variable(index as u64))
-                }
-                InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned) => {
-                    MachineIntegerType::UInt8.symbolic_value(Variable(index as u64))
-                }
-                InterfaceType::Char(crate::languages::c::syntax::PlainChar::Signed) => {
-                    MachineIntegerType::Int8.symbolic_value(Variable(index as u64))
-                }
-                InterfaceType::UInt8 => {
-                    MachineIntegerType::UInt8.symbolic_value(Variable(index as u64))
-                }
-                InterfaceType::UInt16 => {
-                    MachineIntegerType::UInt16.symbolic_value(Variable(index as u64))
-                }
-                InterfaceType::Int64(_) => {
-                    MachineIntegerType::Int64.symbolic_value(Variable(index as u64))
-                }
-                InterfaceType::UInt64(_) => {
-                    MachineIntegerType::UInt64.symbolic_value(Variable(index as u64))
-                }
-                InterfaceType::Float32 => {
-                    crate::kernel::float32(OldMachineTerm::var(Variable(index as u64)))
-                }
-                InterfaceType::Float64 => {
-                    crate::kernel::float64(OldMachineTerm::var(Variable(index as u64)))
-                }
-                InterfaceType::Int8Pointer | InterfaceType::Int8Array(_) => {
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                1,
-                            ),
-                        ),
-                        ProgramType::Int8Pointer,
-                    )
-                }
-                InterfaceType::Int16Pointer | InterfaceType::Int16Array(_) => {
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                2,
-                            ),
-                        ),
-                        ProgramType::Int16Pointer,
-                    )
-                }
-                InterfaceType::UInt16Pointer | InterfaceType::UInt16Array(_) => {
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                2,
-                            ),
-                        ),
-                        ProgramType::UInt16Pointer,
-                    )
-                }
-                InterfaceType::Int32Pointer | InterfaceType::Int32Array(_) => {
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                4,
-                            ),
-                        ),
-                        ProgramType::Int32Pointer,
-                    )
-                }
-                InterfaceType::CharPointer(_)
-                | InterfaceType::CharArray(_, _)
-                | InterfaceType::UInt8Pointer
-                | InterfaceType::UInt8Array(_) => ProgramValue::typed_pointer(
-                    Address::new(
-                        AddressBase::ExternalArgument,
-                        scale_int32_offset(
-                            OldMachineTerm::var(Variable::produced(
-                                crate::kernel::Producer::PointerArgument,
-                                index as u64,
-                            )),
-                            1,
-                        ),
-                    ),
-                    ProgramType::UInt8Pointer,
-                ),
-                InterfaceType::UInt32Pointer | InterfaceType::UInt32Array(_) => {
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                4,
-                            ),
-                        ),
-                        ProgramType::UInt32Pointer,
-                    )
-                }
-                InterfaceType::Int64Pointer(_) | InterfaceType::Int64Array(_, _) => {
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                8,
-                            ),
-                        ),
-                        ProgramType::Int64Pointer,
-                    )
-                }
-                InterfaceType::Int128Pointer | InterfaceType::Int128Array(_) => {
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                16,
-                            ),
-                        ),
-                        ProgramType::Int128Pointer,
-                    )
-                }
-                InterfaceType::UInt64Pointer(_) | InterfaceType::UInt64Array(_, _) => {
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                8,
-                            ),
-                        ),
-                        ProgramType::UInt64Pointer,
-                    )
-                }
-                InterfaceType::UInt128Pointer | InterfaceType::UInt128Array(_) => {
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                16,
-                            ),
-                        ),
-                        ProgramType::UInt128Pointer,
-                    )
-                }
-                InterfaceType::Float32Pointer | InterfaceType::Float32Array(_) => {
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                4,
-                            ),
-                        ),
-                        ProgramType::Float32Pointer,
-                    )
-                }
-                InterfaceType::Float64Pointer | InterfaceType::Float64Array(_) => {
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                8,
-                            ),
-                        ),
-                        ProgramType::Float64Pointer,
-                    )
-                }
-                InterfaceType::Int8PointerPointer => {
-                    let element_width = interface_type
-                        .pointee_type()
-                        .expect("pointer-to-pointer parameter has a pointee")
-                        .to_kernel_type()
-                        .byte_width();
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                i64::from(element_width),
-                            ),
-                        ),
-                        interface_type.to_kernel_type(),
-                    )
-                }
-                InterfaceType::Int32PointerPointer
-                | InterfaceType::CharPointerPointer(_)
-                | InterfaceType::UInt8PointerPointer
-                | InterfaceType::Int16PointerPointer
-                | InterfaceType::UInt16PointerPointer
-                | InterfaceType::UInt32PointerPointer
-                | InterfaceType::Int128PointerPointer
-                | InterfaceType::Int64PointerPointer(_)
-                | InterfaceType::UInt128PointerPointer
-                | InterfaceType::UInt64PointerPointer(_)
-                | InterfaceType::Float32PointerPointer
-                | InterfaceType::Float64PointerPointer => {
-                    let element_width = interface_type
-                        .pointee_type()
-                        .expect("pointer-to-pointer parameter has a pointee")
-                        .to_kernel_type()
-                        .byte_width();
-                    ProgramValue::typed_pointer(
-                        Address::new(
-                            AddressBase::ExternalArgument,
-                            scale_int32_offset(
-                                OldMachineTerm::var(Variable::produced(
-                                    crate::kernel::Producer::PointerArgument,
-                                    index as u64,
-                                )),
-                                i64::from(element_width),
-                            ),
-                        ),
-                        interface_type.to_kernel_type(),
-                    )
-                }
-                InterfaceType::FunctionPointer(_) => ProgramValue::typed_pointer(
-                    Address::symbolic_function(Variable(index as u64)),
-                    interface_type.to_kernel_type(),
-                ),
-                InterfaceType::PointerArray(_, _, _) => ProgramValue::typed_pointer(
-                    Address::new(
-                        AddressBase::ExternalArgument,
-                        scale_int32_offset(
-                            OldMachineTerm::var(Variable::produced(
-                                crate::kernel::Producer::PointerArgument,
-                                index as u64,
-                            )),
-                            8,
-                        ),
-                    ),
-                    interface_type.to_kernel_type(),
-                ),
-            };
+            let value = theorem_symbolic_value(
+                interface_type,
+                Variable(index as u64),
+                Variable::produced(crate::kernel::Producer::PointerArgument, index as u64),
+            );
             let value = if generic_pointers.contains(parameter.name()) {
                 match value {
                     ProgramValue::Pointer(pointer) => ProgramValue::Pointer(
@@ -1330,6 +1298,10 @@ fn verify_theorem_ensure(
     let _automation_scope = super::implicit_solve_scope::ClaimScope::enter(claim_label);
     // Resolve declaration aliases against the outer parameter values once.
     // Proof-local introductions can shadow either name without recapturing it.
+    // The exported statement is lowered where the theorem is stated: its
+    // clauses read each contract `let` through a `let` binding, never the
+    // opaque values its proof names them by.
+    let statement_context = context;
     let scoped_context;
     let context = if ensure_clause.proof_bindings.is_empty() {
         context
@@ -1357,17 +1329,17 @@ fn verify_theorem_ensure(
     )? {
         return Ok(verified);
     }
-    let lowering_assumptions = assumptions_from_propositions(&context.requires);
-    let state = ExecutionState::at_point(&context.point);
+    let lowering_assumptions = assumptions_from_propositions(&statement_context.requires);
+    let state = ExecutionState::at_point(&statement_context.point);
     let (goal, goal_introductions, _, obligations) =
         lower_stated_proposition_retaining_requirements(
             surface_goal,
             &PureFactContext::new(),
-            context.contract_environment(),
+            statement_context.contract_environment(),
             FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
             spec_definitions,
             FixedStateLoweringOptions {
-                integer_values: Some(&context.integer_values),
+                integer_values: Some(&statement_context.integer_values),
                 obligation_assumptions: Some(&lowering_assumptions),
                 ..Default::default()
             },
@@ -1391,14 +1363,61 @@ fn verify_theorem_ensure(
                         surface_goal,
                     ),
                     &state,
-                    &context.values,
+                    &statement_context.values,
                 )
-                .with_integer_values(&context.integer_values),
+                .with_integer_values(&statement_context.integer_values),
             )
         });
 
     entry_check
         .map_err(|message| ClickError::new(message).with_proof_refusal(ProofRefusal::Contract))?;
+    // The proof reads each contract `let` as the value its proof names it
+    // by, so its goal is the statement lowered where those values are
+    // bound. The checked completion discharges their definitions
+    // (`CheckedProposition::discharging_let_definitions`).
+    let proof_goal = if context.let_definitions.is_empty() {
+        None
+    } else {
+        let proof_surface_goal = ensure_clause.proof_goal().ok_or_else(|| {
+            ClickError::new(format!(
+                "`{claim_label}` failed: pure theorem `{}` names `let` values its conclusion does not read by name",
+                theorem.name()
+            ))
+        })?;
+        // A `let` bound by name reads as its value, as in the proof's steps.
+        let bound_goal = if context.declaration_bindings.is_empty() {
+            proof_surface_goal.clone()
+        } else {
+            substitute_click_proposition(proof_surface_goal, &context.declaration_bindings)
+                .map_err(ClickError::new)?
+        };
+        let assumptions = assumptions_from_propositions(&context.requires);
+        Some(
+            lower_stated_proposition_retaining_requirements(
+                &bound_goal,
+                &PureFactContext::new(),
+                context.contract_environment(),
+                FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+                spec_definitions,
+                FixedStateLoweringOptions {
+                    integer_values: Some(&context.integer_values),
+                    obligation_assumptions: Some(&assumptions),
+                    ..Default::default()
+                },
+            )
+            .map(|(goal, introductions, _, _)| (proof_surface_goal, goal, introductions))
+            .map_err(|reason| {
+                ClickError::new(format!(
+                    "`{claim_label}` failed: could not lower conclusion where its proof names its `let`s: pure theorem `{}`: {reason}",
+                    theorem.name()
+                ))
+            })?,
+        )
+    };
+    let (proved_surface_goal, proved_goal, proved_goal_introductions) = proof_goal.as_ref().map_or(
+        (surface_goal, &goal, &goal_introductions),
+        |(surface, goal, introductions)| (*surface, goal, introductions),
+    );
 
     if theorem.is_axiom() {
         // A Click library axiom is trusted: it states what the library's
@@ -1466,9 +1485,9 @@ fn verify_theorem_ensure(
                 ),
                 claim_label,
                 context,
-                surface_goal,
-                &goal,
-                &goal_introductions,
+                proved_surface_goal,
+                proved_goal,
+                proved_goal_introductions,
                 &entry_requirements,
                 spec_definitions,
                 theorem_environment,
@@ -1503,9 +1522,9 @@ fn verify_theorem_ensure(
             let (certificate, completion) = check_pure_script_with_proof(
                 claim_label,
                 context,
-                surface_goal,
-                &goal,
-                &goal_introductions,
+                proved_surface_goal,
+                proved_goal,
+                proved_goal_introductions,
                 &entry_requirements,
                 tactics,
                 setup.as_ref(),
@@ -1519,6 +1538,21 @@ fn verify_theorem_ensure(
             )
         }
     };
+    let TheoremProofCompletion::Proposition(completion) = &checked_completion;
+    let completion = completion
+        .discharging_let_definitions(&context.let_definitions)
+        .ok_or_else(|| {
+            ClickError::new(format!(
+                "`{claim_label}` failed: the conclusion of pure theorem `{}` does not generalize over its `let` values",
+                theorem.name()
+            ))
+        })?;
+    let goal = if context.let_definitions.is_empty() {
+        goal
+    } else {
+        completion.proposition().clone()
+    };
+    let checked_completion = TheoremProofCompletion::Proposition(completion);
     let kernel_variables = theorem
         .parameters()
         .iter()

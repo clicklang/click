@@ -981,6 +981,7 @@ pub(super) fn instantiate_theorem_statement(
                 .map(|ensure| EnsureClause {
                     refinement: ensure.refinement.clone(),
                     proof_bindings: ensure.proof_bindings.clone(),
+                    proof_goal: ensure.proof_goal.clone(),
                     name: ensure.name.clone(),
                     ensure: ensure.ensure.clone(),
                     proof: SourceProof::Default,
@@ -1109,6 +1110,16 @@ fn instantiate_ensure_clause(
                 ))
             })
             .collect::<Result<_, String>>()?,
+        proof_goal: ensure
+            .proof_goal
+            .as_ref()
+            .map(|goal| {
+                substitute_click_proposition(
+                    &instantiate_proposition(goal, substitution)?,
+                    algebraic_parameters,
+                )
+            })
+            .transpose()?,
         name: ensure.name.clone(),
         ensure: ensure_value,
         proof: if include_proof {

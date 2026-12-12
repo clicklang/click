@@ -4397,7 +4397,32 @@ a machine value requires one
 
 Use `old(...)` in the binding when the abbreviation must capture an entry-state
 value. For example, `let data = old(owner->data);` gives later postconditions a
-stable backing pointer even if the current `owner` metadata changes.
+stable backing pointer even if the current `owner` metadata changes. A clause
+reads each `let` it names through a `let` binding, lowered once where the
+contract is applied, so `data[0]` reads current memory at that saved address
+and `old(data[0])` reads entry memory
+(`mdtests/a_saved_pointer_value_reads_current_memory.md`); facts about it are
+shown with the binding expanded.
+
+In a theorem's proof, each contract `let` of an Integer, machine, `Bool` or
+pointer value names a fresh opaque value, and the proof starts from its
+defining fact after the theorem's `requires`: `shorter == to_integer(n) - 4`
+for `let shorter: Integer = to_integer(n) - 4;`, and `r == (a * b) as int16`
+for `let r: int16 = a * b;`. A later `let`'s definition reads an earlier one
+by its name. The goal the proof closes reads each such `let` by its name too,
+so `ensures 0 <= shorter` is the goal `0 <= shorter`, and `rewrite(shorter,
+...)` rewrites it there. A proof step that names the `let` reads that value;
+`close()` uses the definition like any other fact, `deduce(...)` cites it, and
+a `let` whose definition names another is unfolded by rewriting with that
+definition (`examples/modeled-binary-tree`, `heap_member_check_order`). A
+`Prop`, function or algebraic `let`, and an untyped literal such as
+`let k = 8;`, whose type is the type of each place that reads it, is bound by
+name and unfolded where it is read, as a predicate is. The theorem's
+statement is unchanged: the kernel discharges each definition from the
+checked proof and generalizes its value, and applying the theorem reads each
+`let` expanded, so an application never sees the proof's values
+(`mdtests/a_theorem_let_is_an_opaque_value_in_its_proof.md`,
+`mdtests/a_theorem_let_definition_is_cited_by_deduce.md`).
 
 Proposition clauses may also use witness lets:
 

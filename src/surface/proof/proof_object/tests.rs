@@ -762,6 +762,7 @@ fn pure_identity_fixture() -> PureTheoremContext {
     PureTheoremContext {
         diagnostic_names: Default::default(),
         declaration_bindings: BTreeMap::new(),
+        let_definitions: Vec::new(),
         integer_values: PersistentBinderMap::default(),
         point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
         values: ProgramValueBindings::new(),
@@ -1808,6 +1809,7 @@ fn proof_failure_preserves_ancestor_and_selected_lineage() {
     let theorem_context = PureTheoremContext {
         diagnostic_names: Default::default(),
         declaration_bindings: BTreeMap::new(),
+        let_definitions: Vec::new(),
         integer_values: PersistentBinderMap::default(),
         point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
         values: ProgramValueBindings::new(),
@@ -1855,6 +1857,7 @@ fn branch_identity_is_stable_across_fork_refinement_and_closure() {
     let theorem_context = PureTheoremContext {
         diagnostic_names: Default::default(),
         declaration_bindings: BTreeMap::new(),
+        let_definitions: Vec::new(),
         integer_values: PersistentBinderMap::default(),
         point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
         values: ProgramValueBindings::new(),
@@ -1922,6 +1925,7 @@ fn certificate_suffix_requires_an_exact_shared_ancestor() {
     let theorem_context = PureTheoremContext {
         diagnostic_names: Default::default(),
         declaration_bindings: BTreeMap::new(),
+        let_definitions: Vec::new(),
         integer_values: PersistentBinderMap::default(),
         point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
         values: ProgramValueBindings::new(),
@@ -1998,6 +2002,7 @@ fn have_scope_publishes_only_a_completed_checked_body() {
     let theorem_context = PureTheoremContext {
         diagnostic_names: Default::default(),
         declaration_bindings: BTreeMap::new(),
+        let_definitions: Vec::new(),
         integer_values: PersistentBinderMap::default(),
         point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
         values: ProgramValueBindings::new(),
@@ -2101,6 +2106,7 @@ fn pure_have_presentation_root(surface: SyntaxProposition) -> Proof<'static> {
     let theorem_context = Box::leak(Box::new(PureTheoremContext {
         diagnostic_names: Default::default(),
         declaration_bindings: BTreeMap::new(),
+        let_definitions: Vec::new(),
         integer_values: PersistentBinderMap::default(),
         point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
         values: ProgramValueBindings::new(),
@@ -2478,6 +2484,7 @@ fn smart_have_scope_and_explicit_step_scale_with_local_output() {
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: point.clone(),
             values: ProgramValueBindings::new(),
@@ -2720,6 +2727,7 @@ fn persistent_fact_lookup_scales_logarithmically() {
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: ProgramValueBindings::new(),
@@ -3022,6 +3030,7 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
     let base_context = PureTheoremContext {
         diagnostic_names: Default::default(),
         declaration_bindings: BTreeMap::new(),
+        let_definitions: Vec::new(),
         integer_values: PersistentBinderMap::default(),
         point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
         values: ProgramValueBindings::new(),
@@ -3049,6 +3058,7 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             requires: requires.clone(),
             ..base_context.clone()
@@ -3542,6 +3552,7 @@ fn proof_if_fork_and_join_work_is_logarithmic_in_unrelated_facts() {
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: ProgramValueBindings::new(),
@@ -4160,6 +4171,7 @@ fn pure_rewrite_uses_indexed_equality_availability_without_changing_facts() {
     let base_context = PureTheoremContext {
         diagnostic_names: Default::default(),
         declaration_bindings: BTreeMap::new(),
+        let_definitions: Vec::new(),
         integer_values: PersistentBinderMap::default(),
         point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
         values,
@@ -4184,6 +4196,7 @@ fn pure_rewrite_uses_indexed_equality_availability_without_changing_facts() {
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             requires: requires.clone(),
             ..base_context.clone()
@@ -4321,6 +4334,7 @@ fn surface_rewrite_retains_structural_successor_and_scales() {
     let base_context = PureTheoremContext {
         diagnostic_names: Default::default(),
         declaration_bindings: BTreeMap::new(),
+        let_definitions: Vec::new(),
         integer_values: PersistentBinderMap::default(),
         point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
         values,
@@ -4365,6 +4379,7 @@ fn surface_rewrite_retains_structural_successor_and_scales() {
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             requires: requires.clone(),
             surface_requirements: surface_requirements.clone(),
@@ -4428,6 +4443,7 @@ fn apply_fact_uses_selected_implication_and_alpha_equivalent_antecedent() {
     let theorem_context = PureTheoremContext {
         diagnostic_names: Default::default(),
         declaration_bindings: BTreeMap::new(),
+        let_definitions: Vec::new(),
         integer_values: PersistentBinderMap::default(),
         point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
         values: ProgramValueBindings::from([(
@@ -6761,6 +6777,7 @@ fn pure_signed_order_solve_builds_its_certificate_with_logarithmic_local_updates
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: point.clone(),
             values: named_values.clone(),
@@ -6806,6 +6823,7 @@ fn pure_signed_order_solve_builds_its_certificate_with_logarithmic_local_updates
         let exact_theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: point.clone(),
             values: named_values.clone(),
@@ -6905,6 +6923,7 @@ fn pure_equality_refinement_solve_applies_one_rewrite_with_logarithmic_local_upd
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: point.clone(),
             values: named_values.clone(),
@@ -7019,6 +7038,7 @@ fn goal_term_equality_rewrite_ignores_unrelated_equality_buckets() {
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&memory),
             values: named_values.clone(),
@@ -7133,6 +7153,7 @@ fn goal_term_equality_rewrite_chain_shrinks_independently_of_unrelated_buckets()
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&memory),
             values: named_values.clone(),
@@ -7947,6 +7968,7 @@ fn check_fixed_state_single_premise_arithmetic_solves(sizes: &[u32], labels: Opt
             let theorem_context = PureTheoremContext {
                 diagnostic_names: Default::default(),
                 declaration_bindings: BTreeMap::new(),
+                let_definitions: Vec::new(),
                 integer_values: PersistentBinderMap::default(),
                 point: state.program_point(),
                 values: named_values.clone(),
@@ -8269,6 +8291,7 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
             let theorem_context = PureTheoremContext {
                 diagnostic_names: Default::default(),
                 declaration_bindings: BTreeMap::new(),
+                let_definitions: Vec::new(),
                 integer_values: PersistentBinderMap::default(),
                 point: state.program_point(),
                 values: named_values.clone(),
@@ -8388,6 +8411,7 @@ fn increment_bound_family_retains_two_indexed_theorem_premises() {
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: state.program_point(),
             values: named_values.clone(),
@@ -8555,6 +8579,7 @@ fn le_and_not_lt_equality_solve_retains_one_indexed_arithmetic_step() {
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: state.program_point(),
             values: named_values.clone(),
@@ -9023,6 +9048,7 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
             let theorem_context = PureTheoremContext {
                 diagnostic_names: Default::default(),
                 declaration_bindings: BTreeMap::new(),
+                let_definitions: Vec::new(),
                 integer_values: PersistentBinderMap::default(),
                 point: state.program_point(),
                 values: named_values.clone(),
@@ -9567,6 +9593,7 @@ fn predecessor_solves_retain_indexed_named_rule_premises() {
             let theorem_context = PureTheoremContext {
                 diagnostic_names: Default::default(),
                 declaration_bindings: BTreeMap::new(),
+                let_definitions: Vec::new(),
                 integer_values: PersistentBinderMap::default(),
                 point: state.program_point(),
                 values: named_values.clone(),
@@ -9682,6 +9709,7 @@ fn pure_apply_search_instantiates_requirements_and_retains_its_successor() {
         let theorem_context = PureTheoremContext {
             diagnostic_names: Default::default(),
             declaration_bindings: BTreeMap::new(),
+            let_definitions: Vec::new(),
             integer_values: PersistentBinderMap::default(),
             point: point.clone(),
             values: ProgramValueBindings::new(),
@@ -9844,6 +9872,7 @@ fn planned_apply_selects_a_checked_conjunct_without_accepting_disjunctions() {
     let theorem_context = PureTheoremContext {
         diagnostic_names: Default::default(),
         declaration_bindings: BTreeMap::new(),
+        let_definitions: Vec::new(),
         integer_values: PersistentBinderMap::default(),
         point: point.clone(),
         values: ProgramValueBindings::new(),
