@@ -517,8 +517,8 @@ enters the control's population into that proof with a fresh total, bounded
 below only by the members the helper already owns and carrying no creator
 right. A proof enters each population at most once, so a second acquisition
 in the same helper is refused rather than allowed to reuse the first total.
-Under that authority the helper may observe the total and fold or unfold
-members. Its contract keeps one preserved typed `mutex_use` and declares at
+Under that authority the helper may observe the total and use `create`
+or `destroy` to change membership. Its contract keeps one preserved typed `mutex_use` and declares at
 most one member effect, a `consumes` or `produces` of one member of the
 acquired population. At return, the checked births and deaths under the
 acquired authority must equal that declaration exactly: an undeclared change,

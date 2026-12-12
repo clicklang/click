@@ -394,7 +394,8 @@ Abstract resources currently have exact-match behavior only. They do not split,
 rejoin, imply other resources, authorize C statements, or define custom algebra
 rules. Resource arguments currently support current-state C expressions such as
 parameters, constants, arithmetic, pointer expressions, and indexes. Arguments
-are checked against the types declared in the resource definition. A matching `constructs` clause authorizes
+are checked against the types declared in the resource definition.
+A matching `constructs` clause authorizes
 `create(open_fd(result))` at the function outcome. See
 [Creating abstract tokens](../reference/tactics/index.md#creating-abstract-tokens).
 
@@ -431,6 +432,23 @@ Population accounting covers only families declared `authorized resource`.
 family they are refused. An ordinary family such as `object_control` folds,
 unfolds and moves by its definition alone and creates or destroys no counted
 member.
+
+Choose the operation by what happens to membership.
+
+| Operation | Effect on the population |
+| --- | --- |
+| `create(R(p))` | Package the required body as a new member and increase the count. |
+| `destroy(R(p))` | Consume the member, release its body and decrease the count. |
+| `unfold(R(p))` and `fold(R(p))` | Expose and restore an existing member's body without changing the count. |
+| `with(R(p)) { ... }` | Open the member for the block and restore it on exit. |
+
+Creating or destroying a member requires the matching exposed authority.
+Opening the member needs only the member itself. The authority must be
+established and retired before function exit. While proving a normal return,
+you can still change membership if you hold the required resources.
+For example, [this helper](https://github.com/clicklang/click/blob/master/mdtests/authority_member_exchange_after_return.md)
+packages its result's memory with `create(slot(pool, result))`. Its inverse
+uses `destroy(slot(pool, p))` to return the memory and its invariant.
 
 Observing a live population with `count(object_ref(obj))`
 requires the matching authority.
@@ -625,7 +643,7 @@ access to another member's cells and no population count observation.
 Creating or consuming a member still requires authority and transfers its
 private memory into or out of the member. Merely having a scalar local does
 not supply separable memory ownership to package into a member.
-Click covers owned memory ranges without member facts or proof fields.
+The examples below also show members with private facts and proof fields.
 
 An authority-only helper input can also create one field-free member:
 
@@ -748,8 +766,8 @@ resource cell(pool: int32*, p: int32*) { owns p[0..1]; }
 authorized resource slot(pool: int32*, p: int32*) { owns cell(pool, p); }
 ```
 
-Folding `slot(pool, p)` transfers the already-owned `cell(pool, p)` into its
-body and increments the slot population. Consuming the slot returns that exact
+`create(slot(pool, p))` packages the already-owned `cell(pool, p)` and
+increments the slot population. `destroy(slot(pool, p))` returns that exact
 cell and decrements the slot population. These operations preserve the cell's
 membership in its own population, if it has one; they do not create or destroy
 that cell. Ordinary helpers express these transfers with `consumes` and
@@ -999,7 +1017,7 @@ resource live_fd(fd: int32) {
 }
 ```
 
-A function that holds `live_fd(fd)` owns the folded abstract resource. It does
+A function that holds `live_fd(fd)` owns the folded composite resource. It does
 not automatically get every nested fact. `observe(resource)` takes one
 non-consuming view step:
 
@@ -1089,9 +1107,10 @@ the contained owned memory resource for `flag[0..1]` to the proof state. The C
 execution can then mutate the flag. `step_until(function.exit)` runs it to the
 function exit, which establishes the `called` body's exact fact;
 `fold(called(flag))` checks it, consumes the contained owned resource, and adds
-the folded `called(flag)` resource. If a body fact needs derivation, state it
-first with `have ... by { ... }`; `fold` itself does not invoke `close()`. The
-implicit tail at the end of the `by { ... }` block closes the overall claim.
+the folded `called(flag)` resource. Each declared body fact is an
+obligation. The implicit closer tries `close()` on each one without a
+written proof. To help it, establish a fact first with `have` or supply
+a proof at the [fold](../reference/tactics/index.md#folding-resources).
 
 `fold` also builds a composite resource from lower-level resources at a
 function boundary:
@@ -1108,19 +1127,19 @@ int32 init_once(int32 flag[]) {
 }
 ```
 
-Together, the three resource tactics are deliberately local:
+Each of these tactics works on one layer of a composite resource.
 
 - `observe(resource);` exposes one immediate view layer and consumes nothing.
 - `unfold(resource);` consumes one owned composite resource and exposes its
   immediate body.
-- `fold(resource);` checks exact declared body facts, consumes one immediate
+- `fold(resource);` checks the declared body facts, consumes one immediate
   body, and produces the owned composite resource.
 
 These steps are bounded by design. A proof that needs facts inside a nested
 composite resource should name the path with repeated `observe(...)` steps
 instead of relying on proof search through every possible nested body.
 
-A function that returns a composite (`produces` it, or keeps it under `owns`)
+A function that returns an ordinary composite (`produces` it, or keeps it under `owns`)
 may reach its exit holding the body's pieces instead of the folded head, and
 a loop that keeps one may reach its back edge that way. Reading the pieces as
 the composite there is a fold: the kernel accepts it only where every body
@@ -1176,9 +1195,8 @@ input view, and the viewed piece it does not cover. A blocked write can name
 the resource keeping the view live. When the caller directly holds a produced
 memory view, `release_view` gives it up after its last use.
 
-Members of an `authorized` family are the exception: they carry no body, so
-folding one places no hold, and lending one member of a quantity leaves the
-remaining members usable.
+An empty `authorized` member carries no borrowed view. Lending one member
+of a quantity leaves the remaining members usable.
 
 An ordinary exclusive resource needs no mutex-specific declaration to be
 protected by a mutex. Initialization associates it: the proof supplies a

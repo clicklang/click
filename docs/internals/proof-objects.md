@@ -325,10 +325,16 @@ the current frontier before selecting execution or outcome checking. Thus after
 at `q`; ownership at the entry value of `p` does not suffice. Capture uses indexed
 lookups for the written names, without scanning unrelated locals. Storage
 operands such as `&x` retain the C place, and explicit program point selectors remain
-intact during current-value substitution. Failing population-body folds render
+intact during current-value substitution. Failed member creations render
 the written resource operand, preserving C names even when checking captured
 values. The resource definition, read obligations, and ownership checks remain unchanged. Named-instance
-folds continue to resolve their arguments when constructing the instance.
+folds and creations resolve their arguments when constructing the instance.
+
+A returned path checks a field-free member exchange against the visible
+outcome and its current facts. The return producer carries the checked
+resource delta and any newly exposed facts into that path. The retained C
+frame keeps its locals and memory. Named and field-free exchanges share
+the same transfer of population changes to the retained frame.
 
 A proof `if` or `match` interface may rejoin before the first C statement.
 The kernel first materializes the retained function entry, binding its own

@@ -132,8 +132,10 @@ The implicit closer tries direct logical closure on each open claim,
 then bounded proof search. On a returned path that holds the body of a resource
 the contract produces, it first tries to fold the body, as `fold(R(...))` after the C
 would; a fold that does not check leaves the path as it was
-(`mdtests/an_omitted_proof_folds_the_resource_its_contract_produces.md`). A proof
-script that ends with a claim still open closes it the same way, so a script
+(`mdtests/an_omitted_proof_folds_the_resource_its_contract_produces.md`).
+For an ordinary abstract token directly owed at return, a matching
+`constructs` clause lets the closer emit [`create`](#creating-abstract-tokens).
+A proof script that ends with a claim still open closes it the same way, so it
 needs no final closer and no final step to function exit. The body of a `with` scope is
 the exception: the scope closes where its body ends, before the tail runs, so
 a body that must reach the function's return steps there itself with
@@ -3414,8 +3416,8 @@ resource definition determines what each label names. A child slot binds
 the opened child instance, a C-typed field binds its folded value, and a
 `let ... where` witness binds the value used to open the body. One pattern
 can mix these labels whether the resource is selected by name or by a family
-call. After function exit, a named resource also supports witness bindings.
-Each binding stays local to its written block on the selected return path.
+call. On a returned path, the same pattern can bind a named instance's
+fields and witnesses. Each binding stays local to its written block.
 See [`unfold_binds_witness_and_child.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_binds_witness_and_child.md).
 
 After `unfold(r)`, a child from slot `child` is held under `r.child`. An alias
@@ -3483,8 +3485,9 @@ view. After return, `result` can name the pointer. See
 
 **Form:** `fold(resource)`
 
-**Core.** Check the current pure body facts without searching the proof context,
-consume the contained resource facts, and produce the named composite resource.
+**Core.** Generate an obligation for each declared body fact, consume the
+contained resources, and produce the named composite resource. The
+implicit closer handles obligations without written proofs.
 Pure facts remain available. Refolding the same instance reuses its opening's
 `let ... where` witness values and checks their facts at the current state.
 This also applies to the closing fold of a `with` block.
@@ -3492,7 +3495,9 @@ This also applies to the closing fold of a `with` block.
 be held in folded form when the parent is restored. To supply a replacement,
 use the explicit construction map and name the replacement in its slot.
 Folding a definition whose body views memory makes
-the head hold that borrow open until the head is unfolded or consumed. Folding an opened population member restores its body
+the head hold that borrow open until the head is unfolded or consumed.
+
+Folding an opened population member restores its body
 and leaves the count unchanged. To create a new member, use
 [`create`](#creating-and-destroying-resources).
 
@@ -3503,9 +3508,8 @@ can be written in either order. Include every named child of the selected
 arm, even when the held instance has the same name as the slot. An empty
 input map is optional.
 
-An instance name a proof binds, by `let name = fold(...)`, `unfold` or a call,
-names its instance only to the end of the block that holds it, like every other
-proof binder. The resource itself stays in the proof state after the block. To
+A name bound by `fold`, `create`, `unfold` or a call stays in scope only
+to the end of its block. The resource itself stays in the proof state after the block. To
 name it after the block, bind it before the block or name it in the contract:
 arms that `let d = fold(...)` a contract's `produces d` fill that instance.
 
@@ -3598,16 +3602,22 @@ and prints its body's checked steps.
 **Forms:** `create(resource)` and `destroy(resource)`
 
 These tactics change logical ownership without executing C or allocating or
-freeing memory. Expansion records the operation explicitly. Establish or
-retire authority and change field-free populations before function exit.
-A returned path can still exchange a named member with the matching authority.
+freeing memory. Expansion records each operation explicitly.
+
+You can create or destroy a member before or after a normal return. The
+same checks apply to named members and field-free members. After return,
+use the resources still held on that path. You can refer to `result`,
+for example in `create(slot(pool, result));`. Establish or retire the
+authority itself before function exit.
 
 - `create(authority(slot(pool, _)))` establishes an empty population at an
   eligible storage anchor. `destroy(authority(slot(pool, _)))` retires it at
   count zero.
 - `create(slot(pool, p))` packages the required private body, checks its facts
   and adds one member. `destroy(slot(pool, p))` consumes that member and
-  releases its body. Both require the matching exposed authority.
+  releases its body and its pure facts. Both require the matching exposed
+  authority. A folded control that permits reading the count must first
+  be opened to change membership.
 - Use `let t = create(ticket(pool, p), { serial: 1 });` for a named member
   and `destroy(t);` to consume it. Between these operations, `unfold(t);`
   and `fold(t);` let its owner use and restore the private body. The scoped
@@ -3617,7 +3627,7 @@ A returned path can still exchange a named member with the matching authority.
 - For a field-free family with an empty body, `create(3 of token(p));` and
   `destroy(3 of token(p));` change the population by three.
 
-**Checked examples:** [Batch creation](https://github.com/clicklang/click/blob/master/mdtests/authority_local_numeric_batch.md) and [named members](https://github.com/clicklang/click/blob/master/mdtests/authority_named_field_private_helper.md).
+**Checked examples:** [Member exchanges after return](https://github.com/clicklang/click/blob/master/mdtests/authority_member_exchange_after_return.md), [batch creation](https://github.com/clicklang/click/blob/master/mdtests/authority_local_numeric_batch.md) and [named members](https://github.com/clicklang/click/blob/master/mdtests/authority_named_field_private_helper.md).
 
 ### Creating abstract tokens
 
@@ -3633,9 +3643,9 @@ Proof closing supplies a missing token directly owed by an active
 `create(token(args))`. Write that step explicitly when another tactic needs
 the token, for example before folding a composite that owns it.
 
-An `authorized` member requires population authority even when named at a
-returned outcome. For an ordinary token, a missing or mismatched
-`constructs` clause, duplicate token, or attempt before the outcome fails.
+An ordinary token needs a matching `constructs` clause. Attempting to create
+a duplicate token or creating one before the outcome fails. A `constructs`
+clause cannot substitute for population authority.
 An ordinary token has no body obligations or direct `destroy` operation.
 
 **Checked examples:** [`contract_tests.rs`](https://github.com/clicklang/click/blob/master/src/surface/tests/contract_tests.rs), [`authority_ordinary_token_construction.md`](https://github.com/clicklang/click/blob/master/mdtests/authority_ordinary_token_construction.md), [`authority_authorized_token_construction_rejected.md`](https://github.com/clicklang/click/blob/master/mdtests/authority_authorized_token_construction_rejected.md)

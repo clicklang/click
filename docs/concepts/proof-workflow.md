@@ -173,13 +173,14 @@ expansion output.
   facts and goal.
 - `unfold(resource);`: consume one owned composite resource fact and expose its
   immediate body facts.
-- `fold(resource);`: require every declared pure body fact exactly, by
-  context-free normalization, or by the kernel's condition decision (the one a
-  step's fast path makes), consume one immediate composite body, and rebuild
-  the owned composite resource fact. A body fact these miss is a requirement:
-  prove it in `fold(resource) by { ... }` or
-  `fold(resource) { requires P by ...; }`, or leave it to the implicit closer
-  that proves a step's open requirements.
+- `fold(resource);` consumes one immediate body and rebuilds the composite.
+  Each declared pure body fact is a requirement, even when already known.
+  Use `fold(resource) by { ... }` or `fold(resource) { requires P by ...; }`
+  to supply proofs. The implicit closer handles omitted proofs.
+- For an authorized member, `unfold` and `fold` preserve membership.
+  Use `create(resource);` and `destroy(resource);` with the matching
+  authority to add and remove members. At a normal return, `create` can
+  also supply an ordinary abstract token authorized by `constructs`.
 - `apply(theorem_name(args...));`: instantiate one verified pure theorem from
   the standard library or current file. Known facts discharge its requirements.
   Open requirements are ordinary proof obligations and can also be established

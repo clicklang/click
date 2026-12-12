@@ -12063,34 +12063,11 @@ impl ExecutionProofCore {
             // The producer already applied the selected body at the logical
             // return state. Transfer its resource delta, not a second fold in
             // a different state with differently named pointer arguments.
-            let resources = before_state.resources().clone().with_constructed_exchange(
-                presented_before.resources(),
-                produced.state.resources(),
-            )?;
-            let mut retained = produced.state.clone().with_resource_context(resources);
-            retained.keep_memory_of(&before_state);
-            retained.locals = before_state.locals().clone();
-            retained.enclosing_frame_holds_locals = before_state.enclosing_frame_holds_locals;
-            Arc::make_mut(&mut retained.population_effects).predicate_count_permissions =
-                before_state
-                    .population_effects
-                    .predicate_count_permissions
-                    .clone();
-            if produced.state.population_effects.creation
-                == presented_before.population_effects.creation
-            {
-                Arc::make_mut(&mut retained.population_effects).creation =
-                    before_state.population_effects.creation.clone();
-            } else {
-                // A named population fold/unfold constructs a birth/death
-                // receipt. Keep that receipt and restore only the retained
-                // environment identity, not the old ledger contents.
-                retained.restore_population_creation_after_call(
-                    before_state.population_effects.creation.as_ref(),
-                    produced.state.population_effects.creation.as_ref(),
-                );
-            }
-            retained
+            return_producer::retain_resource_delta(
+                &before_state,
+                presented_before,
+                &produced.state,
+            )?
         } else {
             crate::kernel::rewrite_resource_instance_selecting_children(
                 &before_state,
