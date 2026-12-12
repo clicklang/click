@@ -3847,3 +3847,27 @@ theorem linked_leaf_ready_for_insert(ctx: Context, node: struct rb_node*, parent
         }
     }
 }
+
+// Structural callback contract for the public header wrapper.
+void rb_insert_augmented(struct rb_node* node, struct rb_root* root,
+                         const struct rb_augment_callbacks* augment) {
+    views augment->rotate;
+    requires AugmentRotate(augment->rotate);
+    consumes c: ctx_at(node, root);
+    consumes t: rb_at(node);
+    requires t.model != RbTree::Empty;
+    requires rb_color_bit(t.model) == 0;
+    requires ctx_holds(c.model, t.model) == 1;
+    requires is_rb(t.model) == 1;
+    requires ctx_almost_rb_insert(c.model, black_height(t.model)) == 1;
+    requires rb_tree_parent_consistent(plug(c.model, t.model)) == 1;
+    produces tree: rb_root_at(root);
+    ensures rb_inorder(tree.model) == rb_inorder(plug(old(c.model), old(t.model)));
+    ensures is_rb_root(tree.model) == 1;
+    ensures rb_tree_parent_consistent(tree.model) == 1;
+} by {
+    have separate(c, memory(augment->rotate)) by close();
+    have separate(t, memory(augment->rotate)) by close();
+    apply(click::separation::separate_star(c, t, memory(augment->rotate)));
+    let { tree: tree } = step(__rb_insert_augmented, { c: c, t: t });
+}

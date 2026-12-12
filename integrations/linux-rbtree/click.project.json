@@ -122,6 +122,14 @@
       "sources": {
         "lib/rbtree.c": {
           "projection": "dependency-closure"
+        },
+        "include/linux/rbtree.h": {
+          "translation_unit": "lib/rbtree.c",
+          "functions": ["rb_link_node"]
+        },
+        "include/linux/rbtree_augmented.h": {
+          "translation_unit": "lib/rbtree.c",
+          "functions": ["rb_insert_augmented", "rb_erase_augmented"]
         }
       }
     }

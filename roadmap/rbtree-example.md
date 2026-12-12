@@ -39,7 +39,7 @@ claim about concurrent readers, atomic ordering, grace periods or races.
 ## Verification evidence
 
 The [integration inventory](../integrations/linux-rbtree/README.md#contents)
-maps sidecars to all 26 functions in the locked projection of 32 declarations
+maps sidecars to all 29 functions in the locked projection of 37 declarations
 from 2,575. The base `rbtree.click` selects the source. Its sibling sidecars
 contain the proofs, including postorder traversal and sequential RCU replacement.
 Import success, presence of a contract and proof of the full launch property
@@ -88,21 +88,15 @@ intended obligation.
 
 ## Open work
 
-### Pinned source
+### Linking and repair
 
-The projection starts from definitions in `lib/rbtree.c`. It omits
-`rb_link_node` and the public inline wrappers `rb_insert_augmented` and
-`rb_erase_augmented`. Check their original header bodies through additional
-projection roots or an equivalent checked use of those bodies. Keep the
-current capture and its compiler options reproducible.
-
-For the link proof, show that the empty root or child slot now points to
-the supplied red leaf. Return its fields as `rb_at(node)` with model
-`rb_leaf(node, parent)` and show how the caller recovers `ctx_at(node, root)`.
-The model theorem covers the black height and parent links. It assumes the
-caller has identified the parent of the hole and cannot verify the C stores.
-The pinned header clears both children in one chained assignment. Keep
-that expression intact.
+The [link proof](../integrations/linux-rbtree/rbtree_link.click) checks
+the original chained assignment, packed parent and store to the caller's
+empty slot. It returns the owned red leaf. Connect the caller's concrete
+slot to the surrounding tree by recovering `ctx_at(node, root)` for the
+root, left and right cases. The caller must supply the correct parent.
+The model theorem establishes the repair conditions once the slot and
+context agree.
 
 ### Augmented
 
@@ -113,7 +107,7 @@ and rotate callbacks. Check both the callback footprint and the resulting
 metadata. The pinned
 [rotation](../integrations/linux-rbtree/rbtree_insert.click) and
 [erase callback](../integrations/linux-rbtree/rbtree_erase_callbacks.click)
-contracts grant no metadata writes. A proof using those contracts can
+contracts used by both public header wrappers grant no metadata writes. A proof using those contracts can
 establish the structural result only.
 
 The pinned bodies impose the following obligations on a subtree-size instance.
@@ -128,8 +122,7 @@ The pinned bodies impose the following obligations on a subtree-size instance.
 ## Acceptance criteria
 
 - Run the [offline reproduction](../integrations/linux-rbtree/README.md#verify-the-pinned-proofs)
-  from a clean checkout. Extend it to cover every required entry point as
-  the header proofs land. Preserve all input hashes and report any missing
+  from a clean checkout. Preserve all input hashes and report any missing
   body, skipped claim or stale capture as a failure.
 - Check the precise model changes above, including structural termination
   on every continuing back edge. Keep reasoning proportional to the model
