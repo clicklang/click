@@ -11052,86 +11052,10 @@ fn allocation_continuity(
 #[cfg(test)]
 mod allocation_continuity_tests;
 
-/// The resource the caller keeps across a call that could still refer to an
-/// allocation the call retires, or `None` when every kept resource is known
-/// separate from it.
-///
-/// `lent` is what the caller handed the callee and `kept` the residual it
-/// holds across the call, both expanded under one memory. At the call the two
-/// were one valid composition, and owned memory is exclusive: two owned
-/// memory facts held at once are disjoint (`MemoryResourceAlgebra`'s
-/// `pair_validity_error`, the law `observable_facts_assuming_valid` states
-/// for one context). So when an owned memory fact the caller lent covers
-/// every byte of the allocation, each owned memory fact the caller kept is
-/// disjoint from that allocation by construction and cannot refer to it after
-/// the free. A kept view over exactly the bytes of a kept owned memory fact
-/// (the view a caller holds of an object it also owns, such as a descriptor
-/// whose cells a callee published as read authority) names only those owned
-/// bytes, so it is disjoint from the allocation for the same reason. That is
-/// all the partition speaks for: any other kept view, a kept composite, or any
-/// kept fact when the lent owners do not cover the whole allocation, still
-/// needs a separation the path facts prove (a stated `separate(memory(..),
-/// memory(..))` that contains both sides, distinct blocks, disjoint constant
-/// intervals, or one context's own composition).
-///
-/// Only the kept facts that can name the retired block are visited, from the
-/// context's indexes, and the lent coverage is decided at most once from the
-/// lent facts in that block. A view's owner is found by one exact lookup of
-/// the same range owned once, never by a scan, so the work does not grow with
-/// unrelated kept resources.
-pub(in crate::kernel) fn caller_resource_left_stale_by_retirement<'a>(
-    lent: &ResourceContext,
-    kept: &'a ResourceContext,
-    base: &Address,
-    bytes: &AllocationSize,
-    assumptions: &PureFactContext,
-) -> Option<&'a ResourceFact> {
-    let mut lent_owners_cover_allocation = None;
-    for resource in kept.facts_that_may_refer_to_memory_block(&base.base) {
-        let owned_by_the_caller = resource.memory_own_range().is_some()
-            && resource.has_proven_positive_quantity(assumptions)
-            || resource.memory_view_range().is_some_and(|range| {
-                crate::instrumentation::record_deterministic_work(1);
-                kept.contains_exact_representation(&ResourceFact::own(Resource::Memory(
-                    range.clone(),
-                )))
-            });
-        if owned_by_the_caller
-            && *lent_owners_cover_allocation.get_or_insert_with(|| {
-                lent_owned_memory_covers_allocation(lent, base, bytes, assumptions)
-            })
-        {
-            continue;
-        }
-        if resource.is_proven_separate_from_allocation(base, bytes, assumptions) {
-            continue;
-        }
-        return Some(resource);
-    }
-    None
-}
-
-/// Whether one owned memory fact of `lent` covers the allocation's whole
-/// byte range `base[0..bytes]`. Coverage is the ordinary proof-aware
-/// `memory_range_covers`, so the owner may spell the range in another element
-/// width or with provably equal endpoints.
-fn lent_owned_memory_covers_allocation(
-    lent: &ResourceContext,
-    base: &Address,
-    bytes: &AllocationSize,
-    assumptions: &PureFactContext,
-) -> bool {
-    if let Some(constant) = bytes
-        .int32_byte_operand()
-        .and_then(MachineOperandView::word32_constant)
-        && constant > 0
-    {
-        return lent.owns_storage_access(base, constant, assumptions);
-    }
-    let allocation = bytes.byte_range(base.clone());
-    lent.directly_supporting_fact(&ResourceFact::own_memory(allocation), assumptions)
-        .is_some()
-}
+mod heap_retirement;
+pub(in crate::kernel) use heap_retirement::{
+    caller_resource_left_stale_by_retirement, heap_retirement_refusal,
+};
 
 /// Project only the preserved facts that can affect retirement of these
 /// nominal heap blocks. A fully held direct body supplies its own partition,

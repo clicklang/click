@@ -1147,7 +1147,7 @@ fn persistent_composite_view_blocks_free_and_realloc_locally() {
 }
 
 #[test]
-fn separated_persistent_view_survives_free() {
+fn separated_persistent_view_survives_free_and_both_realloc_outcomes() {
     let state = successful_heap_allocation_state();
     let other = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let view =
@@ -1169,8 +1169,19 @@ fn separated_persistent_view_survives_free() {
         [StatementExecutionPath {
             outcome: StatementOutcome::Normal(after),
             ..
-        }] if after.resources().facts() == [view]
+        }] if after.resources().facts() == [view.clone()]
     ));
+
+    let state = state.with_local("q", ProgramValue::pointer(Address::null()));
+    let pending = start_test_realloc(&state, &PureFactContext::new());
+    let outcomes = resolve_test_realloc(&pending);
+    assert_eq!(outcomes.len(), 2);
+    for path in outcomes {
+        let StatementOutcome::Normal(after) = path.outcome else {
+            panic!("realloc should allow the separate view");
+        };
+        assert!(after.resources().contains_exact_representation(&view));
+    }
 }
 
 #[test]

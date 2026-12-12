@@ -14478,15 +14478,6 @@ impl ResourceFact {
         }
     }
 
-    pub(in crate::kernel) fn is_proven_separate_from_allocation(
-        &self,
-        base: &Address,
-        bytes: &AllocationSize,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        self.is_proven_separate_from_allocation_with_element_width(base, bytes, 4, assumptions)
-    }
-
     pub(in crate::kernel) fn is_proven_separate_from_allocation_with_element_width(
         &self,
         base: &Address,
