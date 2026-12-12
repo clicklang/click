@@ -8,8 +8,8 @@ unsupported retained input with an original-source diagnostic.
 claims only the declarations it retains.
 
 The artifact `integrations/linux-rbtree/.click/captures/linux/lib/rbtree.c.i`
-has 2,575 file-scope declarations from 138 files. The projection keeps 32,
-which parse and lower as one unit (26 functions). Without projection the
+has 2,575 file-scope declarations from 138 files. The projection keeps 37,
+which parse and lower as one unit (29 functions). Without projection the
 frontend stops at `FIRST_REJECTION` in `linux_rbtree_tests.rs`:
 `././include/linux/compiler_types.h:176: expected union field name`, the
 anonymous struct inside the union member of the artifact's first declaration.

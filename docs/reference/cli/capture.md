@@ -653,23 +653,35 @@ null-check deletion.
 
 ## Dependency-closure projection
 
-A C source entry may set `"projection": "dependency-closure"` and list the
-functions to select by their C names:
+By default Click imports the complete preprocessed C translation unit.
+Use `"projection": "dependency-closure"` to start with the definitions in
+the primary file. Called helpers in headers come along automatically.
+To include standalone header functions, give the header its own source
+entry and name the file that includes it.
 
 ```json
 "sources": {
-  "arraylist.c": {
-    "projection": "dependency-closure",
-    "functions": ["array_list_get_idx"]
+  "tree.c": { "projection": "dependency-closure" },
+  "tree.h": { "translation_unit": "tree.c" },
+  "extras.h": {
+    "translation_unit": "tree.c",
+    "functions": ["first", "last"]
   }
 }
 ```
 
-The names must identify definitions in the translation unit's primary
-source file (the file the first line marker names). With `functions` omitted
-or empty, projection starts from every function defined in this file.
-The named roots are recorded in the lock. Run `click capture` after
-changing them.
+Each file selects all its function definitions by default. To narrow
+any file, including `tree.c`, list its C names in `functions`. An empty
+list also means all. In this example Click takes all definitions from
+`tree.c` and `tree.h`, plus `first` and `last` from `extras.h`.
+
+The header inherits the primary file's compiler arguments and projection.
+Its path must match the compiler's line markers, ignoring a leading `./`.
+A missing definition or a selected header with no function definitions
+is an error. Select the translation unit only once in a sidecar, using
+either the primary file or a listed header in `verifying`. Both use the
+same preprocessed artifact and lock. Run `click capture` after changing
+the selection.
 
 Projection keeps the roots and, transitively, file-scope declarations
 that define names a kept declaration mentions. That includes types, tags,
@@ -689,7 +701,7 @@ Two rules keep the omission checked rather than permissive:
   attribute, the projection is refused, because such a function runs
   without being named.
 
-With explicit function roots, Click refuses file-scope assembly and GNU
+With an explicit list of primary functions, Click refuses file-scope assembly and GNU
 asm labels. Both can bind symbols through strings that the name-based
 dependency calculation cannot follow.
 
@@ -711,7 +723,7 @@ include directories with `-isystem`; Click inventories the opened headers.
 The retained source still uses Click's supported C subset. The C89 profile
 also accepts `-fPIC` and `-fstack-protector-strong`.
 
-For explicit function roots in that mode, Click reads balanced GCC
+For explicitly selected primary functions in that mode, Click reads balanced GCC
 `visibility push(default)` and `visibility pop` directives and GCC
 diagnostic push, pop, and ignored-warning directives. A declaration with an
 assembler label can leave the projection only if its plain symbol name is

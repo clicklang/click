@@ -4,7 +4,7 @@
 //! A preprocessed kernel translation unit carries thousands of header
 //! declarations that the functions it defines never use. The projection
 //! starts with the selected function definitions in the unit's own source
-//! file (all its functions when no roots are specified) and transitively
+//! file (all by default) and any explicitly selected header functions. It transitively
 //! keeps every file-scope declaration that defines a name they mention.
 //! Everything kept is parsed and lowered as usual. An unsupported construct
 //! inside the closure is still rejected with its original location. Declarations outside the closure are not parsed and
@@ -63,10 +63,35 @@ struct Item<'a> {
     function_header: Option<usize>,
 }
 
+/// Paths are compiler line-marker names, never paths to open. Accept a
+/// leading ./ from the preprocessor without conflating different directories.
+fn marker_path(path: &str) -> &str {
+    path.trim_start_matches("./")
+}
+
+pub(super) fn valid_function_root(root: &str) -> bool {
+    let name = if let Some((path, name)) = root.split_once(':') {
+        if marker_path(path).is_empty() || path.contains('*') {
+            return false;
+        }
+        if name == "*" {
+            return true;
+        }
+        name
+    } else {
+        root
+    };
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
 /// Projects `source`, the marker-free preprocessed text whose compiler
 /// line markers `map` decodes, onto the dependency closure of the function
-/// definitions in its primary source file. Nonempty `functions` explicitly
-/// selects which of those definitions are roots.
+/// definitions in its primary source file and the selected included files.
+/// Bare names restrict the primary roots. Qualified names add header roots.
 pub(crate) fn project_dependency_closure(
     source: &str,
     map: &CSourceMap,
@@ -103,16 +128,43 @@ pub(crate) fn project_dependency_closure_with_options(
 
     let mut kept = vec![false; items.len()];
     let mut worklist = Vec::new();
-    let requested: HashSet<&str> = functions.iter().map(String::as_str).collect();
+    let mut requested = HashSet::new();
+    let mut headers = HashMap::<&str, HashSet<&str>>::new();
+    for root in functions {
+        if let Some((path, name)) = root.split_once(':') {
+            let path = marker_path(path);
+            if path == marker_path(primary) {
+                return Err(format!(
+                    "use a bare function name for the primary file `{primary}`"
+                ));
+            }
+            let names = headers.entry(path).or_default();
+            if !names.insert(name) || (names.len() > 1 && names.contains("*")) {
+                return Err(format!("overlapping function roots for header `{path}`"));
+            }
+        } else {
+            requested.insert(root.as_str());
+        }
+    }
     let mut found = HashSet::new();
+    let mut header_roots = HashSet::new();
     for (index, item) in items.iter().enumerate() {
         let Some(header_len) = item.function_header else {
             continue;
         };
-        if origin_file(map, item.line).as_deref() != Some(primary) {
+        let Some(origin) = origin_file(map, item.line) else {
             continue;
-        }
-        if !requested.is_empty() {
+        };
+        let (file, roots) = if origin == primary {
+            (primary, &requested)
+        } else if let Some((&path, names)) = headers.get_key_value(marker_path(&origin)) {
+            (path, names)
+        } else {
+            continue;
+        };
+        if roots.contains("*") {
+            found.insert((file, "*"));
+        } else if !roots.is_empty() {
             // Match declarators in the function header. Parameter names, tags,
             // and the identifiers declared or used in its body are ineligible.
             let header = &item.tokens[..header_len];
@@ -125,22 +177,30 @@ pub(crate) fn project_dependency_closure_with_options(
             let Some(name) = names.next() else {
                 continue;
             };
-            if names.next().is_some() || !requested.contains(name) {
+            if names.next().is_some() || !roots.contains(name) {
                 continue;
             }
-            if !found.insert(name) {
+            if !found.insert((file, name)) {
                 return Err(format!(
-                    "function root `{name}` has more than one definition in `{primary}`"
+                    "function root `{name}` has more than one definition in `{file}`"
                 ));
             }
+        }
+        if file != primary {
+            header_roots.insert(index);
         }
         kept[index] = true;
         worklist.push(index);
     }
     for name in functions {
-        if !found.contains(name.as_str()) {
+        let (file, symbol) = name
+            .split_once(':')
+            .map_or((primary, name.as_str()), |(path, name)| {
+                (marker_path(path), name)
+            });
+        if !found.contains(&(file, symbol)) {
             return Err(format!(
-                "function root `{name}` has no recognized definition in `{primary}`"
+                "function root `{name}` has no recognized definition in `{file}`"
             ));
         }
     }
@@ -155,7 +215,9 @@ pub(crate) fn project_dependency_closure_with_options(
             work += 1;
             // A selected definition can depend on its own redeclarations for
             // attributes or linkage, even if its body never calls itself.
-            if (requested.is_empty() && defined_by_item[index].contains(&key))
+            if (requested.is_empty()
+                && !header_roots.contains(&index)
+                && defined_by_item[index].contains(&key))
                 || !followed.insert(key)
             {
                 continue;
@@ -749,6 +811,35 @@ mod tests {
     }
 
     #[test]
+    fn header_roots_are_additive_and_scoped_to_the_marker_file() {
+        let source = format!(
+            "{HEADER}static int helper(void) {{ return 1; }}\n\
+             static int first(void) {{ return helper(); }}\n\
+             static int second(void) {{ return 2; }}\n\
+             {BODY}int run(void) {{ return 0; }}\nint extra(void) {{ return 0; }}\n"
+        );
+        let named = project_roots(&source, &["./include/h.h:first"])
+            .unwrap()
+            .text;
+        for name in ["helper", "first", "run", "extra"] {
+            assert!(named.contains(name), "{named}");
+        }
+        assert!(!named.contains("second"));
+        let all = project_roots(&source, &["run", "include/h.h:*"])
+            .unwrap()
+            .text;
+        assert!(all.contains("first") && all.contains("second") && all.contains("run"));
+        assert!(!all.contains("extra"));
+        for missing in ["first", "other/h.h:*", "include/h.h:run", "lib/unit.c:run"] {
+            assert!(project_roots(&source, &[missing]).is_err(), "{missing}");
+        }
+        assert!(project_roots(&source, &["include/h.h:*", "include/h.h:first"]).is_err());
+        for invalid in ["*", ":foo", "./:*", "h:", "h:1", "h:x:*", "*.h:x"] {
+            assert!(!valid_function_root(invalid), "{invalid}");
+        }
+    }
+
+    #[test]
     fn native_roots_check_symbol_visibility_and_omitted_asm_aliases() {
         let root = ["root".to_string()];
         let project = |source: &str| {
@@ -832,7 +923,7 @@ mod tests {
             source.push_str("return x; }\n");
             source
         };
-        for roots in [&[][..], &["run"][..]] {
+        for roots in [&[][..], &["run"][..], &["include/h.h:*"][..]] {
             let work = |copies: usize| project_roots(&unit(copies), roots).expect("project").work;
             let base = work(250);
             for factor in [2, 4, 8] {

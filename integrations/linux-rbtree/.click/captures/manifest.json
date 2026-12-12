@@ -120,6 +120,11 @@
                 "-DKBUILD_MODNAME=\"rbtree\"",
                 "-D__KBUILD_MODNAME=kmod_rbtree"
               ],
+              "functions": [
+                "include/linux/rbtree.h:rb_link_node",
+                "include/linux/rbtree_augmented.h:rb_insert_augmented",
+                "include/linux/rbtree_augmented.h:rb_erase_augmented"
+              ],
               "local_dependencies": {
                 "inputs/arch/x86/include/asm/GEN-for-each-reg.h": "be76454dd399caa42f85d45b808f23ac194c042198e53a494612c85334bdf00f",
                 "inputs/arch/x86/include/asm/alternative.h": "80774b6d5413a615c95bd247e63d33023b6817d04c1bfc77637fb727e2f3d7b0",
@@ -517,7 +522,7 @@
               "path": ".click/captures/linux/lib/rbtree.c.i",
               "sha256": "19a1f6aee08bc6b0b4e5c0f8959cf986da569547a227db2241974b5e446173e7"
             },
-            "identity": "7101f64b67c8ca0ba7202ef53386cc75d9baec4fc2b60d5a850db8961cf2d50c",
+            "identity": "1acede8c10d16ccde1cee212a0970f38431f6f0483e002d8dccb18b0cc79bb23",
             "inputs": {
               "$project/inputs/arch/x86/include/asm/GEN-for-each-reg.h": "be76454dd399caa42f85d45b808f23ac194c042198e53a494612c85334bdf00f",
               "$project/inputs/arch/x86/include/asm/alternative.h": "80774b6d5413a615c95bd247e63d33023b6817d04c1bfc77637fb727e2f3d7b0",
@@ -746,7 +751,7 @@
             }
           }
         },
-        "unit": "bf03d56c6bbb906bcaa8b3d2cd1a3f6064ce3a986a6a7925d665c6274a877c56"
+        "unit": "0e37ed2bba9da3767963f9bfc98d13e7ecf85b3c2918d18e66e6139c39860dbe"
       }
     }
   }

@@ -963,15 +963,19 @@ Supported C surface includes:
   (`mdtests/c_field_assignment_in_short_circuit_guard.md`). The same
   sequencing applies in reevaluated loop guards. Other memory-lvalue and
   compound assignment expressions and assignment/read combinations in
-  unsequenced operator operands or function arguments remain rejected. One
-  combination is accepted: beside
+  unsequenced operator operands or function arguments are restricted. Beside
   a chain of simple assignments `a = b = value`, the other operand may read
   named scalar locals other than the assigned ones, and nothing else (no
   load through a pointer and no call), so it cannot read or write an
   assigned variable. This covers `p->field = local = value`, whose store is
   sequenced after `value` is read whether or not the pointers alias. An
   lvalue that reads an assigned variable, as in `p->next = p = q`, is
-  undefined in C and stays rejected. See `mdtests/c_chained_assignment.md`
+  undefined in C and stays rejected. See `mdtests/c_chained_assignment.md`.
+  Click also accepts `p->left = p->right = value` for disjoint scalar fields
+  accessed directly through the same nonvolatile pointer parameter. Its
+  address must never be taken. The value may be a literal or a direct
+  local read, including casts. Both stores use the inner assignment's
+  converted value. See `mdtests/c_chained_member_assignment.md`.
 - `if` with an optional `else`, using C scalar truthiness; each arm may be a
   single statement, so ordinary `else if` chains are accepted
 - direct function-body labels and unconditional forward `goto` to them from

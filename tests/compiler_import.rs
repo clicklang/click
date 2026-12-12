@@ -740,6 +740,54 @@ fn compiler_import_projects_only_selected_functions_and_their_dependencies() {
     );
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: prepares a GCC capture and checks both C source spellings"]
+fn c_header_and_source_share_one_projected_capture() {
+    let fixture = Project::new();
+    configure_userspace(&fixture);
+    let file = describe_project(&fixture.config()).unwrap();
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    config["units"]["main"]["sources"] = json!({
+        "main.c": { "projection": "dependency-closure" },
+        "context.h": { "translation_unit": "main.c" }
+    });
+    fs::write(&file, serde_json::to_vec(&config).unwrap()).unwrap();
+    fs::write(
+        fixture.0.join("main.c"),
+        "#define RESULT 42\n#include \"context.h\"\nint run(void) { return 7; }\n",
+    )
+    .unwrap();
+    fs::write(fixture.0.join("context.h"),
+        "static inline int first(void) { return RESULT; }\nstatic inline int second(void) { return first(); }\n").unwrap();
+    let project = click::project::Project::load(&file).unwrap();
+    project
+        .capture_sources(&[fixture.0.join("context.h")])
+        .unwrap();
+    let mut identities = Vec::new();
+    for source in ["main.c", "context.h"] {
+        let requested = [(
+            source.into(),
+            Some(fixture.0.join(source).canonicalize().unwrap()),
+        )];
+        let Some(click::project::UnitSelection::C(imports)) =
+            project.prepared_sources(&requested).unwrap()
+        else {
+            panic!("missing C capture");
+        };
+        assert_eq!(imports.len(), 1);
+        assert!(imports[0].source().contains("int second"));
+        identities.push(imports[0].identity().to_owned());
+        let proof = format!(
+            r#"verifying "{source}";
+            int first() {{ ensures result == 42; }}
+            int run() {{ ensures result == 7; }}"#
+        );
+        verify_c_prepared_sources(&proof, &imports).unwrap();
+    }
+    assert_eq!(identities[0], identities[1]);
+}
+
 /// A copy of the pinned Adler-32 project, whose `zlib` directory holds the
 /// zlib sidecars, beside a copy of the repository's `vendor` trees, which hold
 /// the original zlib files: the project file, lock, prepared sources and every
