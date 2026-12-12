@@ -251,69 +251,101 @@ fn initialize_script_layout<'a>(
             at
         })
         .collect::<Vec<_>>();
-    let names_an_invariant = |tactic: &ProofTactic| {
-        matches!(tactic, ProofTactic::Have(have)
-            if invariant_items
-                .iter()
-                .any(|item| item.proposition() == &have.proposition))
-    };
-    let helper_end = tactics
+    let fact_prefix_end = tactics
         .iter()
-        .position(|tactic| match tactic {
-            ProofTactic::Reveal(_) => false,
-            ProofTactic::Have(_) => names_an_invariant(tactic),
-            _ => true,
+        .position(|tactic| {
+            !matches!(
+                tactic,
+                ProofTactic::Reveal(_)
+                    | ProofTactic::ApplyTheorem(_)
+                    | ProofTactic::ApplyFact(_)
+                    | ProofTactic::Have(_)
+            )
         })
         .unwrap_or(tactics.len());
+    let trailing_is_closers = tactics[fact_prefix_end..].iter().all(|tactic| {
+        matches!(
+            tactic,
+            ProofTactic::CloseByFact | ProofTactic::Close | ProofTactic::Solve
+        )
+    });
+    // One `have` per invariant at the end of the fact prefix, in declaration
+    // order, is read position by position: two invariants may state one
+    // proposition and each keeps its own body. Otherwise each invariant takes
+    // every consecutive `have` naming it at the tail of the fact prefix, one
+    // per goal it owes. When the script does not name every invariant in
+    // declaration order at the tail, every leading fact-producing tactic
+    // (including any `have` that happens to match one invariant) runs once as
+    // a shared helper before the trailing shared script closes each invariant.
+    let trailing_invariant_bodies = if trailing_is_closers && !invariant_items.is_empty() {
+        let one_each = fact_prefix_end >= invariant_items.len() && {
+            let start = fact_prefix_end - invariant_items.len();
+            let preceded_by_first = start > 0
+                && matches!(&tactics[start - 1], ProofTactic::Have(have)
+                        if &have.proposition == invariant_items[0].proposition());
+            !preceded_by_first
+                && tactics[start..fact_prefix_end]
+                    .iter()
+                    .zip(invariant_items)
+                    .all(|(tactic, item)| {
+                        matches!(tactic, ProofTactic::Have(have)
+                                if &have.proposition == item.proposition())
+                    })
+        };
+        if one_each {
+            let start = fact_prefix_end - invariant_items.len();
+            let grouped = tactics[start..fact_prefix_end]
+                .iter()
+                .enumerate()
+                .map(|(offset, tactic)| match tactic {
+                    ProofTactic::Have(have) => vec![(source_indices[start + offset], &have.proof)],
+                    _ => unreachable!("matched `have` per invariant"),
+                })
+                .collect();
+            Some((start, grouped))
+        } else {
+            let mut cursor = fact_prefix_end;
+            let mut grouped_rev: Vec<Vec<(usize, &SourceProof)>> =
+                Vec::with_capacity(invariant_items.len());
+            for (remaining_before, item) in invariant_items.iter().enumerate().rev() {
+                let mut bodies_rev = Vec::new();
+                while cursor > remaining_before
+                    && let Some(ProofTactic::Have(have)) = tactics.get(cursor - 1)
+                    && &have.proposition == item.proposition()
+                {
+                    cursor -= 1;
+                    bodies_rev.push((source_indices[cursor], &have.proof));
+                }
+                if bodies_rev.is_empty() {
+                    break;
+                }
+                bodies_rev.reverse();
+                grouped_rev.push(bodies_rev);
+            }
+            if grouped_rev.len() == invariant_items.len() {
+                grouped_rev.reverse();
+                Some((cursor, grouped_rev))
+            } else {
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let (helper_end, invariant_bodies) = match trailing_invariant_bodies {
+        Some((start, grouped)) => (start, Some(grouped)),
+        None => (fact_prefix_end, None),
+    };
     let helpers = source_indices[..helper_end]
         .iter()
         .copied()
         .zip(&tactics[..helper_end])
         .collect::<Vec<_>>();
     let rest = &tactics[helper_end..];
-    // One `have` per invariant, in declaration order, is read position by
-    // position: two invariants may state one proposition and each keeps its
-    // own body. Otherwise each invariant takes every consecutive `have`
-    // naming it, one per goal it owes.
-    let one_each = rest.len() >= invariant_items.len()
-        && rest.iter().zip(invariant_items).all(|(tactic, item)| {
-            matches!(tactic, ProofTactic::Have(have)
-                    if &have.proposition == item.proposition())
-        })
-        && rest[invariant_items.len()..].iter().all(|tactic| {
-            matches!(
-                tactic,
-                ProofTactic::CloseByFact | ProofTactic::Close | ProofTactic::Solve
-            )
-        });
-    let mut grouped: Vec<Vec<(usize, &SourceProof)>> = Vec::new();
-    let mut consumed = 0;
-    for item in invariant_items {
-        let mut bodies = Vec::new();
-        while let Some(ProofTactic::Have(have)) = rest.get(consumed)
-            && &have.proposition == item.proposition()
-            && !(one_each && !bodies.is_empty())
-        {
-            bodies.push((source_indices[helper_end + consumed], &have.proof));
-            consumed += 1;
-        }
-        if bodies.is_empty() {
-            break;
-        }
-        grouped.push(bodies);
-    }
-    let names_every_invariant = grouped.len() == invariant_items.len()
-        && rest[consumed..].iter().all(|tactic| {
-            matches!(
-                tactic,
-                ProofTactic::CloseByFact | ProofTactic::Close | ProofTactic::Solve
-            )
-        });
-    let invariant_bodies = names_every_invariant.then_some(grouped);
     // A closing call that stands for the rest of the phase is a whole-phase
     // closer. An earlier one belongs to an individual invariant proof.
-    let closer_start = if names_every_invariant {
-        helper_end + consumed
+    let closer_start = if invariant_bodies.is_some() {
+        fact_prefix_end
     } else {
         tactics.len().saturating_sub(1)
     };
@@ -348,13 +380,13 @@ struct InitializePhaseExpansion {
 }
 
 impl InitializePhaseExpansion {
-    fn new(layout: &InitializeScriptLayout<'_>, phase_start: usize) -> Self {
+    fn new(layout: &InitializeScriptLayout<'_>, phase_start: usize, helper_tactics: usize) -> Self {
         let mut sites = layout.closers.clone();
         if layout.is_whole_proof() {
             sites.push(phase_start);
         }
         Self {
-            helpers: layout.helpers.len(),
+            helpers: helper_tactics,
             individual_bodies: layout.invariant_bodies.is_some(),
             sites,
             shared_start: layout.shared_source_indices.first().copied(),
@@ -506,9 +538,18 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         phase = if let ProofTactic::Have(have) = helper {
             check_loop_phase_have(&phase, have, "initialization")?
         } else {
-            let step = ProofStep::from_leaf_tactic(helper)
-                .expect("definition helpers have certificate steps");
-            phase.driver().apply_step(step)?
+            let driver = phase.driver();
+            match helper {
+                ProofTactic::ApplyTheorem(application) => {
+                    driver.apply_theorem_application(application)?
+                }
+                ProofTactic::ApplyFact(fact) => driver.apply_fact_application(fact)?,
+                _ => {
+                    let step = ProofStep::from_leaf_tactic(helper)
+                        .expect("definition helpers have certificate steps");
+                    driver.apply_step(step)?
+                }
+            }
         };
         if let Some(site) = initialize_site
             && capture_selects_source(expansion_capture.as_deref(), site, *source_index)
@@ -521,6 +562,11 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
             );
         }
     }
+    let helper_tactics = if layout.helpers.is_empty() {
+        0
+    } else {
+        phase.certificate().to_proof_tactics().len()
+    };
     // The invariant bodies are not the last helper's.
     phase = phase.at_site(&phase_site);
     let mut completions = Vec::new();
@@ -659,7 +705,7 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         }
     }
     Ok(CheckedLoopInitialization {
-        expansion: InitializePhaseExpansion::new(&layout, initialize_source_index),
+        expansion: InitializePhaseExpansion::new(&layout, initialize_source_index, helper_tactics),
         certificate: phase.certificate(),
         entry_goals,
         completions,

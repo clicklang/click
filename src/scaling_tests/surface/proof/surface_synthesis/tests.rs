@@ -1611,10 +1611,7 @@ fn an_unheld_variable_is_refused_without_walking_aggregate_locals() {
             state = state.with_aggregate_local(
                 format!("owner{owner}"),
                 layout.clone(),
-                Address::new(
-                    AddressBase::Concrete(block),
-                    AddressOffset::constant(0),
-                ),
+                Address::new(AddressBase::Concrete(block), AddressOffset::constant(0)),
             );
         }
         let state = state.with_memory(memory);
