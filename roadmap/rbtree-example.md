@@ -92,8 +92,10 @@ intended obligation.
 ### Augmented
 
 The [writable callback checks](../integrations/linux-rbtree/README.md#writable-subtree-size-callbacks)
-cover eight rotation cases, insertion stops, chains of color flips ending
-without rotation, and an immediate-successor erasure on the pinned bodies. They check actual size-field writes through modular callback contracts.
+cover ten rotation cases, insertion stops, chains of color flips ending
+without rotation, and an immediate-successor erasure on the pinned bodies.
+The double rotations include both transfers and the uncle nonempty in
+both directions. Each callback has a modular contract for its size writes.
 The general [rotation](../integrations/linux-rbtree/rbtree_insert.click) and
 [erase callback](../integrations/linux-rbtree/rbtree_erase_callbacks.click)
 contracts still establish structural results with non-writing callbacks.

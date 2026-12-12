@@ -117,8 +117,10 @@ function bodies.
   and arbitrary chains of color flips ending at either boundary. Rotation
   cases retain an owned ancestor context. In each direction the
   checks cover a three-node single rotation, a single rotation with nonempty
-  middle and uncle subtrees, a three-node double rotation, and a double
-  rotation with a nonempty first transfer and empty second transfer and uncle.
+  middle and uncle subtrees, a three-node double rotation, a double rotation
+  with a nonempty first transfer and empty second transfer and uncle, and a
+  double rotation with both transfers and the uncle nonempty and black.
+  The last case allows arbitrary descendants under all three black nodes.
   The double-rotation proof uses the first callback's repaired tree to prepare
   the second call. These cases establish cache and shape properties under
   their individual input conditions.

@@ -18,6 +18,7 @@ PROOFS = (
     "reparent_preserve_color_call",
     "valid_value", "erase_pair", "packed_tag",
     "insert", "insert_context_stop", "insert_flip_chain",
+    "rotation_transfers", "insert_double_transfer", "insert_mirrored_double_transfer",
     "insert_context_rotation", "insert_mirrored_context_rotation",
     "insert_context_double_rotation", "insert_mirrored_context_double_rotation",
     "insert_context_uncle_rotation", "insert_mirrored_context_uncle_rotation",
