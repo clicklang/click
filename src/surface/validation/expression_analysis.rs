@@ -621,6 +621,7 @@ fn resource_subject_contains_old_expression(resource: &ResourceSubject) -> bool 
         ResourceSubject::Footprint(_)
         | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
+        | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => false,
         ResourceSubject::Memory(segment) => contract_segment_contains_old_expression(segment),
@@ -865,6 +866,7 @@ fn resource_subject_contains_at_expression_where(
         }
         ResourceSubject::Footprint(_) | ResourceSubject::ParameterObject { .. } => true,
         ResourceSubject::Parameter { .. }
+        | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => false,
         ResourceSubject::Memory(segment) => {
@@ -1122,6 +1124,7 @@ fn collect_click_function_calls_in_resource_subject(
         ResourceSubject::Footprint(_)
         | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
+        | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => {}
         ResourceSubject::Memory(segment) => collect_click_function_calls_in_segment(segment, calls),
@@ -1897,6 +1900,7 @@ fn validate_recursive_calls_in_resource_subject(
         ResourceSubject::Footprint(_)
         | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
+        | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => Ok(()),
         ResourceSubject::Memory(segment) => validate_recursive_calls_in_segment(

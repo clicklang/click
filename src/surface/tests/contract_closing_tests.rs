@@ -216,12 +216,12 @@ fn source_only_clauses(grouped: bool, last_value: i32) -> String {
         if grouped {
             ""
         } else {
-            " by { step(); mark first; }"
+            " by { step(); let first = statement(0).exit; }"
         },
         if grouped {
             ""
         } else {
-            " by { step(); mark first; }"
+            " by { step(); let first = statement(0).exit; }"
         }
     );
     format!(
@@ -229,7 +229,7 @@ fn source_only_clauses(grouped: bool, last_value: i32) -> String {
         int32 set_twice(int32 x) {{ {clauses} }} {}
     "#,
         if grouped {
-            "by { step(); mark first; }"
+            "by { step(); let first = statement(0).exit; }"
         } else {
             ""
         }

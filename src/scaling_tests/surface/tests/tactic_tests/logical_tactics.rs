@@ -67,9 +67,9 @@ fn extracting_two_call_equalities_ignores_earlier_call_history() {
                 owns v[0..n];
             }} by {{
                 {}
-                mark start;
+                let start = region(0).entry;
                 step();
-                mark middle;
+                let middle = statement(0).exit;
                 step();
                 have 0 <= to and to < n implies v[to] == at(start, v[to]) by {{
                     intro() {{

@@ -4852,7 +4852,7 @@ fn rust_integer_casts_read_historical_operands() {
             "verifying \"bytes.rs\";
              fn bytes::bump(x: u32) -> u32 {{
                  ensures ({cast}) == ({cast});
-             }} by {{ mark before; step_until(function.exit); close(); }}"
+             }} by {{ let before = region(0).entry; step_until(function.exit); close(); }}"
         )
     };
     for cast in [
